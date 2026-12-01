@@ -482,7 +482,7 @@ async function markProjectComplete(){
         for(const t of (pendingTasks||[])){
           await dbUpdate('project_tasks',t.id,{
             status:'done',
-            notes_append:'[Marked done by project owner '+normaliseName(SESSION?.full_name||'')+' on '+new Date().toLocaleDateString('en-IN')+']'
+            description:(t.description||'')+'\n[Marked done by project owner '+normaliseName(SESSION?.full_name||'')+' on '+new Date().toLocaleDateString('en-IN')+']'
           }).catch(()=>{});
         }
         if(pendingTasks?.length) toast('Project completed — '+pendingTasks.length+' pending task(s) also marked done.');
