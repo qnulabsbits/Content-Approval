@@ -1040,74 +1040,64 @@ function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').
 </script>
 
 <!-- Welcome Popup — shows every time the form loads -->
-<div id="reqWelcomePopup" style="position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:99999;
+<div id="reqWelcomePopup" style="position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:99999;
   display:flex;align-items:center;justify-content:center;padding:20px;
   animation:fadeInPop 0.3s ease">
-  <div style="background:#fff;border-radius:16px;max-width:500px;width:100%;
-    box-shadow:0 20px 60px rgba(0,0,0,0.3);overflow:hidden">
+  <div id="reqWelcomeCard" style="background:#fff;border-radius:16px;max-width:500px;width:100%;
+    box-shadow:0 20px 60px rgba(0,0,0,0.25);overflow:hidden;border:1px solid #E5E7EB">
 
     <!-- Header -->
-    <div style="background:linear-gradient(135deg,#0E2841,#1a3f5c);padding:24px 24px 20px">
+    <div style="background:#fff;border-bottom:1px solid #F3F4F6;padding:22px 24px 18px">
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px">
         <div>
-          <div style="font-size:11px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;
-            color:rgba(255,255,255,0.6);margin-bottom:6px">QNu Labs · Marketing Team</div>
-          <div style="font-size:20px;font-weight:800;color:#fff;line-height:1.2">
+          <div style="font-size:10px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;
+            color:#9CA3AF;margin-bottom:5px">QNu Labs Marketing Team</div>
+          <div style="font-size:19px;font-weight:800;color:#111827;line-height:1.25">
             Before You Submit a Request
           </div>
         </div>
         <button onclick="closeWelcomePopup()"
-          style="background:rgba(255,255,255,0.12);border:none;color:#fff;
-          width:32px;height:32px;border-radius:50%;font-size:16px;cursor:pointer;
-          display:flex;align-items:center;justify-content:center;flex-shrink:0"
-          onmouseover="this.style.background='rgba(255,255,255,0.25)'"
-          onmouseout="this.style.background='rgba(255,255,255,0.12)'">✕</button>
+          style="background:#F3F4F6;border:none;color:#6B7280;
+          width:30px;height:30px;border-radius:50%;font-size:14px;cursor:pointer;
+          display:flex;align-items:center;justify-content:center;flex-shrink:0;
+          transition:background 0.15s;font-family:inherit"
+          onmouseover="this.style.background='#E5E7EB'"
+          onmouseout="this.style.background='#F3F4F6'">x</button>
       </div>
     </div>
 
     <!-- Body -->
-    <div style="padding:24px">
-      <div style="font-size:14px;color:#374151;line-height:1.75;margin-bottom:18px">
-        Welcome to the <strong>QNu Labs Marketing Request Form</strong> — your single channel
-        to raise, track and collaborate on all marketing deliverables.
+    <div style="padding:22px 24px 24px">
+      <div style="font-size:13.5px;color:#374151;line-height:1.75;margin-bottom:16px">
+        Welcome to the <strong style="color:#111827">QNu Labs Marketing Request Form</strong> —
+        your dedicated channel to raise, track and collaborate on all marketing deliverables.
       </div>
 
-      <div style="background:#FFF7F5;border-left:4px solid #E8460A;border-radius:0 8px 8px 0;
-        padding:14px 16px;margin-bottom:18px">
-        <div style="font-size:12px;font-weight:700;text-transform:uppercase;
-          letter-spacing:0.08em;color:#E8460A;margin-bottom:6px">Please Note</div>
-        <div style="font-size:13px;color:#374151;line-height:1.7">
+      <div style="background:#FAFAFA;border:1.5px solid #E5E7EB;border-left:4px solid #E8460A;
+        border-radius:0 8px 8px 0;padding:14px 16px;margin-bottom:18px">
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;
+          letter-spacing:0.08em;color:#E8460A;margin-bottom:7px">Please Note</div>
+        <div style="font-size:13px;color:#374151;line-height:1.72">
           To help the marketing team plan effectively and deliver your work on time,
-          <strong>all requests must come through this form.</strong><br><br>
+          <strong style="color:#111827">all requests must come through this form.</strong><br><br>
           We kindly request that ad-hoc or verbal requests be avoided — raising a request here
           ensures it is properly tracked, prioritised and delivered with full clarity and accountability.
-          Thank you for your cooperation. 🙏
+          Thank you for your understanding.
         </div>
       </div>
 
-      <div style="display:flex;flex-direction:column;gap:9px;margin-bottom:20px">
+      <div style="display:flex;flex-direction:column;gap:9px;margin-bottom:22px">
         <div style="display:flex;align-items:flex-start;gap:10px;font-size:13px;color:#374151">
-          <span style="color:#10B981;font-weight:700;flex-shrink:0">✓</span>
+          <span style="color:#10B981;font-weight:700;flex-shrink:0;margin-top:1px">&#10003;</span>
           Helps the team plan bandwidth and prioritise your work effectively
         </div>
         <div style="display:flex;align-items:flex-start;gap:10px;font-size:13px;color:#374151">
-          <span style="color:#10B981;font-weight:700;flex-shrink:0">✓</span>
+          <span style="color:#10B981;font-weight:700;flex-shrink:0;margin-top:1px">&#10003;</span>
           Ensures your request is never missed, forgotten or delayed
         </div>
         <div style="display:flex;align-items:flex-start;gap:10px;font-size:13px;color:#374151">
-          <span style="color:#10B981;font-weight:700;flex-shrink:0">✓</span>
+          <span style="color:#10B981;font-weight:700;flex-shrink:0;margin-top:1px">&#10003;</span>
           Gives you full visibility on status and expected delivery timelines
-        </div>
-      </div>
-
-      <!-- Countdown bar -->
-      <div style="margin-bottom:16px">
-        <div style="display:flex;justify-content:space-between;font-size:11px;color:#9CA3AF;margin-bottom:5px">
-          <span>Closing automatically</span>
-          <span id="wpCountdown">7s</span>
-        </div>
-        <div style="background:#F3F4F6;border-radius:100px;height:4px;overflow:hidden">
-          <div id="wpBar" style="background:#E8460A;height:4px;border-radius:100px;width:100%"></div>
         </div>
       </div>
 
@@ -1115,7 +1105,7 @@ function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').
         style="width:100%;padding:13px;background:#E8460A;color:#fff;border:none;border-radius:8px;
         font-size:14px;font-weight:700;cursor:pointer;font-family:inherit;transition:opacity 0.15s"
         onmouseover="this.style.opacity='0.88'" onmouseout="this.style.opacity='1'">
-        Got it, let me fill the form →
+        Got it, let me fill the form
       </button>
     </div>
   </div>
@@ -1123,29 +1113,37 @@ function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').
 
 <style>
 @keyframes fadeInPop {
-  from { opacity:0; transform:scale(0.95); }
+  from { opacity:0; transform:scale(0.96); }
   to   { opacity:1; transform:scale(1); }
 }
 </style>
 
 <script>
 (function() {
-  var totalMs = 7000;
+  var totalMs = 10000;
   var startTime = Date.now();
-  var bar = document.getElementById('wpBar');
-  var countdown = document.getElementById('wpCountdown');
+  var paused = false;
+  var elapsed = 0;
+  var popup = document.getElementById('reqWelcomePopup');
+  var card  = document.getElementById('reqWelcomeCard');
+
+  // Pause auto-close on hover
+  if (card) {
+    card.addEventListener('mouseenter', function() { paused = true; });
+    card.addEventListener('mouseleave', function() {
+      paused = false;
+      startTime = Date.now() - elapsed;
+    });
+  }
 
   var timer = setInterval(function() {
-    var elapsed = Date.now() - startTime;
-    var remaining = Math.max(0, totalMs - elapsed);
-    var pct = (remaining / totalMs) * 100;
-    if (bar) bar.style.width = pct + '%';
-    if (countdown) countdown.textContent = Math.ceil(remaining / 1000) + 's';
-    if (remaining <= 0) {
+    if (paused) return;
+    elapsed = Date.now() - startTime;
+    if (elapsed >= totalMs) {
       clearInterval(timer);
       closeWelcomePopup();
     }
-  }, 100);
+  }, 200);
 
   window._wpTimer = timer;
 })();
@@ -1156,9 +1154,7 @@ function closeWelcomePopup() {
   if (!popup) return;
   popup.style.transition = 'opacity 0.25s';
   popup.style.opacity = '0';
-  setTimeout(function() { if (popup.parentNode) popup.remove(); }, 260);
+  setTimeout(function() { if (popup && popup.parentNode) popup.remove(); }, 260);
 }
 </script>
-
 </body>
-</html>
