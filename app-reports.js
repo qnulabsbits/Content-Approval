@@ -502,24 +502,67 @@ function wkAddTask() {
 }
 
 function wkDownloadTemplate() {
-  // Build Excel-compatible CSV template
-  const headers = ['Task #','What Was Done','Status','KPI','Plans for Next Week'];
-  const rows = [
-    ['1','e.g. Published 3 blog posts on PQC migration','In Progress','Content Production & Quality','Continue blog series'],
-    ['2','e.g. Sent October newsletter to 500 subscribers','Done','Demand Generation & Lead Conversion',''],
-    ['3','','To Do / In Progress / Done / Blocked','Select from: Brand Awareness & Visibility | Digital Presence & Engagement | Creative Delivery & Productivity | Content Production & Quality | Others',''],
+  const headers = [
+    'Task #',
+    'What Was Done  (Describe the work completed this week)',
+    'Status  (choose one: In Progress / Done / To Do / Blocked)',
+    'KPI  (choose one from list below)',
+    'Plans for Next Week  (optional — leave blank to auto-carry forward In Progress tasks)'
   ];
-  const csvContent = [headers, ...rows]
-    .map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(','))
+
+  const kpiNote = [
+    '--- VALID KPI OPTIONS (copy one exactly into column D) ---',
+    'Brand Awareness & Visibility',
+    'Integrated Marketing & Campaign Effectiveness',
+    'Event Reach & Engagement',
+    'Corporate & Media Visibility',
+    'Brand Reputation & Consistency',
+    'Digital Presence & Engagement',
+    'Demand Generation & Lead Conversion',
+    'Marketing Pipeline Contribution',
+    'GTM & Product Launch Effectiveness',
+    'Marketing ROI & Operational Efficiency',
+    'Creative Delivery & Productivity',
+    'Creative Quality & Effectiveness',
+    'Brand Consistency',
+    'Digital Experience Performance',
+    'Creative Engagement & Impact',
+    'Content Production & Quality',
+    'Organic Search Performance',
+    'Thought Leadership & Industry Positioning',
+    'Content-Driven Lead Generation',
+    'Customer Advocacy & Success Stories',
+    'Others (describe in Plans column)',
+  ];
+
+  // Example rows first
+  const exampleRows = [
+    ['--- EXAMPLE ROWS (delete these before uploading) ---','','','',''],
+    ['1','Published 3 blog posts on PQC migration and QKD','In Progress','Content Production & Quality','Publish 2 more blogs next week'],
+    ['2','Sent October newsletter to 500 enterprise subscribers','Done','Demand Generation & Lead Conversion',''],
+    ['3','Designed Cannes event banners and standees','Done','Creative Delivery & Productivity','Work on Luxembourg collateral'],
+    ['--- FILL YOUR TASKS BELOW THIS ROW ---','','','',''],
+    ['1','','In Progress','',''],
+    ['2','','','',''],
+    ['3','','','',''],
+    ['4','','','',''],
+    ['5','','','',''],
+  ];
+
+  // Build CSV
+  const allRows = [headers, ...exampleRows, [''], [''], ...kpiNote.map(k=>['',k,'','',''])];
+  const csvContent = allRows
+    .map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(','))
     .join('\n');
-  const blob = new Blob(['\uFEFF'+csvContent], {type:'text/csv;charset=utf-8'});
+
+  const blob = new Blob(['\uFEFF' + csvContent], {type:'text/csv;charset=utf-8'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'Weekly_Report_Template.csv';
+  a.download = 'QNu_Weekly_Report_Template.csv';
   document.body.appendChild(a); a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  toast('Template downloaded. Fill it in and upload to submit.');
+  toast('Template downloaded. Fill rows 7–11 (after the example rows) and upload.');
 }
 
 async function wkUploadExcel(input) {
@@ -550,8 +593,11 @@ async function wkUploadExcel(input) {
         });
       }
 
-      // Skip header row, filter empty rows
-      const dataRows = rows.slice(1).filter(r => r.length >= 2 && String(r[1]||'').trim());
+      // Skip header + any instruction/separator rows (rows where col B starts with '---' or is empty)
+      const dataRows = rows.slice(1).filter(r => {
+        const col1 = String(r[1]||'').trim();
+        return col1 && !col1.startsWith('---') && !col1.startsWith('e.g.') && !col1.toLowerCase().startsWith('fill') && !col1.toLowerCase().startsWith('example');
+      });
 
       if (!dataRows.length) { toast('No task data found in file. Check the template format.', 'error'); return; }
 
