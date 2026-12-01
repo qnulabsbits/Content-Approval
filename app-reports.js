@@ -502,67 +502,24 @@ function wkAddTask() {
 }
 
 function wkDownloadTemplate() {
-  const headers = [
-    'Task #',
-    'What Was Done  (Describe the work completed this week)',
-    'Status  (choose one: In Progress / Done / To Do / Blocked)',
-    'KPI  (choose one from list below)',
-    'Plans for Next Week  (optional — leave blank to auto-carry forward In Progress tasks)'
-  ];
+  // Simple: just headers + 5 blank rows. KPI is selected via dropdown after upload.
+  const csv = [
+    '"Task #","What Was Done","Status","Plans for Next Week"',
+    '"1","","In Progress",""',
+    '"2","","In Progress",""',
+    '"3","","In Progress",""',
+    '"4","","In Progress",""',
+    '"5","","In Progress",""',
+  ].join('\n');
 
-  const kpiNote = [
-    '--- VALID KPI OPTIONS (copy one exactly into column D) ---',
-    'Brand Awareness & Visibility',
-    'Integrated Marketing & Campaign Effectiveness',
-    'Event Reach & Engagement',
-    'Corporate & Media Visibility',
-    'Brand Reputation & Consistency',
-    'Digital Presence & Engagement',
-    'Demand Generation & Lead Conversion',
-    'Marketing Pipeline Contribution',
-    'GTM & Product Launch Effectiveness',
-    'Marketing ROI & Operational Efficiency',
-    'Creative Delivery & Productivity',
-    'Creative Quality & Effectiveness',
-    'Brand Consistency',
-    'Digital Experience Performance',
-    'Creative Engagement & Impact',
-    'Content Production & Quality',
-    'Organic Search Performance',
-    'Thought Leadership & Industry Positioning',
-    'Content-Driven Lead Generation',
-    'Customer Advocacy & Success Stories',
-    'Others (describe in Plans column)',
-  ];
-
-  // Example rows first
-  const exampleRows = [
-    ['--- EXAMPLE ROWS (delete these before uploading) ---','','','',''],
-    ['1','Published 3 blog posts on PQC migration and QKD','In Progress','Content Production & Quality','Publish 2 more blogs next week'],
-    ['2','Sent October newsletter to 500 enterprise subscribers','Done','Demand Generation & Lead Conversion',''],
-    ['3','Designed Cannes event banners and standees','Done','Creative Delivery & Productivity','Work on Luxembourg collateral'],
-    ['--- FILL YOUR TASKS BELOW THIS ROW ---','','','',''],
-    ['1','','In Progress','',''],
-    ['2','','','',''],
-    ['3','','','',''],
-    ['4','','','',''],
-    ['5','','','',''],
-  ];
-
-  // Build CSV
-  const allRows = [headers, ...exampleRows, [''], [''], ...kpiNote.map(k=>['',k,'','',''])];
-  const csvContent = allRows
-    .map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(','))
-    .join('\n');
-
-  const blob = new Blob(['\uFEFF' + csvContent], {type:'text/csv;charset=utf-8'});
+  const blob = new Blob(['\uFEFF' + csv], {type:'text/csv;charset=utf-8'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'QNu_Weekly_Report_Template.csv';
   document.body.appendChild(a); a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  toast('Template downloaded. Fill rows 7–11 (after the example rows) and upload.');
+  toast('Template downloaded. Fill it in and upload — KPI can be selected after upload.');
 }
 
 async function wkUploadExcel(input) {
@@ -593,11 +550,8 @@ async function wkUploadExcel(input) {
         });
       }
 
-      // Skip header + any instruction/separator rows (rows where col B starts with '---' or is empty)
-      const dataRows = rows.slice(1).filter(r => {
-        const col1 = String(r[1]||'').trim();
-        return col1 && !col1.startsWith('---') && !col1.startsWith('e.g.') && !col1.toLowerCase().startsWith('fill') && !col1.toLowerCase().startsWith('example');
-      });
+      // Skip header row and any rows where What Was Done (col B) is empty
+      const dataRows = rows.slice(1).filter(r => String(r[1]||'').trim());
 
       if (!dataRows.length) { toast('No task data found in file. Check the template format.', 'error'); return; }
 
@@ -609,8 +563,8 @@ async function wkUploadExcel(input) {
       dataRows.forEach((r, i) => {
         const work   = String(r[1]||'').trim();
         const status = String(r[2]||'in-progress').trim().toLowerCase().replace(/\s+/g,'-');
-        const kpi    = String(r[3]||'').trim();
-        const plans  = String(r[4]||'').trim();
+        const plans  = String(r[3]||'').trim();
+        const kpi    = ''; // KPI selected via dropdown after upload
 
         const div = document.createElement('div');
         div.innerHTML = rptTaskRowHTML(i);
