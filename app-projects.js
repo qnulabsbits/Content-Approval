@@ -138,6 +138,26 @@ function renderKanban() {
   c.innerHTML=html;
 }
 
+async function quickMarkTaskDone(taskId, projId) {
+  const proj = projects.find(p=>String(p.id)===String(projId));
+  const myName = normaliseName(SESSION?.full_name||'').toLowerCase();
+  const isPrimaryOwner = proj && (
+    normaliseName(proj.owner_name||'').toLowerCase()===myName
+    || proj.owner_id===SESSION?.user_id
+    || SESSION?.role==='admin' || SESSION?.role==='cmo'
+  );
+  if (!isPrimaryOwner) { toast('Only the primary project owner can mark tasks complete.','error'); return; }
+  try {
+    await dbUpdate('project_tasks', taskId, {
+      status: 'done',
+      notes_append: '[Marked done by project owner '+(SESSION?.full_name||'')+' on '+new Date().toLocaleDateString('en-IN')+']'
+    });
+    toast('Task marked as done.');
+    await loadProjects();
+    if(projectView==='table') renderProjectTable(); else renderKanban();
+  } catch(e) { toast('Error: '+e.message,'error'); }
+}
+
 function renderProjectTable() {
   const c=$('projectContent'); if(!c) return;
   const isAdmin=SESSION?.role==='admin';
@@ -243,6 +263,12 @@ function renderProjectTable() {
         +'</tr>';
     } else {
       /* One row per task — theme name only on first row */
+      const myNameLower=(normaliseName(SESSION?.full_name||'')||'').toLowerCase();
+      const isProjOwner=p&&(
+        (normaliseName(p.owner_name||'')||'').toLowerCase()===myNameLower
+        ||p.owner_id===SESSION?.user_id
+        ||SESSION?.role==='admin'||SESSION?.role==='cmo'
+      );
       tasks.forEach(function(t,ti){
         const isFirst=ti===0;
         const rowspan=tasks.length;
@@ -292,6 +318,7 @@ function renderProjectTable() {
         +'<td style="font-size:11px;color:var(--muted);max-width:220px;white-space:normal;padding:10px 12px">'+esc(cleanDesc.slice(0,150)||(isFirst?(p.description||'').slice(0,150):'')||'—')+'</td>'
         /* Source */
         +'<td style="font-size:11px;color:var(--muted);padding:10px 12px">'+esc(taskSource)+'</td>'
+        +(isProjOwner&&t.status!=='done'?('<td style="padding:6px 10px"><button onclick="event.stopPropagation();quickMarkTaskDone('+t.id+','+p.id+')" class="btn btn-secondary btn-xs" style="white-space:nowrap">✓ Mark Done</button></td>'):'<td></td>')
         +'</tr>';
       });
     }
@@ -363,6 +390,14 @@ async function saveTaskEdit(taskId, projId) {
   const title=$('tep_title')?.value.trim();
   if(!title){toast('Title cannot be empty.','error');return;}
   const newAssignee=($('tep_assignee')?.value||'').trim();
+  // Primary owner check — project owner can mark any task done
+  const proj = projects.find(p=>String(p.id)===String(projId));
+  const myName = normaliseName(SESSION?.full_name||'');
+  const isPrimaryOwner = proj && (
+    normaliseName(proj.owner_name||'').toLowerCase()===myName.toLowerCase()
+    || proj.owner_id===SESSION?.user_id
+    || SESSION?.role==='admin' || SESSION?.role==='cmo'
+  );
   const prevTask=(projectTasksCache[projId]||[]).find(x=>String(x.id)===String(taskId));
   const prevAssignee=prevTask?.assignee_name||'';
   const rawNotes=($('tep_notes')?.value||'').replace(/\nSource: [^\n]*/g,'').replace(/^Source: [^\n]*\n?/,'').trim();
