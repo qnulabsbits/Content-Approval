@@ -23,17 +23,17 @@ function loadReports() {
     </div>
     <div class="rpt-landing">
       <div class="rpt-landing-card" onclick="loadReportType('ceo')">
-        <div class="rpt-landing-icon">👔</div>
+        <div class="rpt-landing-icon"></div>
         <div class="rpt-landing-title">CEO Reports</div>
         <div class="rpt-landing-sub">Monthly marketing reports for CEO. Upload PPT, Word, PDF. View full HTML report by month.</div>
       </div>
       <div class="rpt-landing-card" onclick="loadReportType('cmo')">
-        <div class="rpt-landing-icon">📊</div>
+        <div class="rpt-landing-icon"></div>
         <div class="rpt-landing-title">CMO Reports</div>
         <div class="rpt-landing-sub">Monthly CMO dashboard. Upload reports. View compiled weekly team PPTs.</div>
       </div>
       <div class="rpt-landing-card" onclick="loadWeeklyReports()">
-        <div class="rpt-landing-icon">📝</div>
+        <div class="rpt-landing-icon"></div>
         <div class="rpt-landing-title">Weekly Marketing Reports</div>
         <div class="rpt-landing-sub">Team members submit weekly updates. Compiled into a 4-slide PPT every Tuesday 10 AM for CMO.</div>
       </div>
@@ -105,7 +105,7 @@ async function rptLoadLibrary(type) {
           <td>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
               ${files.map(f => `<a href="${esc(f.url)}" target="_blank" class="btn btn-secondary btn-xs" style="text-decoration:none" download>
-                ${f.type === 'pptx' ? '📊' : f.type === 'docx' ? '📄' : f.type === 'pdf' ? '📋' : '📁'} ${f.type?.toUpperCase() || 'File'}
+                ${f.type === 'pptx' ? '' : f.type === 'docx' ? '📄' : f.type === 'pdf' ? '📋' : '📁'} ${f.type?.toUpperCase() || 'File'}
               </a>`).join('')}
               ${files.length === 0 ? '<span style="font-size:12px;color:var(--muted)">No files yet</span>' : ''}
             </div>
@@ -357,7 +357,7 @@ async function rptLoadWeeklyContent(isAdmin, isCMO, userEmail) {
       <div class="rpt-sched-info" style="display:flex;gap:12px;flex-wrap:wrap">
         <div class="rpt-sched-pill rpt-sched-fri">📧 Friday: Team notified to submit</div>
         <div class="rpt-sched-pill rpt-sched-mon">📧 Monday: Reminder sent</div>
-        <div class="rpt-sched-pill rpt-sched-tue">📊 Tuesday 10AM: PPT compiled → CMO</div>
+        <div class="rpt-sched-pill rpt-sched-tue"> Tuesday 10AM: PPT compiled → CMO</div>
       </div>
     </div>`;
 
@@ -384,7 +384,7 @@ async function rptLoadWeeklyContent(isAdmin, isCMO, userEmail) {
       <div class="card">
         <div style="font-size:14px;font-weight:700;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between">
           <span>Team Submissions — Week of ${formatDate(weekStart)}</span>
-          <button onclick="rptCompileNow()" class="btn btn-primary btn-sm">📊 Compile PPT</button>
+          <button onclick="rptCompileNow()" class="btn btn-primary btn-sm"> Compile PPT</button>
         </div>
         <table class="table">
           <thead><tr><th>Team Member</th><th>Status</th><th>Work Done</th><th>KPI / Impact</th><th>Next Week Plan</th><th>Submitted</th></tr></thead>
@@ -425,31 +425,99 @@ async function rptLoadWeeklyContent(isAdmin, isCMO, userEmail) {
   }
 }
 
+const WK_KPI_OPTIONS = [
+  {group:"1. Brand, Marcom & Event", items:["Brand Awareness & Visibility","Integrated Marketing & Campaign Effectiveness","Event Reach & Engagement","Corporate & Media Visibility","Brand Reputation & Consistency"]},
+  {group:"2. Digital & Marketing Excellence", items:["Digital Presence & Engagement","Demand Generation & Lead Conversion","Marketing Pipeline Contribution","GTM & Product Launch Effectiveness","Marketing ROI & Operational Efficiency"]},
+  {group:"3. Design & Creative", items:["Creative Delivery & Productivity","Creative Quality & Effectiveness","Brand Consistency","Digital Experience Performance","Creative Engagement & Impact"]},
+  {group:"4. Content & Thought Leadership", items:["Content Production & Quality","Organic Search Performance","Thought Leadership & Industry Positioning","Content-Driven Lead Generation","Customer Advocacy & Success Stories"]},
+];
+
+function rptKpiOptionsHTML() {
+  let html = '<option value="">Select KPI...</option>';
+  WK_KPI_OPTIONS.forEach(g => {
+    html += `<optgroup label="${rptEsc(g.group)}">`;
+    g.items.forEach(i => { html += `<option value="${rptEsc(i)}">${rptEsc(i)}</option>`; });
+    html += '</optgroup>';
+  });
+  html += '<option value="__other__">Other (specify below)...</option>';
+  return html;
+}
+
+function rptTaskRowHTML(idx) {
+  return `<div class="wk-task-row" id="wkTask_${idx}" style="background:var(--surface2);border:1.5px solid var(--border);border-radius:8px;padding:12px 14px;margin-bottom:8px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:var(--accent)">Task ${idx+1}</div>
+      ${idx>0?`<button onclick="wkRemoveTask(${idx})" style="background:none;border:none;color:var(--muted);font-size:16px;cursor:pointer;line-height:1">x</button>`:''}
+    </div>
+    <div style="display:grid;gap:10px">
+      <div>
+        <div class="field-label">What was done <span style="color:var(--accent)">*</span></div>
+        <textarea class="field-textarea wk-work" rows="2" placeholder="Describe the work completed..."></textarea>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div>
+          <div class="field-label">Status</div>
+          <select class="field-select wk-status">
+            <option value="in-progress">In Progress</option>
+            <option value="done">Done</option>
+            <option value="to-do">To Do</option>
+            <option value="blocked">Blocked</option>
+          </select>
+        </div>
+        <div>
+          <div class="field-label">KPI</div>
+          <select class="field-select wk-kpi" onchange="wkKpiChange(this)">${rptKpiOptionsHTML()}</select>
+        </div>
+      </div>
+      <div class="wk-kpi-other-wrap" style="display:none">
+        <input class="field-input wk-kpi-other" placeholder="Specify KPI..."/>
+      </div>
+    </div>
+  </div>`;
+}
+
+function wkKpiChange(sel) {
+  const wrap = sel.closest('.wk-task-row').querySelector('.wk-kpi-other-wrap');
+  if (wrap) wrap.style.display = sel.value === '__other__' ? 'block' : 'none';
+}
+
+function wkRemoveTask(idx) {
+  const el = document.getElementById('wkTask_'+idx);
+  if (el) el.remove();
+}
+
+function wkAddTask() {
+  const wrap = document.getElementById('wkTasksWrap');
+  if (!wrap) return;
+  const idx = wrap.querySelectorAll('.wk-task-row').length;
+  const div = document.createElement('div');
+  div.innerHTML = rptTaskRowHTML(idx);
+  wrap.appendChild(div.firstElementChild);
+}
+
 function rptSubmissionForm(weekStart, userEmail) {
   return `
-  <div style="display:grid;gap:14px">
+  <div style="display:grid;gap:16px">
+
+    <!-- Box 1: Tasks this week (multi-task) -->
     <div>
-      <div class="field-label">Work done this week <span style="color:var(--accent)">*</span></div>
-      <textarea id="wk_work_done" class="field-textarea" rows="3" placeholder="Describe what you worked on this week..."></textarea>
+      <div style="font-size:12px;font-weight:700;color:var(--text);margin-bottom:8px">
+        1. What work was done this week
+        <span style="color:var(--accent)">*</span>
+      </div>
+      <div id="wkTasksWrap">${rptTaskRowHTML(0)}</div>
+      <button onclick="wkAddTask()" class="btn btn-secondary btn-sm" style="margin-top:4px">+ Add Another Task</button>
     </div>
+
+    <!-- Box 2: Plans for next week -->
     <div>
-      <div class="field-label">Status</div>
-      <select id="wk_status" class="field-select">
-        <option value="in-progress">In Progress</option>
-        <option value="done">Done</option>
-        <option value="to-do">To Do</option>
-        <option value="blocked">Blocked</option>
-      </select>
+      <div class="field-label">2. What will you be working on next week
+        <span style="font-size:11px;font-weight:400;color:var(--muted)"> — leave blank to carry forward In Progress tasks</span>
+      </div>
+      <textarea id="wk_plans" class="field-textarea" rows="3"
+        placeholder="Describe your plans for next week. If blank, all In Progress tasks above will be carried forward automatically."></textarea>
     </div>
-    <div>
-      <div class="field-label">Impact / KPI</div>
-      <textarea id="wk_kpi" class="field-textarea" rows="2" placeholder="e.g. 96,813 LinkedIn impressions, 22 companies clicked through..."></textarea>
-    </div>
-    <div>
-      <div class="field-label">Plans for next week</div>
-      <textarea id="wk_plans" class="field-textarea" rows="2" placeholder="Leave blank to auto-fill from 'In Progress' work above..."></textarea>
-      <div style="font-size:11px;color:var(--muted);margin-top:4px">If left blank, your In Progress work will be carried forward automatically.</div>
-    </div>
+
     <div style="display:flex;gap:10px;justify-content:flex-end">
       <button onclick="rptSubmitWeekly('${weekStart}','${userEmail}')" class="btn btn-primary">Submit Update</button>
     </div>
@@ -488,12 +556,32 @@ function rptEditSubmission() {
 }
 
 async function rptSubmitWeekly(weekStart, userEmail) {
-  const workDone = ($('wk_work_done')?.value || '').trim();
-  const status   = $('wk_status')?.value || 'in-progress';
-  const kpi      = ($('wk_kpi')?.value || '').trim();
-  const plans    = ($('wk_plans')?.value || '').trim() || workDone; // auto-fill
+  // Collect all task rows
+  const taskRows = document.querySelectorAll('#wkTasksWrap .wk-task-row');
+  const tasks = [];
+  taskRows.forEach(row => {
+    const work   = (row.querySelector('.wk-work')?.value || '').trim();
+    const status = row.querySelector('.wk-status')?.value || 'in-progress';
+    const kpiSel = row.querySelector('.wk-kpi');
+    const kpiVal = kpiSel?.value === '__other__'
+      ? (row.querySelector('.wk-kpi-other')?.value.trim() || '')
+      : (kpiSel?.value || '');
+    if (work) tasks.push({ work, status, kpi: kpiVal });
+  });
 
-  if (!workDone) { toast('Please fill in work done this week.', 'error'); return; }
+  if (!tasks.length) { toast('Please fill in at least one task.', 'error'); return; }
+
+  // Build combined work_done string
+  const workDone = tasks.map((t,i) => `${i+1}. ${t.work} [${t.status.replace('-',' ')}]${t.kpi?' | KPI: '+t.kpi:''}`).join('\n');
+  const statusSummary = tasks.some(t=>t.status==='blocked') ? 'blocked'
+    : tasks.every(t=>t.status==='done') ? 'done'
+    : tasks.some(t=>t.status==='in-progress') ? 'in-progress' : 'to-do';
+  const kpiSummary = tasks.map(t=>t.kpi).filter(Boolean).join(', ');
+
+  // Auto-fill plans from in-progress tasks if blank
+  const plansInput = ($('wk_plans')?.value || '').trim();
+  const inProgressWork = tasks.filter(t=>t.status==='in-progress').map(t=>t.work).join('\n');
+  const plans = plansInput || inProgressWork || workDone;
 
   const name = weeklyTeamMembers.find(m => m.email === userEmail)?.name || SESSION?.full_name || userEmail;
 
@@ -502,8 +590,8 @@ async function rptSubmitWeekly(weekStart, userEmail) {
     user_name: name,
     week_start: weekStart,
     work_done: workDone,
-    status,
-    kpi_impact: kpi,
+    status: statusSummary,
+    kpi_impact: kpiSummary,
     plans_next_week: plans,
     submitted_at: new Date().toISOString()
   };
@@ -633,24 +721,18 @@ async function rptGenerateWeeklyPPT(subs, members, weekStart) {
           <div class="ppt-slide-name">${esc(s.user_name || m.name)}</div>
           <div class="ppt-slide-week">Week of ${formatDate(weekStart)}</div>
         </div>
-        <div class="ppt-slide-body">
-          <div class="ppt-section">
+        <div class="ppt-slide-body" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:16px">
+          <div class="ppt-section" style="grid-column:1/-1">
             <div class="ppt-section-label">WORK DONE THIS WEEK</div>
-            <div class="ppt-section-text">${esc(s.work_done||'—')}</div>
+            <div class="ppt-section-text" style="font-size:12px;white-space:pre-line">${esc(s.work_done||'—')}</div>
           </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
-            <div class="ppt-section">
-              <div class="ppt-section-label">STATUS</div>
-              <div class="ppt-status-badge" style="background:${statusColor}">${(s.status||'').replace('-',' ').toUpperCase()}</div>
-            </div>
-            <div class="ppt-section">
-              <div class="ppt-section-label">KPI / IMPACT</div>
-              <div class="ppt-section-text">${esc(s.kpi_impact||'—')}</div>
-            </div>
+          <div class="ppt-section">
+            <div class="ppt-section-label">KPI / IMPACT</div>
+            <div class="ppt-section-text" style="font-size:12px">${esc(s.kpi_impact||'—')}</div>
           </div>
           <div class="ppt-section">
             <div class="ppt-section-label">PLANS FOR NEXT WEEK</div>
-            <div class="ppt-section-text">${esc(s.plans_next_week || s.work_done||'—')}</div>
+            <div class="ppt-section-text" style="font-size:12px;white-space:pre-line">${esc(s.plans_next_week || s.work_done||'—')}</div>
           </div>
         </div>
       </div>`;
