@@ -1096,6 +1096,23 @@ async function cfsPost() {
     // Save latest edits first so Webflow gets the most current content
     await contentSaveEdits(true);
     const ef=contentGetFields(contentActive);
+
+    // For Whitepapers: pre-build embed code and include in initial post
+    if (ct === 'Whitepaper') {
+      const pdfUrl = encodeURIComponent(ef.whitepaper_pdf_url || '');
+      const title  = encodeURIComponent(contentActive.title || 'Whitepaper');
+      const formSrc = `${ZOHO_MASTER_FORM_URL}?Whitepaper_Title=${title}&Whitepaper_URL=${pdfUrl}`;
+      const embedCode = `<div class="iframe-wrapper">
+<iframe aria-label="${(contentActive.title||'Whitepaper').replace(/"/g,"'")}" frameborder="0" src="${formSrc}"></iframe>
+</div>
+<style>
+.iframe-wrapper iframe { width:520px; height:600px; border:none; }
+@media screen and (max-width:991px){ .iframe-wrapper iframe { width:290px; height:580px; } }
+</style>`;
+      ef['whitepaper-form'] = embedCode;
+      ef.whitepaper_form_embed = embedCode;
+    }
+
     // If item already exists in Webflow → UPDATE it, not create a new one
     const existingItemId=contentActive.webflow_item_id||null;
     const payload={
@@ -1285,8 +1302,9 @@ async function cfsGenerateAndPushFormEmbed(row, webflowItemId) {
     await dbUpdate(CONTENT_TABLE, row.id, { extra_fields: JSON.stringify(ef) });
     row.extra_fields = JSON.stringify(ef);
 
-    // Push embed to Webflow CMS embed field
+    // Push embed to Webflow CMS using standard update action
     if (webflowItemId) {
+      const embedRow = { ...row, content_type: row.content_type || 'Whitepaper' };
       await fetch(WEBFLOW_EDGE, {
         method: 'POST',
         headers: {
@@ -1295,10 +1313,15 @@ async function cfsGenerateAndPushFormEmbed(row, webflowItemId) {
           'apikey': SUPA_KEY
         },
         body: JSON.stringify({
-          action: 'update_field',
+          action: 'update',
           item_id: webflowItemId,
-          fields: { 'embed': embedCode, 'm-embed': embedCode },
-          row: row
+          publish_mode: 'live',
+          row: embedRow,
+          // Pass embed as override fields with the correct Webflow slug
+          fields: {
+            'whitepaper-form': embedCode,
+            'embed': embedCode
+          }
         })
       }).catch(e => console.warn('Webflow embed update failed:', e.message));
     }
