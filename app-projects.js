@@ -150,7 +150,7 @@ async function quickMarkTaskDone(taskId, projId) {
   try {
     await dbUpdate('project_tasks', taskId, {
       status: 'done',
-      notes_append: '[Marked done by project owner '+(SESSION?.full_name||'')+' on '+new Date().toLocaleDateString('en-IN')+']'
+      description: ((projectTasksCache[projId]||[]).find(x=>String(x.id)===String(taskId))?.description||'') + '\n[Marked done by project owner '+(SESSION?.full_name||'')+' on '+new Date().toLocaleDateString('en-IN')+']'
     });
     toast('Task marked as done.');
     await loadProjects();
@@ -329,9 +329,30 @@ function renderProjectTable() {
 
 /* ── Task edit MODAL ── */
 async function openTaskEditModal(taskId, projId) {
+  const isNew = taskId === 'new';
   const taskIdStr=String(taskId), projIdStr=String(projId);
   const p=projects.find(x=>String(x.id)===projIdStr);
   if(!p){toast('Project not found — try refreshing.','error');return;}
+  // Creating a new task — clear fields and show modal
+  if (isNew) {
+    const m=$('taskEditModal'); if(!m) return;
+    m.setAttribute('data-panelfor','new');
+    m.setAttribute('data-projid',projIdStr);
+    $('tep_title').value='';
+    $('tep_status').value='todo';
+    $('tep_priority').value='medium';
+    $('tep_assignee').value='';
+    $('tep_due').value='';
+    $('tep_notes').value='';
+    $('tep_project_name').textContent=p.title;
+    if($('tepSaveBtn')) { $('tepSaveBtn').textContent='Create Task'; $('tepSaveBtn').onclick=()=>saveNewTaskInProject(projIdStr); }
+    await loadUsersForAssignee().then(users=>{
+      const dl=$('tepAssigneeList'); if(!dl) return;
+      dl.innerHTML=users.map(u=>`<option value="${esc(normaliseName(u.full_name)||u.full_name)}" label="${esc(normaliseName(u.full_name)||u.full_name)}"></option>`).join('');
+    });
+    showModal('taskEditModal');
+    return;
+  }
   let tasks=projectTasksCache[p.id]||[];
   if(!tasks.length){
     try{
@@ -385,6 +406,29 @@ async function openTaskEditModal(taskId, projId) {
 
 // Keep old name as alias for any remaining calls
 function openTaskEditPanel(taskId,projId){openTaskEditModal(taskId,projId);}
+
+async function saveNewTaskInProject(projId) {
+  const title=$('tep_title')?.value.trim();
+  if(!title){toast('Task title cannot be empty.','error');return;}
+  const btn=$('tepSaveBtn');
+  if(btn){btn.disabled=true;btn.textContent='Creating...';}
+  try {
+    await dbInsert('project_tasks',{
+      project_id:parseInt(projId),
+      title,
+      status:$('tep_status')?.value||'todo',
+      priority:$('tep_priority')?.value||'medium',
+      assignee_name:($('tep_assignee')?.value||'').trim()||null,
+      due_date:$('tep_due')?.value||null,
+      description:$('tep_notes')?.value||''
+    });
+    toast('Task added to project.');
+    closeModal('taskEditModal');
+    await loadProjects();
+    if(projectView==='table') renderProjectTable(); else renderKanban();
+  } catch(e){toast('Error: '+e.message,'error');}
+  finally{if(btn){btn.disabled=false;btn.textContent='Create Task';}}
+}
 
 async function saveTaskEdit(taskId, projId) {
   const title=$('tep_title')?.value.trim();
@@ -691,10 +735,98 @@ function openAddProject() {
   showModal('addProjectModal');
 }
 
+function rptDuplicateProjectDialog(newTitle, similar) {
+  return new Promise(resolve => {
+    // Build existing project list
+    const listHTML = similar.map(p => `
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;
+        background:var(--surface2);border:1.5px solid var(--border);border-radius:8px;margin-bottom:8px">
+        <div>
+          <div style="font-size:13px;font-weight:600">${esc(p.title)}</div>
+          <div style="font-size:11px;color:var(--muted);margin-top:2px">
+            ${p.type||''} · ${(p.status||'').replace(/-/g,' ')} · Owner: ${esc(p.owner_name||'—')}
+          </div>
+        </div>
+        <button onclick="window._dupResolve({action:'task',projectId:'${p.id}'})"
+          class="btn btn-secondary btn-sm" style="white-space:nowrap;flex-shrink:0">
+          + Add Task Here
+        </button>
+      </div>`).join('');
+
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px';
+    overlay.innerHTML = `
+      <div style="background:var(--surface);border-radius:14px;max-width:520px;width:100%;
+        box-shadow:0 8px 40px rgba(0,0,0,0.3);overflow:hidden">
+        <div style="background:var(--accent);padding:14px 20px">
+          <div style="font-size:15px;font-weight:700;color:#fff">Similar Project Already Exists</div>
+        </div>
+        <div style="padding:20px">
+          <p style="font-size:13px;color:var(--muted);margin-bottom:14px">
+            A project similar to <strong style="color:var(--text)">"${esc(newTitle)}"</strong> was found:
+          </p>
+          ${listHTML}
+          <div style="border-top:1px solid var(--border);margin-top:16px;padding-top:14px">
+            <div style="font-size:12px;color:var(--muted);margin-bottom:12px">
+              Or create a new separate project:
+            </div>
+            <div style="display:flex;gap:10px">
+              <button onclick="window._dupResolve(null)"
+                class="btn btn-secondary" style="flex:1">Cancel</button>
+              <button onclick="window._dupResolve({action:'create'})"
+                class="btn btn-primary" style="flex:1;background:var(--accent)">
+                Create New Project Anyway
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+
+    window._dupResolve = (val) => {
+      overlay.remove();
+      delete window._dupResolve;
+      resolve(val);
+    };
+    overlay.onclick = e => { if(e.target===overlay) window._dupResolve(null); };
+    document.body.appendChild(overlay);
+  });
+}
+
 async function saveNewProject() {
   const title=$('apTitle').value.trim();
   if(!title){toast('Please enter a project title.','error');return;}
-  const btn=$('apSaveBtn'); btn.disabled=true; btn.textContent='Saving...';
+  const btn=$('apSaveBtn'); btn.disabled=true; btn.textContent='Checking...'
+
+  // ── Duplicate check ──────────────────────────────────────────
+  const titleLower = title.toLowerCase().trim();
+  const similar = projects.filter(p => {
+    const pt = (p.title||'').toLowerCase().trim();
+    // Exact match
+    if (pt === titleLower) return true;
+    // Very similar — same words (80%+ overlap)
+    const words1 = new Set(titleLower.split(/\s+/).filter(w=>w.length>2));
+    const words2 = new Set(pt.split(/\s+/).filter(w=>w.length>2));
+    if (!words1.size) return false;
+    const common = [...words1].filter(w => words2.has(w)).length;
+    return common / words1.size >= 0.8;
+  });
+
+  if (similar.length > 0) {
+    btn.disabled = false; btn.textContent = 'Create Project';
+    // Show custom 3-button duplicate dialog
+    const choice = await rptDuplicateProjectDialog(title, similar);
+    // choice: 'create' = create anyway, 'task' = add task to existing, null = cancel
+    if (!choice) return;
+    if (choice.action === 'task') {
+      // Open task creation for the chosen existing project
+      closeModal('addProjectModal');
+      openTaskEditModal('new', choice.projectId);
+      return;
+    }
+    // choice.action === 'create' — fall through to create
+    btn.disabled = true; btn.textContent = 'Saving...';
+  }
+
   try {
     const apTypeVal=$('apType').value==='other'?($('apTypeOther')?.value.trim()||'other'):$('apType').value;
     const res=await dbInsert('projects',{
