@@ -26,7 +26,6 @@ const COLLECTION_FIELDS = {
     {label:'Short Para',slug:'short-para',type:'textarea'},
     {label:'Whitepaper Content',slug:'whitepaper-content',type:'richtext'},
     {label:'Whitepaper Image',slug:'whitepaper-image',type:'image'},
-    {label:'Whitepaper Date',slug:'whitepaper-date',type:'date'},
     {label:'FAQ 1 Question',slug:'faq01',type:'text'},
     {label:'FAQ 1 Answer',slug:'faq-descp',type:'textarea'},
     {label:'FAQ 2 Question',slug:'faq02',type:'text'},
@@ -57,7 +56,6 @@ const COLLECTION_FIELDS = {
     {label:'Small Info',slug:'small-info',type:'text'},
     {label:'Case Study Content',slug:'casestudy-content',type:'richtext'},
     {label:'Case Study Image',slug:'whitepaper-image',type:'image'},
-    {label:'Case Study Date',slug:'whitepaper-date',type:'date'},
     {label:'About the Client',slug:'about-the-client',type:'textarea'},
     {label:'Testimonial',slug:'testimonial',type:'text'},
     {label:'Testimonial Name',slug:'testimonial-name',type:'text'},
@@ -1032,12 +1030,8 @@ function cfsValidateDateField() {
   const val = dateInput.value;
   // Sync to the actual date field in the content form
   const ct = contentActive.content_type || 'Blog';
-  const slugMap = {Blog:'date-and-Time', Whitepaper:'whitepaper-date', Newsletter:'pr-published-date', Other:'whitepaper-date'};
-  const slug = slugMap[ct];
-  const formDate = $('cm_ff_'+slug.replace(/-/g,'_').replace(/[^a-zA-Z0-9_]/g,'_'));
-  // Try the safeId version
-  const formDateAlt = $('cm_ff_'+safeId(slug));
-  const target = formDate || formDateAlt;
+  // Publication date is always driven by cfsDateRequired (unified field)
+  const target = $('cfsDateRequired');
   if (target && val) target.value = val;
   if (msg) msg.style.display = val ? 'none' : 'inline';
   // Enable/disable post button based on date + approval
@@ -1073,16 +1067,17 @@ async function cfsPost() {
   // Validate date field for Whitepapers
   const ct=contentActive.content_type||'Blog';
   if(ct==='Whitepaper'){
-    const dateEl=$('cm_ff_whitepaper-date');
-    if(!dateEl||!dateEl.value){toast('Please enter the Whitepaper Date before publishing.','error');if(dateEl)dateEl.focus();return;}
+    // Publication date comes from cfsDateRequired (the unified date field)
+    const dateEl=$('cfsDateRequired');
+    if(!dateEl||!dateEl.value){toast('Please set the Publication Date before publishing.','error');if(dateEl)dateEl.focus();return;}
   }
   if(ct==='Newsletter'){
-    const dateEl=$('cm_ff_pr-published-date');
-    if(!dateEl||!dateEl.value){toast('Please enter the PR Published Date before publishing.','error');if(dateEl)dateEl.focus();return;}
+    const dateEl=$('cfsDateRequired');
+    if(!dateEl||!dateEl.value){toast('Please set the Publication Date before publishing.','error');if(dateEl)dateEl.focus();return;}
   }
   if(ct==='Blog'){
-    const dateEl=$('cm_ff_date-and-Time');
-    if(!dateEl||!dateEl.value){toast('Please enter the Blog Date before publishing.','error');if(dateEl)dateEl.focus();return;}
+    const dateEl=$('cfsDateRequired');
+    if(!dateEl||!dateEl.value){toast('Please set the Publication Date before publishing.','error');if(dateEl)dateEl.focus();return;}
   }
   const btn=$('cfsPostBtn'), result=$('cfsPostResult');
   btn.disabled=true; btn.textContent='Posting...'; result.textContent='';
