@@ -3,6 +3,12 @@
    CEO Reports / CMO Reports / Weekly Marketing Team Reports
 ═══════════════════════════════════════════════════════════ */
 
+// ── Helpers ──────────────────────────────────────────────────────
+function rptEsc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
 // ── Supabase tables needed: ───────────────────────────────────────
 // reports_library  : id, type (ceo/cmo), month, year, title, files(json), html_content, created_at, created_by
 // weekly_submissions: id, user_email, user_name, week_start, work_done, status, kpi_impact, plans_next_week, submitted_at
@@ -627,21 +633,35 @@ async function rptManageTeam() {
   const members = await sbFetch('weekly_team_members?order=name.asc&select=*').catch(() => []) || [];
 
   overlay.innerHTML = `
-    <div style="background:var(--surface);border-radius:12px;max-width:560px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,0.25)">
+    <div style="background:var(--surface);border-radius:12px;max-width:600px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,0.25)">
       <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
         <div style="font-size:15px;font-weight:700">Manage Weekly Report Team</div>
         <button onclick="this.closest('[style*=fixed]').remove()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--muted)">✕</button>
       </div>
-      <div style="padding:20px">
+      <div style="padding:20px;max-height:80vh;overflow-y:auto">
         <table class="table" style="margin-bottom:16px">
           <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Active</th><th></th></tr></thead>
           <tbody id="teamMemberRows">
-          ${members.map(m => `<tr>
-            <td>${esc(m.name)}</td>
-            <td style="font-size:12px">${esc(m.email)}</td>
-            <td style="font-size:12px">${esc(m.role||'')}</td>
-            <td>${m.active ? '✓' : '—'}</td>
-            <td><button onclick="rptToggleMember('${m.id}',${!m.active})" class="btn btn-secondary btn-xs">${m.active?'Deactivate':'Activate'}</button></td>
+          ${members.map(m => `<tr id="tmRow_${m.id}">
+            <td style="font-weight:600">${rptEsc(m.name)}</td>
+            <td style="font-size:12px;color:var(--muted)">${rptEsc(m.email)}</td>
+            <td id="tmRoleCell_${m.id}">
+              <div style="display:flex;align-items:center;gap:6px">
+                <span id="tmRoleText_${m.id}" style="font-size:12px">${rptEsc(m.role||'—')}</span>
+                <button onclick="rptEditRole('${m.id}','${rptEsc((m.role||'').replace(/'/g,"\'"))}')"
+                  class="btn btn-secondary btn-xs" style="padding:2px 8px;font-size:11px">Edit</button>
+              </div>
+            </td>
+            <td style="text-align:center">${m.active
+              ? '<span style="color:var(--green);font-weight:700">Active</span>'
+              : '<span style="color:var(--muted)">Inactive</span>'}</td>
+            <td style="white-space:nowrap">
+              <button onclick="rptToggleMember('${m.id}',${!m.active})"
+                class="btn btn-secondary btn-xs"
+                style="${m.active?'color:#DC2626':'color:var(--green)'}">
+                ${m.active?'Deactivate':'Activate'}
+              </button>
+            </td>
           </tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--muted)">No members yet</td></tr>'}
           </tbody>
         </table>
@@ -661,6 +681,43 @@ async function rptManageTeam() {
     </div>`;
   overlay.onclick = e => { if(e.target===overlay) overlay.remove(); };
   document.body.appendChild(overlay);
+}
+
+function rptEditRole(id, currentRole) {
+  const cell = document.getElementById('tmRoleCell_'+id);
+  if (!cell) return;
+  cell.innerHTML = `
+    <div style="display:flex;align-items:center;gap:6px">
+      <input id="tmRoleInput_${id}" class="field-input" value="${rptEsc(currentRole)}"
+        style="font-size:12px;padding:4px 8px;width:160px"
+        onkeydown="if(event.key==='Enter') rptSaveRole('${id}');if(event.key==='Escape') rptManageTeam()"/>
+      <button onclick="rptSaveRole('${id}')" class="btn btn-primary btn-xs">Save</button>
+      <button onclick="rptManageTeam()" class="btn btn-secondary btn-xs">Cancel</button>
+    </div>`;
+  setTimeout(() => document.getElementById('tmRoleInput_'+id)?.focus(), 50);
+}
+
+async function rptSaveRole(id) {
+  const input = document.getElementById('tmRoleInput_'+id);
+  const role = (input?.value || '').trim();
+  if (!role) { toast('Role cannot be empty.', 'error'); return; }
+  try {
+    await sbFetch(`weekly_team_members?id=eq.${id}`, {
+      method: 'PATCH',
+      headers: {'Content-Type':'application/json','Prefer':'return=minimal'},
+      body: JSON.stringify({ role })
+    });
+    // Update inline without full reload
+    const textEl = document.getElementById('tmRoleText_'+id);
+    const cell = document.getElementById('tmRoleCell_'+id);
+    if (cell) cell.innerHTML = `
+      <div style="display:flex;align-items:center;gap:6px">
+        <span id="tmRoleText_${id}" style="font-size:12px">${rptEsc(role)}</span>
+        <button onclick="rptEditRole('${id}','${rptEsc(role.replace(/'/g,"\'"))}')"
+          class="btn btn-secondary btn-xs" style="padding:2px 8px;font-size:11px">Edit</button>
+      </div>`;
+    toast('Role updated.');
+  } catch(e) { toast('Failed: ' + e.message, 'error'); }
 }
 
 async function rptAddMember() {
