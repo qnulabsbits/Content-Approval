@@ -501,9 +501,137 @@ function wkAddTask() {
   wrap.appendChild(div.firstElementChild);
 }
 
+function wkDownloadTemplate() {
+  // Build Excel-compatible CSV template
+  const headers = ['Task #','What Was Done','Status','KPI','Plans for Next Week'];
+  const rows = [
+    ['1','e.g. Published 3 blog posts on PQC migration','In Progress','Content Production & Quality','Continue blog series'],
+    ['2','e.g. Sent October newsletter to 500 subscribers','Done','Demand Generation & Lead Conversion',''],
+    ['3','','To Do / In Progress / Done / Blocked','Select from: Brand Awareness & Visibility | Digital Presence & Engagement | Creative Delivery & Productivity | Content Production & Quality | Others',''],
+  ];
+  const csvContent = [headers, ...rows]
+    .map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(','))
+    .join('\n');
+  const blob = new Blob(['\uFEFF'+csvContent], {type:'text/csv;charset=utf-8'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'Weekly_Report_Template.csv';
+  document.body.appendChild(a); a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast('Template downloaded. Fill it in and upload to submit.');
+}
+
+async function wkUploadExcel(input) {
+  const file = input?.files?.[0];
+  if (!file) return;
+  const ext = file.name.split('.').pop().toLowerCase();
+
+  // Parse CSV or Excel via SheetJS if available
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    try {
+      let rows = [];
+      if (typeof XLSX !== 'undefined' && (ext === 'xlsx' || ext === 'xls')) {
+        const wb = XLSX.read(e.target.result, {type:'array'});
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        rows = XLSX.utils.sheet_to_json(ws, {header:1, defval:''});
+      } else {
+        // Parse CSV
+        const text = new TextDecoder('utf-8').decode(new Uint8Array(e.target.result));
+        rows = text.split('\n').map(r => {
+          const cells = []; let cur = ''; let inQ = false;
+          for (let i = 0; i < r.length; i++) {
+            if (r[i] === '"') { inQ = !inQ; }
+            else if (r[i] === ',' && !inQ) { cells.push(cur.trim()); cur = ''; }
+            else cur += r[i];
+          }
+          cells.push(cur.trim()); return cells;
+        });
+      }
+
+      // Skip header row, filter empty rows
+      const dataRows = rows.slice(1).filter(r => r.length >= 2 && String(r[1]||'').trim());
+
+      if (!dataRows.length) { toast('No task data found in file. Check the template format.', 'error'); return; }
+
+      // Clear existing task rows and populate from file
+      const wrap = document.getElementById('wkTasksWrap');
+      if (!wrap) return;
+      wrap.innerHTML = '';
+
+      dataRows.forEach((r, i) => {
+        const work   = String(r[1]||'').trim();
+        const status = String(r[2]||'in-progress').trim().toLowerCase().replace(/\s+/g,'-');
+        const kpi    = String(r[3]||'').trim();
+        const plans  = String(r[4]||'').trim();
+
+        const div = document.createElement('div');
+        div.innerHTML = rptTaskRowHTML(i);
+        const node = div.firstElementChild;
+        wrap.appendChild(node);
+
+        // Fill values
+        const taskRow = document.getElementById('wkTask_'+i);
+        if (!taskRow) return;
+        const workEl   = taskRow.querySelector('.wk-work');
+        const statusEl = taskRow.querySelector('.wk-status');
+        const kpiEl    = taskRow.querySelector('.wk-kpi');
+
+        if (workEl)   workEl.value = work;
+        if (statusEl) {
+          const validStatuses = ['in-progress','done','to-do','blocked'];
+          statusEl.value = validStatuses.includes(status) ? status : 'in-progress';
+        }
+        if (kpiEl) {
+          // Try to match KPI option
+          const opts = Array.from(kpiEl.options).map(o=>o.value.toLowerCase());
+          const matchIdx = opts.findIndex(o => o && kpi.toLowerCase().includes(o.split(' ')[0].toLowerCase()));
+          if (matchIdx > 0) kpiEl.selectedIndex = matchIdx;
+          else if (kpi) {
+            kpiEl.value = '__other__';
+            const otherWrap = taskRow.querySelector('.wk-kpi-other-wrap');
+            const otherInput = taskRow.querySelector('.wk-kpi-other');
+            if (otherWrap) otherWrap.style.display = 'block';
+            if (otherInput) otherInput.value = kpi;
+          }
+        }
+
+        // If plans found in last column, fill plans textarea
+        if (plans && i === 0) {
+          const plansEl = document.getElementById('wk_plans');
+          if (plansEl && !plansEl.value) plansEl.value = plans;
+        }
+      });
+
+      toast(`${dataRows.length} task(s) loaded from file. Review and submit.`);
+    } catch(err) {
+      toast('Could not read file: ' + err.message, 'error');
+    }
+  };
+  reader.readAsArrayBuffer(file);
+  input.value = ''; // reset so same file can be re-uploaded
+}
+
 function rptSubmissionForm(weekStart, userEmail) {
   return `
   <div style="display:grid;gap:16px">
+
+    <!-- Excel upload strip -->
+    <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;
+      background:var(--surface2);border:1.5px dashed var(--border);border-radius:8px;flex-wrap:wrap">
+      <div style="font-size:12px;color:var(--muted);flex:1">
+        Fill using Excel / CSV template for faster submission
+      </div>
+      <button onclick="wkDownloadTemplate()" class="btn btn-secondary btn-sm">
+        Download Template
+      </button>
+      <label class="btn btn-secondary btn-sm" style="cursor:pointer;margin:0">
+        Upload Filled Template
+        <input type="file" accept=".csv,.xlsx,.xls" onchange="wkUploadExcel(this)"
+          style="display:none"/>
+      </label>
+    </div>
 
     <!-- Box 1: Tasks this week (multi-task) -->
     <div>
