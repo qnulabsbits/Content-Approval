@@ -234,7 +234,9 @@ function renderCRMLeadsTable() {
     h += `<tr><td colspan="${LEADS_FIELDS.length}" style="text-align:center;padding:32px;color:var(--muted)">No leads match the current filters</td></tr>`;
   } else {
     filtered.forEach(lead => {
-      h += `<tr style="cursor:pointer" onclick="crmShowLeadDetail(${JSON.stringify(JSON.stringify(lead))})">`;
+      const lid = lead.id || lead.Email || lead.Full_Name || Math.random();
+      window['_crm_'+lid] = lead;
+      h += `<tr style="cursor:pointer" onclick="crmShowLeadDetail('${lid}')">`;
       LEADS_FIELDS.forEach(f => {
         let val = lead[f.key];
         const display = f.render ? f.render(val) : (val == null ? '-' : esc(String(val)));
@@ -289,7 +291,9 @@ function renderCRMDealsTable() {
     h += `<tr><td colspan="${DEALS_FIELDS.length}" style="text-align:center;padding:32px;color:var(--muted)">No deals match the current filters</td></tr>`;
   } else {
     filtered.forEach(deal => {
-      h += `<tr style="cursor:pointer" onclick="crmShowDealDetail(${JSON.stringify(JSON.stringify(deal))})">`;
+      const did = deal.id || deal.Deal_Name || Math.random();
+      window['_crm_'+did] = deal;
+      h += `<tr style="cursor:pointer" onclick="crmShowDealDetail('${did}')">`;
       DEALS_FIELDS.forEach(f => {
         let val = deal[f.key];
         const display = f.render ? f.render(val) : (val == null ? '-' : esc(String(val)));
@@ -305,7 +309,9 @@ function renderCRMDealsTable() {
 
 // ── Detail panels ─────────────────────────────────────────────────
 function crmShowLeadDetail(id) {
-  const lead = window['_crm_'+id]; if(!lead) return;
+  // Try cache first, then search all loaded leads
+  const lead = window['_crm_'+id] || crmLeads.find(l => String(l.id||l.Email||l.Full_Name) === String(id));
+  if (!lead) { toast('Lead data not found — please refresh.', 'error'); return; }
   const overlay = document.createElement('div');
   overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px';
   let rows = LEADS_FIELDS.map(f => {
@@ -316,7 +322,7 @@ function crmShowLeadDetail(id) {
   }).join('');
   overlay.innerHTML = `<div style="background:var(--surface);border-radius:14px;max-width:680px;width:100%;max-height:88vh;overflow-y:auto;box-shadow:0 8px 40px rgba(0,0,0,0.25)">
     <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:var(--surface)">
-      <div style="font-size:15px;font-weight:700">👤 ${esc(lead.Full_Name||lead.Last_Name||'Lead')}</div>
+      <div style="font-size:15px;font-weight:700">${esc(lead.Full_Name||lead.Last_Name||'Lead')}</div>
       <button onclick="this.closest('[style*=fixed]').remove()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--muted)">✕</button>
     </div>
     <table style="width:100%">${rows}</table>
@@ -326,7 +332,8 @@ function crmShowLeadDetail(id) {
 }
 
 function crmShowDealDetail(id) {
-  const deal = window['_crm_'+id]; if(!deal) return;
+  const deal = window['_crm_'+id] || crmDeals.find(d => String(d.id||d.Deal_Name) === String(id));
+  if (!deal) { toast('Deal data not found — please refresh.', 'error'); return; }
   const overlay = document.createElement('div');
   overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px';
   let rows = DEALS_FIELDS.map(f => {
@@ -337,7 +344,7 @@ function crmShowDealDetail(id) {
   }).join('');
   overlay.innerHTML = `<div style="background:var(--surface);border-radius:14px;max-width:680px;width:100%;max-height:88vh;overflow-y:auto;box-shadow:0 8px 40px rgba(0,0,0,0.25)">
     <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:var(--surface)">
-      <div style="font-size:15px;font-weight:700">💼 ${esc(deal.Deal_Name||'Deal')}</div>
+      <div style="font-size:15px;font-weight:700">${esc(deal.Deal_Name||'Deal')}</div>
       <button onclick="this.closest('[style*=fixed]').remove()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--muted)">✕</button>
     </div>
     <table style="width:100%">${rows}</table>
