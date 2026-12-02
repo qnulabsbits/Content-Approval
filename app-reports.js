@@ -78,7 +78,7 @@ async function rptLoadLibrary(type) {
   const c = $('rptLibraryContent');
   try {
     const token = await getToken();
-    const rows = await sbFetch(`reports_library?type=eq.${type}&order=year.desc,month.desc&select=*`);
+    const rows = await sbFetch(`reports_library?type=eq.${type}&order=year.desc,created_at.desc&select=*`);
 
     // Add November 2026 default if no records yet
     const months = rows && rows.length > 0 ? rows : [{
@@ -106,7 +106,7 @@ async function rptLoadLibrary(type) {
         const files = Array.isArray(r.files) ? r.files : (r.files ? JSON.parse(r.files) : []);
         const hasHtml = r.has_html || r.id === 'nov2026-default';
         html += `<tr>
-          <td style="font-weight:700;white-space:nowrap">${r.month} ${r.year}</td>
+          <td style="font-weight:700;white-space:nowrap">${r.kind==='weekly' ? 'Week of '+formatDate(r.week_start) : r.month+' '+r.year}</td>
           <td>${esc(r.title || 'Monthly Report')}</td>
           <td>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -118,8 +118,8 @@ async function rptLoadLibrary(type) {
           </td>
           <td>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
-              ${hasHtml ? `<button onclick="rptOpenHtmlReport('${r.id}')" class="btn btn-primary btn-xs">View Report</button>` : ''}
-              <button onclick="rptUploadToMonth('${r.id}','${r.month}','${r.year}')" class="btn btn-secondary btn-xs">+ Upload File</button>
+              ${r.kind==='weekly' ? `<button onclick="rptViewWeeklyCompiled('${r.week_start}')" class="btn btn-primary btn-xs">View Slides</button>` : (hasHtml ? `<button onclick="rptOpenHtmlReport('${r.id}')" class="btn btn-primary btn-xs">View Report</button>` : '')}
+              ${r.kind==='weekly' ? '' : `<button onclick="rptUploadToMonth('${r.id}','${r.month}','${r.year}')" class="btn btn-secondary btn-xs">+ Upload File</button>`}
               ${files.length > 0 ? `<button onclick="rptDownloadAll('${r.id}')" class="btn btn-secondary btn-xs">⬇ All</button>` : ''}
             </div>
           </td>
@@ -302,6 +302,15 @@ function rptOpenHtmlReport(id) {
   toast('Loading report...', 'info');
 }
 
+async function rptViewWeeklyCompiled(weekStart) {
+  try {
+    const members = await sbFetch('weekly_team_members?active=eq.true&order=name.asc&select=*') || [];
+    const subs = await sbFetch(`weekly_submissions?week_start=eq.${weekStart}&select=*`) || [];
+    if (!subs.length) { toast('No submissions found for that week.', 'error'); return; }
+    await rptGenerateWeeklyPPT(subs, members, weekStart);
+  } catch (e) { toast('Could not open report: ' + e.message, 'error'); }
+}
+
 function rptDownloadAll(id) {
   toast('Preparing download...', 'info');
 }
@@ -326,7 +335,7 @@ async function loadWeeklyReports() {
         <button onclick="loadReports()" class="btn btn-secondary btn-sm">← Back</button>
         <div>
           <div class="page-title">Weekly Marketing Reports</div>
-          <div class="page-sub">Submit by Monday · Compiled PPT sent to CMO every Tuesday 10 AM</div>
+          <div class="page-sub">Reminders go out Friday and Monday · Compiled report reaches the CMO Tuesday 10 AM</div>
         </div>
       </div>
       <div class="page-actions">
@@ -348,7 +357,7 @@ async function rptLoadWeeklyContent(isAdmin, isCMO, userEmail) {
     weeklyTeamMembers = await sbFetch('weekly_team_members?active=eq.true&order=name.asc&select=*') || [];
 
     // Load this week's submissions
-    const weekStart = getWeekStart();
+    const weekStart = getReportingWeek();
     weeklySubmissions = await sbFetch(`weekly_submissions?week_start=eq.${weekStart}&select=*`) || [];
 
     // Determine what to show
@@ -676,7 +685,7 @@ function rptSubmissionView(s) {
 
 function rptEditSubmission() {
   const myEmail = SESSION?.email || '';
-  const weekStart = getWeekStart();
+  const weekStart = getReportingWeek();
   const sub = weeklySubmissions.find(s => s.user_email === myEmail);
   const wrap = $('weeklyFormWrap');
   if (!wrap) return;
@@ -877,7 +886,7 @@ async function rptToggleMember(id, active) {
 
 // ── Compile PPT ───────────────────────────────────────────────────
 async function rptCompileNow() {
-  const weekStart = getWeekStart();
+  const weekStart = getReportingWeek();
   const subs = await sbFetch(`weekly_submissions?week_start=eq.${weekStart}&select=*`).catch(()=>[]) || [];
 
   const members = weeklyTeamMembers.length > 0 ? weeklyTeamMembers :
@@ -1005,12 +1014,24 @@ ${slidesHTML}
 }
 
 // ── Date helpers ──────────────────────────────────────────────────
+// The week the team is currently reporting on. Monday and Tuesday still belong to the
+// previous week (reminder on Monday, compile on Tuesday 10 AM); Wed-Sun belong to the current one.
+function getReportingWeek() {
+  const now = new Date();
+  const dow = now.getDay(); // 0 Sun .. 6 Sat
+  if (dow === 1 || dow === 2) {
+    const lastWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
+    return getWeekStart(lastWeek);
+  }
+  return getWeekStart();
+}
+
 function getWeekStart(date) {
+  // Monday of the week containing `date`, as YYYY-MM-DD in LOCAL time
+  // (toISOString() would shift to UTC and give Sunday for IST users before 5:30 AM).
   const d = date ? new Date(date) : new Date();
-  const day = d.getDay();
-  const diff = d.getDate() - day + (day === 0 ? -6 : 1); // Monday
-  const mon = new Date(d.setDate(diff));
-  return mon.toISOString().slice(0,10);
+  const mon = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
+  return mon.getFullYear() + '-' + String(mon.getMonth() + 1).padStart(2, '0') + '-' + String(mon.getDate()).padStart(2, '0');
 }
 
 function getWeekEnd(weekStart) {
