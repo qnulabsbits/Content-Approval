@@ -637,7 +637,9 @@ async function hrSaveEdits(quiet) {
       });
       await loadHR();
       // Set hrActive to the newly created post
-      hrActive = hrPosts.find(p=>p.title===title&&!p.posted_to_webflow) || hrPosts[0];
+      const insRow = Array.isArray(inserted) ? inserted[0] : inserted;
+      hrActive = (insRow && insRow.id && hrPosts.find(p=>String(p.id)===String(insRow.id)))
+              || hrPosts.find(p=>p.title===title&&!p.posted_to_webflow) || hrPosts[0];
       logActivity('created','New job posting: '+title);
       if(!quiet) toast('Job posting created.');
     } else {
@@ -652,9 +654,10 @@ async function hrSaveEdits(quiet) {
 
 // ── Post to Webflow ───────────────────────────────────────────────
 async function hrPost() {
-  if (!hrActive) return;
+  // hrActive is null for a brand-new job; hrSaveEdits creates the row and sets hrActive
   const ok = await hrSaveEdits(true);
   if (!ok) return;
+  if (!hrActive) { toast('Could not find the saved job. Please save it first, then post.','error'); return; }
   const btn=$('hrfsPostBtn'), result=$('hrfsPostResult');
   btn.disabled=true; btn.textContent='Posting...'; result.textContent='';
 
@@ -740,8 +743,10 @@ async function hrUnpublish() {
   if(btn){btn.disabled=true;btn.textContent='Unpublishing...';}
   try {
     if(hrActive.webflow_item_id) {
-      await fetch(WEBFLOW_EDGE,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+SUPA_KEY,apikey:SUPA_KEY},
-        body:JSON.stringify({action:'unpublish',item_id:hrActive.webflow_item_id,collection:HR_WEBFLOW_COLLECTION,row:hrActive})}).catch(()=>{});
+      const ur = await fetch(WEBFLOW_EDGE,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+SUPA_KEY,apikey:SUPA_KEY},
+        body:JSON.stringify({action:'unpublish',item_id:hrActive.webflow_item_id,collection:HR_WEBFLOW_COLLECTION,row:hrActive})});
+      const ud = await ur.json();
+      if(!ud.success) throw new Error(ud.error||'Webflow did not unpublish the job.');
     }
     await dbUpdate('hr_posts',hrActive.id,{posted_to_webflow:false,webflow_status:null});
     hrActive.posted_to_webflow=false; hrActive.webflow_status=null;
