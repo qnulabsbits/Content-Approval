@@ -295,11 +295,78 @@ async function loadHR() {
   if(c) c.innerHTML='<div class="loading-row"><span class="spinner"></span> Loading...</div>';
   try {
     hrPosts = await sbFetch('hr_posts?order=created_at.desc&select=*') || [];
+    await hrSyncFromWebflow();
     renderHRStats();
     renderHRTable();
   } catch(e) {
     if(c) c.innerHTML=`<div class="empty-state"><div class="empty-title">Could not load</div><div class="empty-sub">${esc(e.message)}</div></div>`;
   }
+}
+
+// ── Reconcile with Webflow: jobs published directly in Webflow show as LIVE ──
+async function hrSyncFromWebflow(manual) {
+  try {
+    const r = await fetch(WEBFLOW_EDGE, {
+      method:'POST',
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+SUPA_KEY,apikey:SUPA_KEY},
+      body:JSON.stringify({action:'list', collection:HR_WEBFLOW_COLLECTION})
+    });
+    const d = await r.json();
+    if (!d.success) throw new Error(d.error||'Webflow list failed');
+    const norm = t => String(t||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+    const byId = {}, bySlug = {}, byName = {};
+    d.items.forEach(it => { byId[it.id]=it; if(it.slug) bySlug[it.slug]=it; if(it.name) byName[norm(it.name)]=it; });
+    let changed = 0;
+    for (const p of hrPosts) {
+      const it = byId[p.webflow_item_id] || bySlug[slugify(p.title||'')] || byName[norm(p.title)];
+      if (!it || it.isArchived) continue;
+      const live = !it.isDraft && !!it.lastPublished;
+      const want = { posted_to_webflow:true, webflow_item_id:it.id, webflow_status: live?'live':'draft' };
+      if (p.posted_to_webflow!==true || p.webflow_item_id!==it.id || p.webflow_status!==want.webflow_status) {
+        try { await dbUpdate('hr_posts', p.id, want); Object.assign(p, want); changed++; } catch(_) {}
+      }
+    }
+    if (manual) toast(changed ? `Synced ${changed} job(s) from Webflow.` : 'Already in sync with Webflow.');
+  } catch(e) {
+    console.warn('HR Webflow sync skipped:', e.message);
+    if (manual) toast('Webflow sync failed: '+e.message,'error');
+  }
+  if (manual) { renderHRStats(); renderHRTable(); }
+}
+
+// ── Unpublish from the table (single + bulk) ─────────────────────
+async function hrUnpublishOne(p) {
+  if (p.webflow_item_id) {
+    const r = await fetch(WEBFLOW_EDGE,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+SUPA_KEY,apikey:SUPA_KEY},
+      body:JSON.stringify({action:'unpublish',item_id:p.webflow_item_id,collection:HR_WEBFLOW_COLLECTION,row:p})});
+    const d = await r.json();
+    if (!d.success) throw new Error(d.error||'Webflow rejected the unpublish.');
+  }
+  await dbUpdate('hr_posts', p.id, {posted_to_webflow:false, webflow_status:null});
+  p.posted_to_webflow=false; p.webflow_status=null;
+}
+
+async function hrUnpublishRow(id, e) {
+  if (e) e.stopPropagation();
+  const p = hrPosts.find(x=>String(x.id)===String(id)); if (!p) return;
+  if (!(await cConfirm('Unpublish "'+esc(p.title)+'" from the website?<br><span style="font-size:12px;color:var(--muted)">It will be taken off the careers page. You can re-publish later.</span>','Unpublish','#DC2626'))) return;
+  try {
+    await hrUnpublishOne(p);
+    toast('Job unpublished.');
+    logActivity('unpublished','HR job unpublished',p.id,p.title);
+    renderHRStats(); renderHRTable();
+  } catch(err) { toast('Error: '+err.message,'error'); }
+}
+
+async function hrBulkUnpublish() {
+  const ids=[...document.querySelectorAll('.hr-row-chk:checked')].map(c=>c.dataset.id);
+  const targets=ids.map(id=>hrPosts.find(x=>String(x.id)===String(id))).filter(p=>p&&p.posted_to_webflow);
+  if (!targets.length) { toast('None of the selected jobs are published.','error'); return; }
+  if (!(await cConfirm('Unpublish '+targets.length+' job(s) from the website?','Unpublish','#DC2626'))) return;
+  let ok=0, fail=0;
+  for (const p of targets) { try { await hrUnpublishOne(p); ok++; } catch(_) { fail++; } }
+  toast(`Unpublished ${ok}${fail?`, ${fail} failed`:''}.`, fail?'error':undefined);
+  renderHRStats(); renderHRTable();
 }
 
 function renderHRStats() {
@@ -350,6 +417,7 @@ function renderHRTable() {
     <button onclick="hrToggleMultiSelect()" class="btn btn-secondary btn-sm" id="hrMultiSelectBtn">
       ${multiOn ? '✕ Exit Multi-Select' : '☑ Multi Select'}
     </button>
+    <button onclick="hrSyncFromWebflow(true)" class="btn btn-secondary btn-sm" title="Pull live/draft status from Webflow">⟳ Sync with Webflow</button>
     ${multiOn ? `
     <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;font-weight:600">
       <input type="checkbox" id="hrSelectAll" onchange="document.querySelectorAll('.hr-row-chk').forEach(c=>c.checked=this.checked);hrUpdateBulkBar()"/>
@@ -359,6 +427,7 @@ function renderHRTable() {
       <span id="hrBulkCount" style="font-size:12px;color:var(--muted)"></span>
       <button onclick="hrBulkPublish('draft')" class="btn btn-secondary btn-sm">Save as Draft</button>
       <button onclick="hrBulkPublish('live')" class="btn btn-primary btn-sm">Publish Live</button>
+      <button onclick="hrBulkUnpublish()" class="btn btn-secondary btn-sm">Unpublish</button>
       <button onclick="hrBulkDelete()" class="btn btn-sm" style="background:#DC2626;color:#fff">Delete</button>
     </div>` : ''}
   </div>`;
@@ -381,6 +450,7 @@ function renderHRTable() {
       </button></td>
       <td><div style="display:flex;gap:6px">
         <button onclick="openHRModal('${p.id}',event)" class="btn btn-primary btn-xs">Edit & Post</button>
+        ${st==='live'||st==='draft'?`<button onclick="hrUnpublishRow('${p.id}',event)" class="btn btn-secondary btn-xs">Unpublish</button>`:''}
         <button onclick="hrDeletePost('${p.id}',event)" class="btn btn-secondary btn-xs" style="color:var(--accent)">Delete</button>
       </div></td>
     </tr>`;
