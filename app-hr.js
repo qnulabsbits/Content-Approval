@@ -726,8 +726,10 @@ async function hrPost() {
     logActivity('posted','HR job posted to Webflow: '+d.status,hrActive.id,hrActive.title);
     await loadHR();
   } catch(e) {
+    console.error('hrPost failed:', e);
     toast('Webflow error: '+e.message,'error');
-    btn.disabled=false; btn.textContent='Post to Webflow';
+    if(result){ result.textContent='✗ '+e.message; result.style.color='var(--red,#DC2626)'; }
+    btn.disabled=false; btn.textContent=(hrActive&&hrActive.webflow_item_id)?'Re-publish to Webflow':'Post to Webflow';
   }
 }
 
