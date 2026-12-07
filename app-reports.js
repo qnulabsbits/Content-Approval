@@ -1516,34 +1516,43 @@ async function wkOpenTrackerPicker() {
   const weekStart = _rptWeek || getReportingWeek();
   const norm = n => (typeof normaliseName === 'function' ? normaliseName(n || '') : String(n || '')).toLowerCase().trim();
   const myName = norm(SESSION?.full_name);
+  // "Aditya" on a task should match "Aditya P Vastrad" on the profile, and the other way round
+  const sameName = (x, y) => {
+    const a = norm(x), b = norm(y);
+    if (!a || !b) return false;
+    if (a === b) return true;
+    const ta = a.split(/\s+/), tb = b.split(/\s+/);
+    return ta[0] === tb[0] && (ta.length === 1 || tb.length === 1);
+  };
   let tasks, projects;
   try {
-    [tasks, projects] = await Promise.all([ sbFetch('project_tasks?select=*'), sbFetch('projects?select=id,title') ]);
+    [tasks, projects] = await Promise.all([ sbFetch('project_tasks?select=*'), sbFetch('projects?select=*') ]);
   } catch (e) { toast('Could not load the Project Tracker: ' + e.message, 'error'); return; }
 
-  const pname = {};
-  (projects || []).forEach(p => { pname[p.id] = p.title; });
   const start = new Date(weekStart + 'T00:00:00');
   const end = new Date(start); end.setDate(end.getDate() + 7);
+  const items = [];
 
-  // My tasks that are still open, plus my tasks finished during the selected week
-  const mine = (tasks || []).filter(t => {
-    const a = norm(t.assignee_name);
-    const isMine = (t.assignee_id && t.assignee_id === SESSION?.user_id) || (a && myName && a === myName);
-    if (!isMine) return false;
-    if (t.status !== 'done') return true;
-    const done = t.completed_at ? new Date(t.completed_at) : null;
-    return !!done && done >= start && done < end;
+  (projects || []).forEach(pr => {
+    const owner = (pr.owner_id && pr.owner_id === SESSION?.user_id) || sameName(pr.owner_name, myName);
+    const pTasks = (tasks || []).filter(t => String(t.project_id) === String(pr.id));
+    // Tasks assigned to me: open ones, plus ones I finished during the selected week
+    const myTasks = pTasks.filter(t => {
+      const isMine = (t.assignee_id && t.assignee_id === SESSION?.user_id) || sameName(t.assignee_name, myName);
+      if (!isMine) return false;
+      if (t.status !== 'done') return true;
+      const done = t.completed_at ? new Date(t.completed_at) : null;
+      return !!done && done >= start && done < end;
+    });
+    // A project where I am primary owner is listed on its own, even when it has no tasks yet
+    if (owner && pr.status !== 'done') {
+      items.push({ kind: 'project', project: pr.title || 'Untitled project', title: pr.title || 'Untitled project',
+        status: pr.status || 'inprogress', due: pr.due_date || '', role: 'Primary owner' });
+    }
+    myTasks.forEach(t => items.push({ kind: 'task', project: pr.title || 'No project', title: t.title || '(untitled)',
+      status: t.status || 'todo', due: t.due_date || '', role: owner ? 'Primary owner · assignee' : 'Assignee' }));
   });
-
-  _wkTrackerItems = mine.map(t => ({
-    id: t.id,
-    project: pname[t.project_id] || 'No project',
-    title: t.title || '(untitled)',
-    status: t.status || 'todo',
-    due: t.due_date || '',
-    done_this_week: t.status === 'done',
-  }));
+  _wkTrackerItems = items;
 
   const old = document.getElementById('wkTrkOverlay'); if (old) old.remove();
   const overlay = document.createElement('div');
@@ -1552,7 +1561,7 @@ async function wkOpenTrackerPicker() {
 
   let body;
   if (!_wkTrackerItems.length) {
-    body = `<div style="padding:24px 4px;font-size:13px;color:var(--muted)">No tasks assigned to <strong>${rptEsc(SESSION?.full_name || SESSION?.email || 'you')}</strong> were found in the Project Tracker for this week. Tasks are matched by the assignee name on the task.</div>`;
+    body = `<div style="padding:24px 4px;font-size:13px;color:var(--muted)">Nothing was found for <strong>${rptEsc(SESSION?.full_name || SESSION?.email || 'you')}</strong> in the Project Tracker. Projects are matched by the Primary Owner name and tasks by the Assignee name.</div>`;
   } else {
     const groups = {};
     _wkTrackerItems.forEach((it, i) => { (groups[it.project] = groups[it.project] || []).push([it, i]); });
@@ -1562,7 +1571,8 @@ async function wkOpenTrackerPicker() {
         ${groups[proj].map(([it, i]) => `
           <label style="display:flex;align-items:flex-start;gap:10px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;margin-bottom:6px;cursor:pointer">
             <input type="checkbox" class="wk-trk-chk" data-i="${i}" ${it.status === 'done' || it.status === 'inprogress' || it.status === 'review' ? 'checked' : ''} style="margin-top:3px"/>
-            <span style="flex:1;font-size:13px">${rptEsc(it.title)}</span>
+            <span style="flex:1;font-size:13px">${it.kind === 'project' ? '<strong>Whole project</strong> · ' : ''}${it.kind === 'task' ? rptEsc(it.title) : ''}
+              <span style="display:block;font-size:11px;color:var(--muted)">${rptEsc(it.role)}</span></span>
             <span style="font-size:11px;font-weight:600;color:var(--muted);white-space:nowrap">${WK_TRACKER_LABEL[it.status] || rptEsc(it.status)}${it.due ? ' · due ' + rptEsc(formatDate(it.due)) : ''}</span>
           </label>`).join('')}
       </div>`).join('');
@@ -1573,7 +1583,7 @@ async function wkOpenTrackerPicker() {
       <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
         <div>
           <div style="font-size:15px;font-weight:700">Add from Project Tracker</div>
-          <div style="font-size:12px;color:var(--muted)">Your open tasks and tasks you finished in ${rptEsc(rptWeekShort(weekStart))}. Tick the ones to add.</div>
+          <div style="font-size:12px;color:var(--muted)">Projects you own, and tasks assigned to you (open, or finished in ${rptEsc(rptWeekShort(weekStart))}). Tick the ones to add.</div>
         </div>
         <button onclick="document.getElementById('wkTrkOverlay').remove()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--muted)">✕</button>
       </div>
@@ -1600,7 +1610,7 @@ function wkAddTrackerTasks() {
   let added = 0;
 
   picked.forEach(it => {
-    const text = it.project + ': ' + it.title;
+    const text = it.kind === 'project' ? it.title : it.project + ': ' + it.title;
     if (existing.some(v => v.includes(it.title.toLowerCase()))) return;
     const ids = Array.from(wrap.querySelectorAll('.wk-task-row')).map(r => Number(String(r.id).replace('wkTask_', '')));
     const idx = ids.length ? Math.max.apply(null, ids) + 1 : 0;
