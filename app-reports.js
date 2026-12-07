@@ -335,10 +335,11 @@ async function loadWeeklyReports() {
         <button onclick="loadReports()" class="btn btn-secondary btn-sm">← Back</button>
         <div>
           <div class="page-title">Weekly Marketing Reports</div>
-          <div class="page-sub">Reminders go out Friday and Monday · Compiled report reaches the CMO Tuesday 10 AM</div>
+          <div class="page-sub">Reminder emails and the compiled report follow the schedule set under Email Settings</div>
         </div>
       </div>
       <div class="page-actions">
+        ${isAdmin ? `<button onclick="rptEmailSettings()" class="btn btn-secondary btn-sm">✉ Email Settings</button>` : ''}
         ${isAdmin ? `<button onclick="rptManageTeam()" class="btn btn-secondary btn-sm">⚙ Manage Team</button>` : ''}
         ${isCMO   ? `<button onclick="rptCompileNow()" class="btn btn-primary btn-sm">Compile & Download PPT</button>` : ''}
       </div>
@@ -1116,4 +1117,332 @@ function rptCloseModal() {
   const o = $('rptOverlay');
   if (o) o.style.display = 'none';
   document.body.style.overflow = '';
+}
+
+
+/* ═══════════════════════════════════════════════════
+   EMAIL SETTINGS (admin / CMO)
+   Schedule, extra recipients and message text for the weekly report emails.
+   Needs oneview_mail_admin.sql (tables mail_schedule and email_templates).
+═══════════════════════════════════════════════════ */
+const RPT_DAY_NAMES = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+
+const RPT_MAIL_JOBS = [
+  { job:'friday_notify',   tpl:'reports.weekly_friday',   title:'Friday reminder',
+    who:'every active team member', weekNote:'for the current week' },
+  { job:'monday_remind',   tpl:'reports.weekly_monday',   title:'Monday reminder',
+    who:'team members who have not submitted yet', weekNote:'for the previous week' },
+  { job:'tuesday_compile', tpl:'reports.weekly_compiled', title:'Compiled report to the CMO',
+    who:'the CMO (and publishes the report under CMO Reports)', weekNote:'for the previous week' },
+];
+
+// These must match DEFAULTS in send-oneview-mail.js. Blank line = new paragraph, **text** = bold.
+const RPT_MAIL_DEFAULTS = {
+  'reports.weekly_friday': {
+    label: 'Friday reminder',
+    vars: ['user_name','week_label'],
+    subject: 'Weekly report due: week of {{week_label}}',
+    body:
+      'Hi {{user_name}},\n\n' +
+      'Please submit your weekly marketing update for the week of **{{week_label}}**. For each task, add what was done, its status and the KPI it supports, then add your plan for next week.\n\n' +
+      'You can fill the form directly or upload the Excel template. Please submit by end of day Monday. The compiled report goes to the CMO on Tuesday at 10 AM.',
+  },
+  'reports.weekly_monday': {
+    label: 'Monday reminder',
+    vars: ['user_name','week_label'],
+    subject: 'Reminder: weekly report pending for the week of {{week_label}}',
+    body:
+      'Hi {{user_name}},\n\n' +
+      'We have not received your weekly update for the week of **{{week_label}}** yet.\n\n' +
+      'The compiled report goes to the CMO tomorrow at 10 AM, so please submit it today.',
+  },
+  'reports.weekly_compiled': {
+    label: 'Compiled report to the CMO',
+    vars: ['user_name','week_label','submitted_count','total_count','html_missing_block'],
+    subject: 'Weekly marketing report ready: week of {{week_label}}',
+    body:
+      'Hi {{user_name}},\n\n' +
+      'The weekly marketing report for the week of **{{week_label}}** has been compiled. **{{submitted_count}} of {{total_count}}** team updates were received.\n\n' +
+      '{{html_missing_block}}\n\n' +
+      'You can open it under Reports, then CMO Reports.',
+  },
+};
+
+const RPT_VAR_HELP = {
+  user_name: 'Recipient name',
+  week_label: 'Week dates',
+  submitted_count: 'Updates received',
+  total_count: 'Team size',
+  html_missing_block: 'List of people yet to submit',
+};
+
+let _rptMail = { schedule: {}, templates: {}, tab: 'sched' };
+
+// Blank line = new paragraph, **bold**. Everything typed is HTML-escaped first.
+function rptMailTextToHtml(text) {
+  const e = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  return String(text || '').replace(/\r/g,'').trim().split(/\n{2,}/).map(par => {
+    par = par.trim();
+    if (!par) return '';
+    if (/^\{\{\s*html_\w+\s*\}\}$/.test(par)) return par;      // a block the system fills in
+    return '<p>' + e(par).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/\n/g,'<br>') + '</p>';
+  }).join('');
+}
+
+function rptMailSampleWeek() {
+  const d = new Date(); const day = d.getDay();
+  d.setDate(d.getDate() + (day === 0 ? -6 : 1 - day));
+  const end = new Date(d); end.setDate(end.getDate() + 6);
+  const f = x => x.toLocaleDateString('en-GB', { day:'2-digit', month:'short', year:'numeric' });
+  return f(d) + ' to ' + f(end);
+}
+
+function rptMailSample(forHtml) {
+  const first = String(SESSION?.full_name || SESSION?.email || 'there').split(/[ @]/)[0];
+  return {
+    user_name: first, week_label: rptMailSampleWeek(), submitted_count: 3, total_count: 4,
+    html_missing_block: forHtml ? '<p>Not yet received from: <strong>Sample Name</strong>.</p>' : 'Not yet received from: Sample Name.',
+  };
+}
+
+function rptMailRender(str, vars, asHtml) {
+  return String(str || '').replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k) => {
+    const v = vars[k];
+    if (v === undefined || v === null) return '';
+    if (!asHtml) return String(v);
+    return k.startsWith('html_') ? String(v) : rptEsc(v);
+  });
+}
+
+async function rptEmailSettings() {
+  if (!(SESSION?.role === 'admin' || SESSION?.role === 'cmo')) return;
+  let sched, tpls;
+  try {
+    [sched, tpls] = await Promise.all([ sbFetch('mail_schedule?select=*'), sbFetch('email_templates?select=*') ]);
+  } catch (e) {
+    toast('Email settings are not set up yet. Run oneview_mail_admin.sql in Supabase first. (' + e.message + ')', 'error');
+    return;
+  }
+  _rptMail = { schedule: {}, templates: {}, tab: 'sched' };
+  (sched || []).forEach(r => { _rptMail.schedule[r.job_key] = r; });
+  (tpls || []).forEach(r => { _rptMail.templates[r.template_key] = r; });
+
+  const old = document.getElementById('rptMailOverlay'); if (old) old.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'rptMailOverlay';
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px';
+  overlay.innerHTML = `
+    <div style="background:var(--surface);border-radius:12px;max-width:780px;width:100%;max-height:92vh;display:flex;flex-direction:column;box-shadow:0 8px 40px rgba(0,0,0,0.25)">
+      <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
+        <div>
+          <div style="font-size:15px;font-weight:700">Weekly report emails</div>
+          <div style="font-size:12px;color:var(--muted)">Sent from oneview@qnulabs.com. Nobody can reply to these.</div>
+        </div>
+        <button onclick="document.getElementById('rptMailOverlay').remove()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--muted)">✕</button>
+      </div>
+      <div style="display:flex;gap:6px;padding:12px 20px 0">
+        <button id="rptTabSched" class="btn btn-primary btn-sm" onclick="rptMailTab('sched')">Schedule and recipients</button>
+        <button id="rptTabMsg" class="btn btn-secondary btn-sm" onclick="rptMailTab('msg')">Message text</button>
+      </div>
+      <div id="rptMailBody" style="padding:16px 20px 20px;overflow-y:auto"></div>
+    </div>`;
+  document.body.appendChild(overlay);
+  rptMailTab('sched');
+}
+
+function rptMailTab(tab) {
+  _rptMail.tab = tab;
+  const a = document.getElementById('rptTabSched'), b = document.getElementById('rptTabMsg');
+  if (a) a.className = 'btn btn-sm ' + (tab === 'sched' ? 'btn-primary' : 'btn-secondary');
+  if (b) b.className = 'btn btn-sm ' + (tab === 'msg' ? 'btn-primary' : 'btn-secondary');
+  const body = document.getElementById('rptMailBody'); if (!body) return;
+  if (tab === 'sched') { body.innerHTML = rptMailSchedHtml(); }
+  else { body.innerHTML = rptMailMsgHtml(); rptMailLoadTpl(RPT_MAIL_JOBS[0].tpl); }
+}
+
+function rptMailSchedHtml() {
+  const rows = RPT_MAIL_JOBS.map(j => {
+    const s = _rptMail.schedule[j.job] || { day_of_week: 1, send_time: '10:00', enabled: true, extra_recipients: [] };
+    const dayOpts = RPT_DAY_NAMES.map((n, i) => `<option value="${i + 1}"${Number(s.day_of_week) === i + 1 ? ' selected' : ''}>${n}</option>`).join('');
+    return `
+      <div style="border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:12px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px">
+          <div style="font-size:14px;font-weight:700">${j.title}</div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;cursor:pointer">
+            <input type="checkbox" id="ms_en_${j.job}"${s.enabled ? ' checked' : ''}/> On
+          </label>
+        </div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:10px">Goes to ${j.who}, ${j.weekNote}.</div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+          <div>
+            <div style="font-size:11px;font-weight:600;margin-bottom:4px">Day</div>
+            <select id="ms_day_${j.job}" class="field-input" style="min-width:140px">${dayOpts}</select>
+          </div>
+          <div>
+            <div style="font-size:11px;font-weight:600;margin-bottom:4px">Time (IST)</div>
+            <input type="time" id="ms_time_${j.job}" class="field-input" value="${rptEsc(String(s.send_time || '10:00').slice(0, 5))}"/>
+          </div>
+        </div>
+        <div style="font-size:11px;font-weight:600;margin-bottom:4px">Also send to (extra email addresses, separated by commas)</div>
+        <input type="text" id="ms_extra_${j.job}" class="field-input" style="width:100%"
+          placeholder="e.g. head.marketing@qnulabs.com, ceo@qnulabs.com"
+          value="${rptEsc((s.extra_recipients || []).join(', '))}"/>
+      </div>`;
+  }).join('');
+  return `
+    ${rows}
+    <div style="font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:14px">
+      Emails go out within 15 minutes of the time you pick. Only @qnulabs.com addresses are allowed.
+      Team members who receive the Friday and Monday emails are managed under <a href="#" onclick="event.preventDefault();rptManageTeam()" style="color:var(--accent);font-weight:600">Manage Team</a>.
+      The compiled report goes to everyone with the CMO role.
+    </div>
+    <div style="display:flex;justify-content:flex-end"><button class="btn btn-primary" onclick="rptMailSaveSchedule()">Save schedule</button></div>`;
+}
+
+async function rptMailSaveSchedule() {
+  const rows = [];
+  for (const j of RPT_MAIL_JOBS) {
+    const time = document.getElementById('ms_time_' + j.job).value;
+    if (!/^\d{2}:\d{2}$/.test(time)) { toast('Pick a valid time for the ' + j.title + '.', 'error'); return; }
+    const extras = document.getElementById('ms_extra_' + j.job).value.split(/[,;\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+    const bad = extras.filter(e => !/^[^@\s]+@qnulabs\.com$/.test(e));
+    if (bad.length) { toast('Only @qnulabs.com addresses can receive One View emails: ' + bad.join(', '), 'error'); return; }
+    rows.push({
+      job: j.job,
+      patch: {
+        day_of_week: Number(document.getElementById('ms_day_' + j.job).value),
+        send_time: time,
+        enabled: document.getElementById('ms_en_' + j.job).checked,
+        extra_recipients: Array.from(new Set(extras)),
+        last_run_date: null,   // a changed time can fire again today; the send log stops anyone getting a duplicate
+        updated_by: SESSION.email,
+        updated_at: new Date().toISOString(),
+      },
+    });
+  }
+  try {
+    for (const r of rows) {
+      const upd = await sbFetch('mail_schedule?job_key=eq.' + encodeURIComponent(r.job), { method: 'PATCH', body: JSON.stringify(r.patch) });
+      if (!upd || !upd.length) await sbFetch('mail_schedule', { method: 'POST', body: JSON.stringify(Object.assign({ job_key: r.job }, r.patch)) });
+      _rptMail.schedule[r.job] = Object.assign({}, _rptMail.schedule[r.job], r.patch);
+    }
+    toast('Schedule saved.');
+    logActivity('updated', 'Weekly report email schedule changed');
+  } catch (e) { toast('Save failed: ' + e.message, 'error'); }
+}
+
+function rptMailMsgHtml() {
+  const opts = RPT_MAIL_JOBS.map(j => `<option value="${j.tpl}">${j.title}</option>`).join('');
+  return `
+    <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px">
+      <div>
+        <div style="font-size:11px;font-weight:600;margin-bottom:4px">Email</div>
+        <select id="mm_tpl" class="field-input" style="min-width:240px" onchange="rptMailLoadTpl(this.value)">${opts}</select>
+      </div>
+    </div>
+    <div style="font-size:11px;font-weight:600;margin-bottom:4px">Subject</div>
+    <input type="text" id="mm_subject" class="field-input" style="width:100%;margin-bottom:12px" oninput="rptMailPreview()"/>
+    <div style="font-size:11px;font-weight:600;margin-bottom:4px">Message</div>
+    <div style="font-size:11px;color:var(--muted);margin-bottom:6px">Leave a blank line between paragraphs. Put **two stars** around words to make them bold. Click a name below to insert it where your cursor is.</div>
+    <div id="mm_vars" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"></div>
+    <textarea id="mm_body" class="field-textarea" rows="11" style="width:100%" oninput="rptMailPreview()"></textarea>
+    <div style="font-size:11px;font-weight:600;margin:14px 0 6px">Preview (sample names and dates)</div>
+    <div style="background:#F4F4F4;border-radius:8px;padding:14px">
+      <div style="background:#fff;border:1px solid #E8E8E8;border-radius:6px;max-width:560px;margin:0 auto">
+        <div style="background:#E8E8E8;padding:10px 16px;font-size:11px;font-weight:700;letter-spacing:.08em;color:#4D5057;border-radius:6px 6px 0 0">ONE VIEW · REPORTS</div>
+        <div style="padding:6px 16px 4px;font-size:12px;color:#6E7178" id="mm_prev_subject"></div>
+        <div id="mm_preview" style="padding:8px 16px 4px;font-size:14px;line-height:1.65;color:#1A1C20"></div>
+        <div style="padding:8px 16px 18px"><span style="display:inline-block;background:#FF4801;color:#fff;font-weight:700;font-size:13px;padding:9px 16px;border-radius:6px">Open One View</span></div>
+        <div style="height:4px;background:#FF4801;border-radius:0 0 6px 6px"></div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:14px">
+      <button class="btn btn-secondary btn-sm" onclick="rptMailResetTpl()">Reset to original</button>
+      <button class="btn btn-secondary btn-sm" onclick="rptMailSendTest()">Send test to me</button>
+      <button class="btn btn-primary" onclick="rptMailSaveTpl()">Save message</button>
+    </div>`;
+}
+
+function rptMailLoadTpl(key) {
+  const def = RPT_MAIL_DEFAULTS[key]; if (!def) return;
+  const sel = document.getElementById('mm_tpl'); if (sel) sel.value = key;
+  const saved = _rptMail.templates[key];
+  let bodyText = def.body;
+  if (saved) {
+    if (saved.body_text) bodyText = saved.body_text;
+    else { const t = document.createElement('div'); t.innerHTML = String(saved.body_html || '').replace(/<\/p>/g, '\n\n').replace(/<br\s*\/?>/g, '\n'); bodyText = t.textContent.trim(); }
+  }
+  document.getElementById('mm_subject').value = saved && saved.subject ? saved.subject : def.subject;
+  document.getElementById('mm_body').value = bodyText;
+  document.getElementById('mm_vars').innerHTML = def.vars.map(v =>
+    `<button type="button" class="btn btn-secondary btn-xs" onclick="rptMailInsert('${v}')" title="${rptEsc(RPT_VAR_HELP[v] || v)}">${rptEsc(RPT_VAR_HELP[v] || v)}</button>`).join('');
+  rptMailPreview();
+}
+
+function rptMailInsert(name) {
+  const ta = document.getElementById('mm_body'); if (!ta) return;
+  const tag = '{{' + name + '}}';
+  const s = ta.selectionStart ?? ta.value.length, e = ta.selectionEnd ?? ta.value.length;
+  ta.value = ta.value.slice(0, s) + tag + ta.value.slice(e);
+  ta.focus(); ta.selectionStart = ta.selectionEnd = s + tag.length;
+  rptMailPreview();
+}
+
+function rptMailPreview() {
+  const subj = document.getElementById('mm_subject'), body = document.getElementById('mm_body');
+  if (!subj || !body) return;
+  document.getElementById('mm_prev_subject').textContent = 'Subject: ' + rptMailRender(subj.value, rptMailSample(false), false);
+  document.getElementById('mm_preview').innerHTML = rptMailRender(rptMailTextToHtml(body.value), rptMailSample(true), true);
+}
+
+async function rptMailSaveTpl(silent) {
+  const key = document.getElementById('mm_tpl').value;
+  const subject = document.getElementById('mm_subject').value.trim();
+  const body = document.getElementById('mm_body').value.trim();
+  if (!subject || !body) { toast('The subject and message cannot be empty.', 'error'); return false; }
+  const allowed = new Set(RPT_MAIL_DEFAULTS[key].vars);
+  const used = Array.from((subject + ' ' + body).matchAll(/\{\{\s*(\w+)\s*\}\}/g)).map(m => m[1]);
+  const unknown = Array.from(new Set(used.filter(v => !allowed.has(v))));
+  if (unknown.length) { toast('Unknown placeholder {{' + unknown.join('}}, {{') + '}}. Use the buttons above the message box.', 'error'); return false; }
+  const row = {
+    template_key: key, subject, body_text: body, body_html: rptMailTextToHtml(body),
+    updated_by: SESSION.email, updated_at: new Date().toISOString(),
+  };
+  try {
+    const upd = await sbFetch('email_templates?template_key=eq.' + encodeURIComponent(key), { method: 'PATCH', body: JSON.stringify(row) });
+    if (!upd || !upd.length) await sbFetch('email_templates', { method: 'POST', body: JSON.stringify(row) });
+    _rptMail.templates[key] = row;
+    if (!silent) toast('Message saved. The next email will use it.');
+    logActivity('updated', 'Weekly report email text changed: ' + key);
+    return true;
+  } catch (e) { toast('Save failed: ' + e.message, 'error'); return false; }
+}
+
+async function rptMailResetTpl() {
+  const key = document.getElementById('mm_tpl').value;
+  if (!(await cConfirm('Go back to the original wording for this email?<br><span style="font-size:12px;color:var(--muted)">Your edited version will be discarded.</span>', 'Reset', '#DC2626'))) return;
+  try {
+    await sbFetch('email_templates?template_key=eq.' + encodeURIComponent(key), { method: 'DELETE' });
+    delete _rptMail.templates[key];
+    rptMailLoadTpl(key);
+    toast('Original wording restored.');
+  } catch (e) { toast('Reset failed: ' + e.message, 'error'); }
+}
+
+async function rptMailSendTest() {
+  if (!(await rptMailSaveTpl(true))) return;
+  const key = document.getElementById('mm_tpl').value;
+  const parts = key.split('.');
+  try {
+    const token = await getToken();
+    const r = await fetch(SUPA_URL + '/functions/v1/send-oneview-mail', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: SUPA_KEY, Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ module: parts[0], event: parts[1], to: SESSION.email, data: rptMailSample(false) }),
+    });
+    const d = await r.json().catch(() => ({}));
+    const res = d.results && d.results[0];
+    if (res && res.status === 'sent') toast('Test email sent to ' + SESSION.email + '.');
+    else toast('Test failed: ' + ((res && res.error) || d.error || ('HTTP ' + r.status)), 'error');
+  } catch (e) { toast('Test failed: ' + e.message, 'error'); }
 }
