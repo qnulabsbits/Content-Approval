@@ -320,6 +320,27 @@ function rptDownloadAll(id) {
 // ═══════════════════════════════════════════════════════════
 let weeklyTeamMembers = [];
 let weeklySubmissions = [];
+let _rptWeek = null, _rptWeekDay = '';   // week shown on the Weekly Reports page
+
+// Monday of the week `n` weeks before `ws` (YYYY-MM-DD, local time)
+function rptWeekOffset(ws, n) {
+  const d = new Date(ws + 'T00:00:00');
+  d.setDate(d.getDate() - 7 * n);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+// "30 Nov – 6 Dec"
+function rptWeekShort(ws) {
+  const a = new Date(ws + 'T00:00:00'), b = new Date(ws + 'T00:00:00');
+  b.setDate(b.getDate() + 6);
+  const f = d => d.getDate() + ' ' + d.toLocaleDateString('en-GB', { month: 'short' });
+  return f(a) + ' – ' + f(b);
+}
+function rptSelectWeek(ws) {
+  _rptWeek = ws; _rptWeekDay = new Date().toDateString();
+  const isAdmin = SESSION?.role === 'admin' || SESSION?.role === 'cmo';
+  const isCMO   = SESSION?.role === 'cmo';
+  rptLoadWeeklyContent(isAdmin, isCMO, SESSION?.email || '');
+}
 
 async function loadWeeklyReports() {
   const c = $('pg-reports');
@@ -357,23 +378,56 @@ async function rptLoadWeeklyContent(isAdmin, isCMO, userEmail) {
     // Load team members
     weeklyTeamMembers = await sbFetch('weekly_team_members?active=eq.true&order=name.asc&select=*') || [];
 
-    // Load this week's submissions
-    const weekStart = getReportingWeek();
+    // Which week is on screen. Defaults to the current calendar week (Mon-Sun); reset each new day
+    const todayKey = new Date().toDateString();
+    if (!_rptWeek || _rptWeekDay !== todayKey) { _rptWeek = getWeekStart(); _rptWeekDay = todayKey; }
+    const weekStart = _rptWeek;
+    const currentWeek = getWeekStart();
+
     weeklySubmissions = await sbFetch(`weekly_submissions?week_start=eq.${weekStart}&select=*`) || [];
 
-    // Determine what to show
+    // Overview of the last 8 weeks, for the week buttons
+    const oldest = rptWeekOffset(currentWeek, 8);
+    const overview = await sbFetch(`weekly_submissions?week_start=gte.${oldest}&select=week_start,user_email`).catch(() => []) || [];
+    const byWeek = {};
+    overview.forEach(r => { (byWeek[r.week_start] = byWeek[r.week_start] || new Set()).add(String(r.user_email).toLowerCase()); });
+
     const mySubmission = weeklySubmissions.find(s => s.user_email === userEmail);
     const isMember = weeklyTeamMembers.some(m => m.email === userEmail);
+    // A member can add or change an update for this week, and for last week until the Tuesday compile
+    const canEdit = weekStart === currentWeek || weekStart === getReportingWeek();
+
+    const myKey = String(userEmail).toLowerCase();
+    const curDone = !!(byWeek[currentWeek] && byWeek[currentWeek].has(myKey));
+    const curDates = rptWeekShort(currentWeek);
+    const curSelected = weekStart === currentWeek;
+    const curLabel = (isMember || isAdmin)
+      ? (curDone ? `This week · ${curDates} ✓` : `＋ Add this week's update · ${curDates}`)
+      : `This week · ${curDates}`;
+
+    let pastBtns = '';
+    for (let i = 1; i <= 8; i++) {
+      const ws = rptWeekOffset(currentWeek, i);
+      const n = byWeek[ws] ? byWeek[ws].size : 0;
+      const sel = ws === weekStart;
+      pastBtns += `<button onclick="rptSelectWeek('${ws}')" class="btn btn-sm ${sel ? 'btn-primary' : 'btn-secondary'}" title="Open the report for this week">
+        ${rptWeekShort(ws)}${weeklyTeamMembers.length ? ` <span style="opacity:.7;font-size:11px">· ${n}/${weeklyTeamMembers.length}</span>` : ''}
+      </button>`;
+    }
 
     let html = `
-    <!-- Week selector -->
-    <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;flex-wrap:wrap">
-      <div style="font-size:13px;font-weight:600;color:var(--muted)">Week of:</div>
-      <div style="font-size:14px;font-weight:700">${formatDate(weekStart)} – ${formatDate(getWeekEnd(weekStart))}</div>
-      <div class="rpt-sched-info" style="display:flex;gap:12px;flex-wrap:wrap">
-        <div class="rpt-sched-pill rpt-sched-fri">📧 Friday: Team notified to submit</div>
-        <div class="rpt-sched-pill rpt-sched-mon">📧 Monday: Reminder sent</div>
-        <div class="rpt-sched-pill rpt-sched-tue"> Tuesday 10AM: PPT compiled → CMO</div>
+    <div style="margin-bottom:20px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+        <button onclick="rptSelectWeek('${currentWeek}')" class="btn ${curSelected ? 'btn-primary' : 'btn-secondary'}" style="font-weight:700">${curLabel}</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <div style="font-size:12px;font-weight:600;color:var(--muted)">Previous weeks:</div>
+        ${pastBtns}
+      </div>
+      <div style="font-size:13px;margin-top:12px">
+        <span style="font-weight:600;color:var(--muted)">Showing:</span>
+        <span style="font-weight:700">${formatDate(weekStart)} – ${formatDate(getWeekEnd(weekStart))}</span>
+        ${curSelected ? '<span style="color:var(--muted)"> (this week)</span>' : (canEdit ? '<span style="color:var(--muted)"> (still open until the Tuesday compile)</span>' : '<span style="color:var(--muted)"> (closed)</span>')}
       </div>
     </div>`;
 
@@ -385,10 +439,12 @@ async function rptLoadWeeklyContent(isAdmin, isCMO, userEmail) {
         <div class="card">
           <div style="font-size:14px;font-weight:700;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between">
             <span>Your Weekly Update${sub ? ' <span style="font-size:11px;font-weight:400;color:var(--green)">✓ Submitted</span>' : ''}</span>
-            ${sub ? `<button onclick="rptEditSubmission()" class="btn btn-secondary btn-sm">Edit</button>` : ''}
+            ${sub && canEdit ? `<button onclick="rptEditSubmission()" class="btn btn-secondary btn-sm">Edit</button>` : ''}
           </div>
           <div id="weeklyFormWrap">
-            ${sub ? rptSubmissionView(sub) : rptSubmissionForm(weekStart, userEmail)}
+            ${sub ? rptSubmissionView(sub)
+              : (canEdit ? rptSubmissionForm(weekStart, userEmail)
+                         : '<div style="font-size:13px;color:var(--muted);padding:8px 0">No update was submitted for this week, and it is now closed.</div>')}
           </div>
         </div>
       </div>`;
@@ -686,7 +742,7 @@ function rptSubmissionView(s) {
 
 function rptEditSubmission() {
   const myEmail = SESSION?.email || '';
-  const weekStart = getReportingWeek();
+  const weekStart = _rptWeek || getReportingWeek();
   const sub = weeklySubmissions.find(s => s.user_email === myEmail);
   const wrap = $('weeklyFormWrap');
   if (!wrap) return;
@@ -887,7 +943,7 @@ async function rptToggleMember(id, active) {
 
 // ── Compile PPT ───────────────────────────────────────────────────
 async function rptCompileNow() {
-  const weekStart = getReportingWeek();
+  const weekStart = _rptWeek || getReportingWeek();
   const subs = await sbFetch(`weekly_submissions?week_start=eq.${weekStart}&select=*`).catch(()=>[]) || [];
 
   const members = weeklyTeamMembers.length > 0 ? weeklyTeamMembers :
