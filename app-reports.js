@@ -1343,6 +1343,9 @@ function rptMailSchedHtml() {
         <input type="text" id="ms_extra_${j.job}" class="field-input" style="width:100%"
           placeholder="e.g. head.marketing@qnulabs.com, ceo@qnulabs.com"
           value="${rptEsc((s.extra_recipients || []).join(', '))}"/>
+        <div style="display:flex;justify-content:flex-end;margin-top:10px">
+          <button class="btn btn-secondary btn-sm" onclick="rptMailSendNow('${j.job}')">Send now…</button>
+        </div>
       </div>`;
   }).join('');
   return `
@@ -1626,4 +1629,81 @@ function wkAddTrackerTasks() {
   if (!wrap.querySelector('.wk-task-row')) wrap.innerHTML = rptTaskRowHTML(0);
   document.getElementById('wkTrkOverlay')?.remove();
   toast(added ? added + ' task' + (added > 1 ? 's' : '') + ' added. Choose a KPI for each, then submit.' : 'Those tasks are already in your update.');
+}
+
+
+/* ═══════════════════════════════════════════════════
+   SEND NOW (admin / CMO): send one of the weekly emails on demand
+═══════════════════════════════════════════════════ */
+async function rptMailCron(payload) {
+  const token = await getToken();
+  const r = await fetch(SUPA_URL + '/functions/v1/weekly-reports-cron', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', apikey: SUPA_KEY, Authorization: 'Bearer ' + token },
+    body: JSON.stringify(payload),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+  return d;
+}
+
+async function rptMailSendNow(job) {
+  const j = RPT_MAIL_JOBS.find(x => x.job === job); if (!j) return;
+  let pre;
+  try { pre = await rptMailCron({ action: job, dry_run: true }); }
+  catch (e) { toast('Could not prepare this email: ' + e.message, 'error'); return; }
+
+  const who = pre.would_email || [];
+  const old = document.getElementById('rptSendNowOverlay'); if (old) old.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'rptSendNowOverlay';
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:100000;display:flex;align-items:center;justify-content:center;padding:20px';
+  overlay.innerHTML = `
+    <div style="background:var(--surface);border-radius:12px;max-width:520px;width:100%;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 8px 40px rgba(0,0,0,0.25)">
+      <div style="padding:16px 20px;border-bottom:1px solid var(--border)">
+        <div style="font-size:15px;font-weight:700">Send now: ${rptEsc(j.title)}</div>
+        <div style="font-size:12px;color:var(--muted)">For the week of ${rptEsc(rptWeekShort(pre.week))}. Uses the message text saved under Message text.</div>
+      </div>
+      <div style="padding:16px 20px;overflow-y:auto">
+        ${who.length ? `
+          <div style="font-size:12px;font-weight:700;margin-bottom:6px">Will be emailed (${who.length})</div>
+          <div style="font-size:12px;color:var(--muted);line-height:1.7;margin-bottom:12px;word-break:break-all">${who.map(rptEsc).join('<br>')}</div>`
+        : `<div style="font-size:13px;color:var(--muted);margin-bottom:12px">Nobody to email right now${job === 'monday_remind' ? ' (everyone has already submitted)' : ''}.</div>`}
+        ${job === 'tuesday_compile' ? '<div style="font-size:12px;color:var(--muted);margin-bottom:12px">This also publishes the week to CMO Reports.</div>' : ''}
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:8px;cursor:pointer">
+          <input type="radio" name="sn_target" value="all" checked/> Send to everyone listed
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:12px;cursor:pointer">
+          <input type="radio" name="sn_target" value="me"/> Send a copy to me only (${rptEsc(SESSION?.email || '')})
+        </label>
+        <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--muted);cursor:pointer">
+          <input type="checkbox" id="sn_resend" style="margin-top:2px"/>
+          <span>Send again even to people who already received it this week. Leave this off to skip them.</span>
+        </label>
+      </div>
+      <div style="padding:12px 20px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px">
+        <button class="btn btn-secondary" onclick="document.getElementById('rptSendNowOverlay').remove()">Cancel</button>
+        <button class="btn btn-primary" id="snGo" ${who.length ? '' : 'disabled'} onclick="rptMailSendNowGo('${job}')">Send now</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+}
+
+async function rptMailSendNowGo(job) {
+  const btn = document.getElementById('snGo');
+  const toMe = (document.querySelector('input[name="sn_target"]:checked') || {}).value === 'me';
+  const resend = !!document.getElementById('sn_resend')?.checked;
+  if (btn) { btn.disabled = true; btn.textContent = 'Sending...'; }
+  try {
+    const d = await rptMailCron({ action: job, resend, test_to: toMe ? SESSION.email : undefined });
+    const list = d.results || d.emails || [];
+    const n = st => list.filter(r => r.status === st).length;
+    const sent = n('sent'), skipped = n('skipped_duplicate'), failed = n('failed') + n('rejected');
+    document.getElementById('rptSendNowOverlay')?.remove();
+    toast(`Sent ${sent}` + (skipped ? `, ${skipped} skipped (already received it)` : '') + (failed ? `, ${failed} failed` : '') + '.', failed ? 'error' : undefined);
+    logActivity('sent', 'Weekly report email sent on demand: ' + job + (toMe ? ' (to self)' : ''));
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = 'Send now'; }
+    toast('Send failed: ' + e.message, 'error');
+  }
 }
