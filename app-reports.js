@@ -701,9 +701,9 @@ function rptSubmissionForm(weekStart, userEmail) {
 
     <!-- Box 1: Tasks this week (multi-task) -->
     <div>
-      <div style="font-size:12px;font-weight:700;color:var(--text);margin-bottom:8px">
-        1. What work was done this week
-        <span style="color:var(--accent)">*</span>
+      <div style="font-size:12px;font-weight:700;color:var(--text);margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <span>1. What work was done this week <span style="color:var(--accent)">*</span></span>
+        <button onclick="wkOpenTrackerPicker()" class="btn btn-secondary btn-sm">Add from Project Tracker</button>
       </div>
       <div id="wkTasksWrap">${rptTaskRowHTML(0)}</div>
       <button onclick="wkAddTask()" class="btn btn-secondary btn-sm" style="margin-top:4px">+ Add Another Task</button>
@@ -1501,4 +1501,119 @@ async function rptMailSendTest() {
     if (res && res.status === 'sent') toast('Test email sent to ' + SESSION.email + '.');
     else toast('Test failed: ' + ((res && res.error) || d.error || ('HTTP ' + r.status)), 'error');
   } catch (e) { toast('Test failed: ' + e.message, 'error'); }
+}
+
+
+/* ═══════════════════════════════════════════════════
+   ADD TASKS FROM THE PROJECT TRACKER
+   Lists the signed-in user's tracker tasks so they can be pulled into the weekly update.
+═══════════════════════════════════════════════════ */
+const WK_TRACKER_STATUS = { todo:'to-do', inprogress:'in-progress', review:'in-progress', done:'done', blocked:'blocked' };
+const WK_TRACKER_LABEL  = { todo:'To Do', inprogress:'In Progress', review:'Review', done:'Done', blocked:'Blocked' };
+let _wkTrackerItems = [];
+
+async function wkOpenTrackerPicker() {
+  const weekStart = _rptWeek || getReportingWeek();
+  const norm = n => (typeof normaliseName === 'function' ? normaliseName(n || '') : String(n || '')).toLowerCase().trim();
+  const myName = norm(SESSION?.full_name);
+  let tasks, projects;
+  try {
+    [tasks, projects] = await Promise.all([ sbFetch('project_tasks?select=*'), sbFetch('projects?select=id,title') ]);
+  } catch (e) { toast('Could not load the Project Tracker: ' + e.message, 'error'); return; }
+
+  const pname = {};
+  (projects || []).forEach(p => { pname[p.id] = p.title; });
+  const start = new Date(weekStart + 'T00:00:00');
+  const end = new Date(start); end.setDate(end.getDate() + 7);
+
+  // My tasks that are still open, plus my tasks finished during the selected week
+  const mine = (tasks || []).filter(t => {
+    const a = norm(t.assignee_name);
+    const isMine = (t.assignee_id && t.assignee_id === SESSION?.user_id) || (a && myName && a === myName);
+    if (!isMine) return false;
+    if (t.status !== 'done') return true;
+    const done = t.completed_at ? new Date(t.completed_at) : null;
+    return !!done && done >= start && done < end;
+  });
+
+  _wkTrackerItems = mine.map(t => ({
+    id: t.id,
+    project: pname[t.project_id] || 'No project',
+    title: t.title || '(untitled)',
+    status: t.status || 'todo',
+    due: t.due_date || '',
+    done_this_week: t.status === 'done',
+  }));
+
+  const old = document.getElementById('wkTrkOverlay'); if (old) old.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'wkTrkOverlay';
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px';
+
+  let body;
+  if (!_wkTrackerItems.length) {
+    body = `<div style="padding:24px 4px;font-size:13px;color:var(--muted)">No tasks assigned to <strong>${rptEsc(SESSION?.full_name || SESSION?.email || 'you')}</strong> were found in the Project Tracker for this week. Tasks are matched by the assignee name on the task.</div>`;
+  } else {
+    const groups = {};
+    _wkTrackerItems.forEach((it, i) => { (groups[it.project] = groups[it.project] || []).push([it, i]); });
+    body = Object.keys(groups).map(proj => `
+      <div style="margin-bottom:14px">
+        <div style="font-size:12px;font-weight:700;color:var(--accent);margin-bottom:6px">${rptEsc(proj)}</div>
+        ${groups[proj].map(([it, i]) => `
+          <label style="display:flex;align-items:flex-start;gap:10px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;margin-bottom:6px;cursor:pointer">
+            <input type="checkbox" class="wk-trk-chk" data-i="${i}" ${it.status === 'done' || it.status === 'inprogress' || it.status === 'review' ? 'checked' : ''} style="margin-top:3px"/>
+            <span style="flex:1;font-size:13px">${rptEsc(it.title)}</span>
+            <span style="font-size:11px;font-weight:600;color:var(--muted);white-space:nowrap">${WK_TRACKER_LABEL[it.status] || rptEsc(it.status)}${it.due ? ' · due ' + rptEsc(formatDate(it.due)) : ''}</span>
+          </label>`).join('')}
+      </div>`).join('');
+  }
+
+  overlay.innerHTML = `
+    <div style="background:var(--surface);border-radius:12px;max-width:640px;width:100%;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 8px 40px rgba(0,0,0,0.25)">
+      <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
+        <div>
+          <div style="font-size:15px;font-weight:700">Add from Project Tracker</div>
+          <div style="font-size:12px;color:var(--muted)">Your open tasks and tasks you finished in ${rptEsc(rptWeekShort(weekStart))}. Tick the ones to add.</div>
+        </div>
+        <button onclick="document.getElementById('wkTrkOverlay').remove()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--muted)">✕</button>
+      </div>
+      <div style="padding:16px 20px;overflow-y:auto">${body}</div>
+      <div style="padding:12px 20px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px">
+        <button class="btn btn-secondary" onclick="document.getElementById('wkTrkOverlay').remove()">Cancel</button>
+        ${_wkTrackerItems.length ? '<button class="btn btn-primary" onclick="wkAddTrackerTasks()">Add selected</button>' : ''}
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+}
+
+function wkAddTrackerTasks() {
+  const wrap = document.getElementById('wkTasksWrap');
+  if (!wrap) return;
+  const picked = Array.from(document.querySelectorAll('.wk-trk-chk:checked')).map(c => _wkTrackerItems[Number(c.dataset.i)]).filter(Boolean);
+  if (!picked.length) { toast('Tick at least one task.', 'error'); return; }
+
+  // Drop empty starter rows, and skip tasks that are already in the form
+  Array.from(wrap.querySelectorAll('.wk-task-row')).forEach(r => {
+    if (!(r.querySelector('.wk-work')?.value || '').trim()) r.remove();
+  });
+  const existing = Array.from(wrap.querySelectorAll('.wk-work')).map(e => e.value.toLowerCase());
+  let added = 0;
+
+  picked.forEach(it => {
+    const text = it.project + ': ' + it.title;
+    if (existing.some(v => v.includes(it.title.toLowerCase()))) return;
+    const ids = Array.from(wrap.querySelectorAll('.wk-task-row')).map(r => Number(String(r.id).replace('wkTask_', '')));
+    const idx = ids.length ? Math.max.apply(null, ids) + 1 : 0;
+    const div = document.createElement('div');
+    div.innerHTML = rptTaskRowHTML(idx);
+    const node = div.firstElementChild;
+    wrap.appendChild(node);
+    node.querySelector('.wk-work').value = text;
+    node.querySelector('.wk-status').value = WK_TRACKER_STATUS[it.status] || 'in-progress';
+    added++;
+  });
+
+  if (!wrap.querySelector('.wk-task-row')) wrap.innerHTML = rptTaskRowHTML(0);
+  document.getElementById('wkTrkOverlay')?.remove();
+  toast(added ? added + ' task' + (added > 1 ? 's' : '') + ' added. Choose a KPI for each, then submit.' : 'Those tasks are already in your update.');
 }
