@@ -2531,7 +2531,7 @@ function dbSendNow() {
     <div style="font-weight:800;font-size:16px;margin-bottom:4px">Send a brief now</div>
     <div style="font-size:12px;color:var(--muted);margin-bottom:14px">Uses the brief already saved for that date (committed by the morning task).</div>
     <label style="display:block;font-size:11px;font-weight:600;color:var(--muted);margin-bottom:10px">Date<input id="dbsDate" type="date" class="input" value="${today}" style="width:100%"/></label>
-    <label style="display:block;font-size:11px;font-weight:600;color:var(--muted);margin-bottom:10px">Test: send only to this address (leave empty to send to everyone)<input id="dbsTo" class="input" placeholder="name@qnulabs.com" style="width:100%"/></label>
+    <label style="display:block;font-size:11px;font-weight:600;color:var(--muted);margin-bottom:10px">Test: send only to these addresses, separated by commas (leave empty to send to everyone)<input id="dbsTo" class="input" placeholder="name@qnulabs.com" style="width:100%"/></label>
     <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin-bottom:14px"><input id="dbsResend" type="checkbox"> Send again even if already sent today</label>
     <div id="dbsMsg" style="font-size:12px;margin-bottom:10px"></div>
     <div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn btn-secondary btn-sm" onclick="document.getElementById('dbSendOv').remove()">Close</button><button id="dbsGo" class="btn btn-primary btn-sm" onclick="dbSendNowGo()">Send</button></div></div>`;
