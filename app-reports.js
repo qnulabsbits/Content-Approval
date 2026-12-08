@@ -2244,15 +2244,18 @@ async function ceoPullCrm() {
       sbFetch(`business_cards?created_at=gte.${start.toISOString()}&created_at=lt.${end.toISOString()}&select=event_name,created_at`).catch(() => [])
     ]);
     const inR = (r, a, b) => { const t = new Date(r.Created_Time); return t >= a && t < b; };
-    const cur = leads.filter(r => inR(r, start, end)).length, prv = leads.filter(r => inR(r, pstart, start)).length;
+    // Count only leads whose SP Source is empty (anything in SP Source is excluded)
+    const noSp = r => { const v = r.SP_Source; return v == null || (typeof v === 'string' ? v.trim() === '' : (typeof v === 'object' ? !(v.name || v.value || v.id) : false)); };
+    const cur = leads.filter(r => inR(r, start, end) && noSp(r)).length, prv = leads.filter(r => inR(r, pstart, start) && noSp(r)).length;
+    const excl = leads.filter(r => inR(r, start, end) && !noSp(r)).length;
     const dl = deals.filter(r => inR(r, start, end));
     const cr = dl.reduce((s, r) => s + (parseFloat(r.Amount_In_Crores) || 0), 0);
     const ev = {}; (cards || []).forEach(c => { const n = (c.event_name || '').trim() || 'No event name'; ev[n] = (ev[n] || 0) + 1; });
-    window._ceoCrm = { cur, prv, pm, deals: dl.length, cr, ev, mname: CEO_MONTHS[mi] };
+    window._ceoCrm = { cur, prv, excl, pm, deals: dl.length, cr, ev, mname: CEO_MONTHS[mi] };
     const evRows = Object.entries(ev).sort((a, b) => b[1] - a[1]);
     box.innerHTML = `
       <div style="border:1px dashed var(--border);border-radius:8px;padding:12px;font-size:13px;line-height:1.9">
-        <div><b>${cur}</b> leads created in ${CEO_MONTHS[mi]} · <b>${prv}</b> in ${pm}
+        <div><b>${cur}</b> leads created in ${CEO_MONTHS[mi]} · <b>${prv}</b> in ${pm} <span style="color:var(--muted)">(only leads with empty SP Source; ${excl} with an SP Source left out this month)</span>
           <button class="btn btn-secondary btn-xs" onclick="ceoUseLeads()">Use in Events &amp; leads</button></div>
         <div><b>${dl.length}</b> new deals worth <b>₹${cr.toFixed(2)} Cr</b> (all, no domestic/international split in CRM — type that split yourself)
           <button class="btn btn-secondary btn-xs" onclick="ceoUsePipeline()">Use as first stat card</button></div>
