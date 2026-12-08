@@ -2407,7 +2407,7 @@ function dbRender() {
       <td><div style="font-weight:600">${rptEsc(r.title || 'Daily Quantum Security Brief')}</div>${r.summary ? `<div style="font-size:12px;color:var(--muted);margin-top:2px">${rptEsc(r.summary)}</div>` : ''}</td>
       <td><div style="display:flex;gap:6px">
         <button class="btn btn-primary btn-xs" onclick="dbView('${r.id}')">View</button>
-        ${dbCanEdit() ? `<button class="btn btn-secondary btn-xs" onclick="dbOpenForm('${r.id}')">Edit</button><button class="btn btn-secondary btn-xs" onclick="dbDelete('${r.id}')">Delete</button>` : ''}
+        ${dbCanEdit() ? `<button class="btn btn-secondary btn-xs" onclick="dbOpenForm('${r.id}')">Edit</button><button class="btn btn-secondary btn-xs" onclick="dbbDelete('${r.id}')">Delete</button>` : ''}
       </div></td></tr>`).join('')}
     </tbody></table>`).join('');
 }
@@ -2466,7 +2466,7 @@ async function dbSave(id) {
   } catch (e) { toast('Save failed: ' + e.message, 'error'); }
 }
 
-async function dbDelete(id) {
+async function dbbDelete(id) {
   if (!confirm('Delete this brief?')) return;
   try { await sbFetch(`daily_briefs?id=eq.${id}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }); toast('Deleted', 'success'); loadDailyBriefs(); }
   catch (e) { toast('Delete failed: ' + e.message, 'error'); }
