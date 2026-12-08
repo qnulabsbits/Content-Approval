@@ -24,7 +24,7 @@ function loadReports() {
     <div class="page-header">
       <div>
         <div class="page-title">Reports</div>
-        <div class="page-sub">CEO · CMO · Weekly Marketing Team</div>
+        <div class="page-sub">CEO · CMO · Daily Briefs · Weekly Marketing Team</div>
       </div>
     </div>
     <div class="rpt-landing">
@@ -37,6 +37,11 @@ function loadReports() {
         <div class="rpt-landing-icon"></div>
         <div class="rpt-landing-title">CMO Reports</div>
         <div class="rpt-landing-sub">Monthly CMO dashboard. Upload reports. View compiled weekly team PPTs.</div>
+      </div>
+      <div class="rpt-landing-card" onclick="loadDailyBriefs()">
+        <div class="rpt-landing-icon"></div>
+        <div class="rpt-landing-title">Daily Quantum Security Briefs</div>
+        <div class="rpt-landing-sub">Date-wise daily briefs on quantum and security news. Open any day to read it.</div>
       </div>
       <div class="rpt-landing-card" onclick="loadWeeklyReports()">
         <div class="rpt-landing-icon"></div>
@@ -2339,4 +2344,129 @@ async function ceoSave() {
     }
     toast('Report saved', 'success');
   } catch (e) { toast('Save failed: ' + e.message, 'error'); }
+}
+
+/* ═══════════════════════════════════════════════════
+   DAILY QUANTUM SECURITY BRIEFS  (table: daily_briefs)
+═══════════════════════════════════════════════════ */
+let _dbList = [];
+
+// small markdown: ## heading, - bullets, **bold**, [text](url), blank line = paragraph
+function dbMd(src) {
+  const inl = t => rptEsc(t)
+    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener" style="color:#FF4801">$1</a>');
+  const out = []; let ul = false;
+  String(src || '').split(/\r?\n/).forEach(l => {
+    const li = l.match(/^\s*[-•*]\s+(.*)/), h = l.match(/^(#{1,3})\s+(.*)/);
+    if (li) { if (!ul) { out.push('<ul style="margin:6px 0 10px 20px;padding:0">'); ul = true; } out.push('<li style="margin:3px 0">' + inl(li[1]) + '</li>'); return; }
+    if (ul) { out.push('</ul>'); ul = false; }
+    if (h) out.push(`<div style="font-weight:800;font-size:${h[1].length === 1 ? 20 : 16}px;margin:16px 0 6px">${inl(h[2])}</div>`);
+    else if (l.trim()) out.push('<p style="margin:6px 0;line-height:1.6">' + inl(l) + '</p>');
+  });
+  if (ul) out.push('</ul>');
+  return out.join('');
+}
+function dbFmt(d) { return new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' }); }
+function dbCanEdit() { return ['admin', 'cmo'].includes((SESSION?.role || SESSION?.profile?.role || '').toLowerCase()); }
+
+async function loadDailyBriefs() {
+  const c = $('pg-reports'); if (!c) return;
+  c.innerHTML = `
+    <div class="page-header">
+      <div style="display:flex;align-items:center;gap:10px">
+        <button onclick="loadReports()" class="btn btn-secondary btn-sm">← Back</button>
+        <div><div class="page-title">Daily Quantum Security Briefs</div><div class="page-sub">One brief per day · newest first</div></div>
+      </div>
+      <div class="page-actions">
+        <input id="dbSearch" class="input" placeholder="Search briefs…" oninput="dbRender()" style="width:200px"/>
+        <button onclick="dbOpenForm()" class="btn btn-primary btn-sm">＋ Add brief</button>
+      </div>
+    </div>
+    <div id="dbBody"><div class="loading-row"><span class="spinner"></span> Loading briefs…</div></div>`;
+  try {
+    _dbList = await sbFetch('daily_briefs?order=brief_date.desc&select=*') || [];
+    dbRender();
+  } catch (e) {
+    $('dbBody').innerHTML = `<div class="empty-state"><div class="empty-title">Could not load briefs</div><div class="empty-sub">${rptEsc(e.message)}<br>Run daily_briefs.sql in Supabase first.</div></div>`;
+  }
+}
+
+function dbRender() {
+  const q = (($('dbSearch') || {}).value || '').toLowerCase();
+  const rows = _dbList.filter(r => !q || (r.title + ' ' + r.summary + ' ' + r.body).toLowerCase().includes(q));
+  if (!rows.length) { $('dbBody').innerHTML = `<div class="empty-state"><div class="empty-title">${_dbList.length ? 'No briefs match' : 'No briefs yet'}</div><div class="empty-sub">${_dbList.length ? '' : 'Click “＋ Add brief” to create the first one.'}</div></div>`; return; }
+  const by = {};
+  rows.forEach(r => { const k = new Date(r.brief_date + 'T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }); (by[k] = by[k] || []).push(r); });
+  $('dbBody').innerHTML = Object.entries(by).map(([m, list]) => `
+    <div class="rpt-year-label">${m}</div>
+    <table class="table"><thead><tr><th style="width:150px">Date</th><th>Brief</th><th style="width:210px">Actions</th></tr></thead><tbody>
+    ${list.map(r => `<tr>
+      <td style="font-weight:700;white-space:nowrap">${dbFmt(r.brief_date)}</td>
+      <td><div style="font-weight:600">${rptEsc(r.title || 'Daily Quantum Security Brief')}</div>${r.summary ? `<div style="font-size:12px;color:var(--muted);margin-top:2px">${rptEsc(r.summary)}</div>` : ''}</td>
+      <td><div style="display:flex;gap:6px">
+        <button class="btn btn-primary btn-xs" onclick="dbView('${r.id}')">View</button>
+        ${dbCanEdit() ? `<button class="btn btn-secondary btn-xs" onclick="dbOpenForm('${r.id}')">Edit</button><button class="btn btn-secondary btn-xs" onclick="dbDelete('${r.id}')">Delete</button>` : ''}
+      </div></td></tr>`).join('')}
+    </tbody></table>`).join('');
+}
+
+function dbView(id) {
+  const r = _dbList.find(x => x.id === id); if (!r) return;
+  const srcs = String(r.sources || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const ov = document.createElement('div');
+  ov.id = 'dbViewOv';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:flex-start;justify-content:center;padding:30px 16px;overflow:auto';
+  ov.innerHTML = `<div style="background:var(--surface);border-radius:12px;max-width:820px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,.25)">
+    <div style="padding:16px 22px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px">
+      <div><div style="font-size:12px;color:#FF4801;font-weight:700">${dbFmt(r.brief_date)}</div><div style="font-size:18px;font-weight:800">${rptEsc(r.title || 'Daily Quantum Security Brief')}</div></div>
+      <div style="display:flex;gap:6px"><button class="btn btn-secondary btn-xs" onclick="window.print()">Print</button><button class="btn btn-secondary btn-xs" onclick="document.getElementById('dbViewOv').remove()">✕</button></div>
+    </div>
+    <div style="padding:18px 22px">
+      ${r.summary ? `<div style="background:rgba(255,72,1,.08);border-left:3px solid #FF4801;padding:10px 14px;border-radius:4px;margin-bottom:12px;font-weight:600">${rptEsc(r.summary)}</div>` : ''}
+      ${dbMd(r.body)}
+      ${srcs.length ? `<div style="margin-top:18px;font-size:12px;color:var(--muted)"><b>Sources</b><br>${srcs.map(s => /^https?:\/\//.test(s) ? `<a href="${rptEsc(s)}" target="_blank" rel="noopener" style="color:#FF4801">${rptEsc(s)}</a>` : rptEsc(s)).join('<br>')}</div>` : ''}
+    </div></div>`;
+  document.body.appendChild(ov);
+}
+
+function dbOpenForm(id) {
+  const r = id ? _dbList.find(x => x.id === id) : null;
+  const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+  const ov = document.createElement('div');
+  ov.id = 'dbFormOv';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:flex-start;justify-content:center;padding:30px 16px;overflow:auto';
+  const lab = (t, inner) => `<label style="display:block;font-size:11px;font-weight:600;color:var(--muted);margin-bottom:10px">${t}${inner}</label>`;
+  ov.innerHTML = `<div style="background:var(--surface);border-radius:12px;max-width:760px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,.25)">
+    <div style="padding:16px 22px;border-bottom:1px solid var(--border);font-weight:800;font-size:16px">${r ? 'Edit' : 'New'} daily brief</div>
+    <div style="padding:18px 22px">
+      ${lab('Date', `<input id="dbfDate" type="date" class="input" value="${r ? r.brief_date : today}" style="width:100%"/>`)}
+      ${lab('Title', `<input id="dbfTitle" class="input" value="${rptEsc(r ? r.title : '')}" placeholder="Daily Quantum Security Brief" style="width:100%"/>`)}
+      ${lab('Summary (one line)', `<input id="dbfSum" class="input" value="${rptEsc(r ? r.summary : '')}" style="width:100%"/>`)}
+      ${lab('Brief (## headings, - bullets, **bold**, [text](url))', `<textarea id="dbfBody" class="input" rows="14" style="width:100%">${rptEsc(r ? r.body : '')}</textarea>`)}
+      ${lab('Sources (one link per line)', `<textarea id="dbfSrc" class="input" rows="4" style="width:100%">${rptEsc(r ? r.sources : '')}</textarea>`)}
+      <div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn btn-secondary btn-sm" onclick="document.getElementById('dbFormOv').remove()">Cancel</button><button class="btn btn-primary btn-sm" onclick="dbSave('${id || ''}')">Save</button></div>
+    </div></div>`;
+  document.body.appendChild(ov);
+}
+
+async function dbSave(id) {
+  const row = { brief_date: $('dbfDate').value, title: $('dbfTitle').value.trim(), summary: $('dbfSum').value.trim(), body: $('dbfBody').value, sources: $('dbfSrc').value, updated_at: new Date().toISOString() };
+  if (!row.brief_date) { toast('Pick a date', 'error'); return; }
+  const H = { 'Content-Type': 'application/json', Prefer: 'return=minimal' };
+  try {
+    if (id) await sbFetch(`daily_briefs?id=eq.${id}`, { method: 'PATCH', headers: H, body: JSON.stringify(row) });
+    else {
+      const ex = await sbFetch(`daily_briefs?brief_date=eq.${row.brief_date}&select=id`);
+      if (ex && ex[0]) { if (!confirm('A brief for this date already exists. Replace it?')) return; await sbFetch(`daily_briefs?id=eq.${ex[0].id}`, { method: 'PATCH', headers: H, body: JSON.stringify(row) }); }
+      else { row.created_by = SESSION?.email || ''; await sbFetch('daily_briefs', { method: 'POST', headers: H, body: JSON.stringify(row) }); }
+    }
+    $('dbFormOv').remove(); toast('Brief saved', 'success'); loadDailyBriefs();
+  } catch (e) { toast('Save failed: ' + e.message, 'error'); }
+}
+
+async function dbDelete(id) {
+  if (!confirm('Delete this brief?')) return;
+  try { await sbFetch(`daily_briefs?id=eq.${id}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }); toast('Deleted', 'success'); loadDailyBriefs(); }
+  catch (e) { toast('Delete failed: ' + e.message, 'error'); }
 }
