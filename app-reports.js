@@ -2380,6 +2380,7 @@ async function loadDailyBriefs() {
       </div>
       <div class="page-actions">
         <input id="dbSearch" class="input" placeholder="Search briefs…" oninput="dbRender()" style="width:200px"/>
+        ${dbCanEdit() ? `<button onclick="dbRecipients()" class="btn btn-secondary btn-sm">✉ Recipients</button><button onclick="dbSendNow()" class="btn btn-secondary btn-sm">Send now</button>` : ''}
         <button onclick="dbOpenForm()" class="btn btn-primary btn-sm">＋ Add brief</button>
       </div>
     </div>
@@ -2469,4 +2470,87 @@ async function dbDelete(id) {
   if (!confirm('Delete this brief?')) return;
   try { await sbFetch(`daily_briefs?id=eq.${id}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }); toast('Deleted', 'success'); loadDailyBriefs(); }
   catch (e) { toast('Delete failed: ' + e.message, 'error'); }
+}
+
+
+/* ── Daily brief e-mail: recipients and send now ───────────────── */
+async function dbRecipients() {
+  const ov = document.createElement('div');
+  ov.id = 'dbRecOv';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow:auto';
+  ov.innerHTML = `<div style="background:var(--surface);border-radius:12px;max-width:640px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,.25)">
+    <div style="padding:16px 22px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
+      <div><div style="font-weight:800;font-size:16px">Daily brief recipients</div><div style="font-size:12px;color:var(--muted)">Sent every morning by 8:00 AM IST from the One View mailbox, with the Word file attached.</div></div>
+      <button class="btn btn-secondary btn-xs" onclick="document.getElementById('dbRecOv').remove()">✕</button></div>
+    <div style="padding:16px 22px"><div id="dbRecList"><div class="loading-row"><span class="spinner"></span> Loading…</div></div>
+      <div style="display:flex;gap:8px;margin-top:14px">
+        <input id="dbRecEmail" class="input" placeholder="name@qnulabs.com" style="flex:1"/>
+        <input id="dbRecName" class="input" placeholder="Name (optional)" style="width:160px"/>
+        <button class="btn btn-primary btn-sm" onclick="dbRecAdd()">Add</button></div>
+      <div style="font-size:11px;color:var(--muted);margin-top:8px">Only qnulabs.com addresses are accepted. “Alert” people also get a note if the brief did not generate.</div>
+    </div></div>`;
+  document.body.appendChild(ov);
+  dbRecLoad();
+}
+async function dbRecLoad() {
+  const box = $('dbRecList'); if (!box) return;
+  try {
+    const rows = await sbFetch('brief_recipients?order=created_at.asc&select=*') || [];
+    box.innerHTML = rows.length ? `<table class="table"><thead><tr><th>Email</th><th>Name</th><th>Active</th><th>Alert</th><th></th></tr></thead><tbody>${rows.map(r => `<tr>
+      <td>${rptEsc(r.email)}</td><td>${rptEsc(r.name || '')}</td>
+      <td><input type="checkbox" ${r.active ? 'checked' : ''} onchange="dbRecSet('${r.id}','active',this.checked)"></td>
+      <td><input type="checkbox" ${r.alert ? 'checked' : ''} onchange="dbRecSet('${r.id}','alert',this.checked)"></td>
+      <td><button class="btn btn-secondary btn-xs" onclick="dbRecDel('${r.id}')">Remove</button></td></tr>`).join('')}</tbody></table>`
+      : '<div style="color:var(--muted);font-size:13px">No recipients yet. Add one below.</div>';
+  } catch (e) { box.innerHTML = `<div style="color:#c0392b;font-size:13px">${rptEsc(e.message)}<br>Run daily_brief_mail.sql in Supabase first.</div>`; }
+}
+async function dbRecAdd() {
+  const email = ($('dbRecEmail').value || '').trim().toLowerCase();
+  if (!/^[^@\s]+@qnulabs\.com$/.test(email)) { toast('Enter a valid qnulabs.com address', 'error'); return; }
+  try {
+    await sbFetch('brief_recipients', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify({ email, name: ($('dbRecName').value || '').trim(), added_by: SESSION?.email || '' }) });
+    $('dbRecEmail').value = ''; $('dbRecName').value = ''; dbRecLoad();
+  } catch (e) { toast(/duplicate|unique/i.test(e.message) ? 'Already on the list' : 'Could not add: ' + e.message, 'error'); }
+}
+async function dbRecSet(id, field, val) {
+  try { await sbFetch(`brief_recipients?id=eq.${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify({ [field]: val }) }); }
+  catch (e) { toast('Could not save: ' + e.message, 'error'); dbRecLoad(); }
+}
+async function dbRecDel(id) {
+  if (!confirm('Remove this recipient?')) return;
+  try { await sbFetch(`brief_recipients?id=eq.${id}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }); dbRecLoad(); }
+  catch (e) { toast('Could not remove: ' + e.message, 'error'); }
+}
+
+function dbSendNow() {
+  const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+  const ov = document.createElement('div');
+  ov.id = 'dbSendOv';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:flex-start;justify-content:center;padding:60px 16px';
+  ov.innerHTML = `<div style="background:var(--surface);border-radius:12px;max-width:460px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,.25);padding:20px 22px">
+    <div style="font-weight:800;font-size:16px;margin-bottom:4px">Send a brief now</div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:14px">Uses the brief already saved for that date (committed by the morning task).</div>
+    <label style="display:block;font-size:11px;font-weight:600;color:var(--muted);margin-bottom:10px">Date<input id="dbsDate" type="date" class="input" value="${today}" style="width:100%"/></label>
+    <label style="display:block;font-size:11px;font-weight:600;color:var(--muted);margin-bottom:10px">Test: send only to this address (leave empty to send to everyone)<input id="dbsTo" class="input" placeholder="name@qnulabs.com" style="width:100%"/></label>
+    <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin-bottom:14px"><input id="dbsResend" type="checkbox"> Send again even if already sent today</label>
+    <div id="dbsMsg" style="font-size:12px;margin-bottom:10px"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn btn-secondary btn-sm" onclick="document.getElementById('dbSendOv').remove()">Close</button><button id="dbsGo" class="btn btn-primary btn-sm" onclick="dbSendNowGo()">Send</button></div></div>`;
+  document.body.appendChild(ov);
+}
+async function dbSendNowGo() {
+  const btn = $('dbsGo'), msg = $('dbsMsg'); btn.disabled = true; msg.style.color = 'var(--muted)'; msg.textContent = 'Sending…';
+  try {
+    const token = await getToken();
+    const r = await fetch(SUPA_URL + '/functions/v1/daily-brief-mail', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPA_KEY, Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ action: 'send_now', date: $('dbsDate').value, test_to: ($('dbsTo').value || '').trim() || undefined, resend: $('dbsResend').checked })
+    });
+    const j = await r.json();
+    if (j.error) throw new Error(j.error);
+    if (j.status === 'missing_alert' || j.status === 'not_ready') throw new Error('No brief found for that date yet.');
+    const lines = (j.results || []).map(x => `${x.to}: ${x.status}${x.error ? ' (' + x.error + ')' : ''}`);
+    msg.style.color = j.ok ? '#1a7f37' : '#c0392b'; msg.innerHTML = lines.map(rptEsc).join('<br>') || 'Done';
+    loadDailyBriefs();
+  } catch (e) { msg.style.color = '#c0392b'; msg.textContent = e.message; }
+  btn.disabled = false;
 }
