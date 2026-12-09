@@ -60,6 +60,7 @@ const DEALS_FIELDS = [
 const CRM_CONV_FIELDS = [
   { key: 'Lead_Name',            label: 'Lead / Contact' },
   { key: 'Company',              label: 'Company' },
+  { key: 'SP_Source',            label: 'SP Source' },
   { key: 'Email',                label: 'Email' },
   { key: 'Lead_Owner',           label: 'Lead Owner' },
   { key: 'Lead_Created',         label: 'Lead Created', render: v => v ? formatDateTime(v) : '-' },
@@ -72,14 +73,20 @@ const CRM_CONV_FIELDS = [
 ];
 const CRM_T = {
   leads: { wrap: 'crmLeadsTable', fields: LEADS_FIELDS, noun: 'leads', title: 'Leads', detail: 'crmShowLeadDetail',
-           dfs: [['Created_Time', 'Created date']], df: 'Created_Time', export: 'crmExportLeadsExcel' },
+           dfs: [['Created_Time', 'Created date']], df: 'Created_Time', export: 'crmExportLeadsExcel', hasSp: true },
   deals: { wrap: 'crmDealsTable', fields: DEALS_FIELDS, noun: 'deals', title: 'Deals', detail: 'crmShowDealDetail',
            dfs: [['Created_Time', 'Created date'], ['Closing_Date', 'Closing date'], ['Modified_Time', 'Modified date'], ['Targeted_Booking_PO_Date', 'Booking (PO) date']], df: 'Created_Time', export: 'crmExportDealsExcel' },
   conv:  { wrap: 'crmConvTable', fields: CRM_CONV_FIELDS, noun: 'converted leads', title: 'Converted', detail: 'crmShowConvDetail',
-           dfs: [['Converted_On', 'Moved-to-deal date'], ['Lead_Created', 'Lead created date']], df: 'Converted_On', export: 'crmExportConvExcel' },
+           dfs: [['Converted_On', 'Moved-to-deal date'], ['Lead_Created', 'Lead created date']], df: 'Converted_On', export: 'crmExportConvExcel', hasSp: true },
 };
-Object.values(CRM_T).forEach(t => Object.assign(t, { rows: [], q: '', cols: {}, from: '', to: '', page: 1, per: 50, loaded: false, loading: false, filtered: [] }));
+Object.values(CRM_T).forEach(t => Object.assign(t, { sp: '', rows: [], q: '', cols: {}, from: '', to: '', page: 1, per: 50, loaded: false, loading: false, filtered: [] }));
 
+CRM_T.conv.sp = '__blank__';   // Converted tab starts on leads whose SP Source is blank
+function crmSpOf(r) {
+  let v = r.SP_Source;
+  if (v && typeof v === 'object') v = v.name || v.value || '';
+  return v == null ? '' : String(v).trim();
+}
 function crmDateKey(v) {
   if (!v) return '';
   const d = new Date(v); if (isNaN(d)) return '';
@@ -98,6 +105,11 @@ function crmRowsFiltered(k) {
   const fmap = {}; t.fields.forEach(f => fmap[f.key] = f);
   const cols = Object.entries(t.cols).filter(([, v]) => v && v.trim()).map(([a, b]) => [a, b.trim().toLowerCase()]);
   return t.rows.filter(r => {
+    if (t.hasSp && t.sp !== '') {
+      if (r._noLead) return false;                       // deal with no lead record: SP Source unknown
+      const sv = crmSpOf(r);
+      if (t.sp === '__blank__' ? sv !== '' : sv !== t.sp) return false;
+    }
     if (q && !crmRowText(r, t).includes(q)) return false;
     if (t.from || t.to) {
       const d = crmDateKey(r[t.df]); if (!d) return false;
@@ -114,6 +126,16 @@ function crmGetFilteredDeals() { return crmRowsFiltered('deals'); }
 function crmBuild(k) {
   const t = CRM_T[k], wrap = $(t.wrap); if (!wrap) return;
   const id = s => `crm_${k}_${s}`;
+  let spSel = '';
+  if (t.hasSp) {
+    const counts = {}; let blank = 0;
+    t.rows.forEach(r => { if (r._noLead) return; const v = crmSpOf(r); if (v) counts[v] = (counts[v] || 0) + 1; else blank++; });
+    spSel = `<select id="${id('sp')}" class="field-select" onchange="crmSetSP('${k}',this.value)" style="font-size:12px;width:auto;padding:6px 10px" title="SP Source">
+      <option value=""${t.sp === '' ? ' selected' : ''}>SP Source: All</option>
+      <option value="__blank__"${t.sp === '__blank__' ? ' selected' : ''}>SP Source: (Blank) · ${blank.toLocaleString('en-IN')}</option>
+      ${Object.keys(counts).sort((a, b) => a.localeCompare(b)).map(v => `<option value="${esc(v)}"${t.sp === v ? ' selected' : ''}>${esc(v)} · ${counts[v].toLocaleString('en-IN')}</option>`).join('')}
+    </select>`;
+  }
   const dfSel = t.dfs.length > 1
     ? `<select id="${id('df')}" class="field-select" onchange="crmSetDF('${k}',this.value)" style="font-size:12px;width:auto;padding:6px 10px">${t.dfs.map(([v, l]) => `<option value="${v}"${v === t.df ? ' selected' : ''}>${l}</option>`).join('')}</select>`
     : `<span style="font-size:12px;color:var(--muted);font-weight:600">${t.dfs[0][1]}</span>`;
@@ -122,6 +144,7 @@ function crmBuild(k) {
     <input id="${id('q')}" type="text" class="field-input" placeholder="Search all ${t.noun}…" value="${esc(t.q)}"
       oninput="crmSetQ('${k}',this.value)" style="font-size:13px;padding:7px 12px;width:240px;border-radius:8px"/>
     <span style="width:1px;height:22px;background:var(--border)"></span>
+    ${spSel}
     ${dfSel}
     <label style="font-size:12px;color:var(--muted)">From <input id="${id('from')}" type="date" class="field-input" value="${t.from}" onchange="crmSetDate('${k}','from',this.value)" style="font-size:12px;padding:5px 8px;width:auto"/></label>
     <label style="font-size:12px;color:var(--muted)">To <input id="${id('to')}" type="date" class="field-input" value="${t.to}" onchange="crmSetDate('${k}','to',this.value)" style="font-size:12px;padding:5px 8px;width:auto"/></label>
@@ -168,7 +191,7 @@ function crmRefresh(k) {
   $(id('pg')).textContent = `Page ${t.page} of ${pages}`;
   $(id('prev')).disabled = t.page <= 1;
   $(id('next')).disabled = t.page >= pages;
-  const active = (t.q ? 1 : 0) + (t.from || t.to ? 1 : 0) + Object.values(t.cols).filter(v => v && v.trim()).length;
+  const active = (t.hasSp && t.sp !== '' ? 1 : 0) + (t.q ? 1 : 0) + (t.from || t.to ? 1 : 0) + Object.values(t.cols).filter(v => v && v.trim()).length;
   const clr = $(id('clear')); clr.style.display = active ? '' : 'none'; clr.textContent = `✕ Clear ${active} filter${active > 1 ? 's' : ''}`;
 }
 
@@ -177,6 +200,7 @@ function crmLater(k) { clearTimeout(_crmTimers[k]); _crmTimers[k] = setTimeout((
 function crmSetQ(k, v) { CRM_T[k].q = v; crmLater(k); }
 function crmSetCol(k, key, v) { CRM_T[k].cols[key] = v; crmLater(k); }
 function crmSetDate(k, which, v) { CRM_T[k][which] = v; CRM_T[k].page = 1; crmRefresh(k); }
+function crmSetSP(k, v) { CRM_T[k].sp = v; CRM_T[k].page = 1; crmRefresh(k); }
 function crmSetDF(k, v) { CRM_T[k].df = v; CRM_T[k].page = 1; crmRefresh(k); }
 function crmSetPer(k, v) { CRM_T[k].per = parseInt(v, 10) || 50; CRM_T[k].page = 1; crmRefresh(k); }
 function crmGo(k, d) { CRM_T[k].page += d; crmRefresh(k); }
@@ -191,7 +215,7 @@ function crmPreset(k, p) {
   crmRefresh(k);
 }
 function crmClearAll(k) {
-  const t = CRM_T[k]; t.q = ''; t.cols = {}; t.from = ''; t.to = ''; t.page = 1;
+  const t = CRM_T[k]; t.q = ''; t.cols = {}; t.from = ''; t.to = ''; t.page = 1; t.sp = '';
   crmBuild(k); crmRefresh(k);
 }
 
@@ -226,13 +250,13 @@ function crmBuildConvRows() {
     const ref = l.Converted_Deal || {}, d = dealsById[ref.id] || dealsByName[ref.name] || null;
     if (d) used.add(d.id);
     rows.push({ id: 'L' + l.id, _lead: l, _deal: d,
-      Lead_Name: l.Full_Name || [l.First_Name, l.Last_Name].filter(Boolean).join(' ') || '', Company: l.Company || '', Email: l.Email || '',
+      Lead_Name: l.Full_Name || [l.First_Name, l.Last_Name].filter(Boolean).join(' ') || '', Company: l.Company || '', SP_Source: crmSpOf(l), Email: l.Email || '',
       Lead_Owner: l.Owner?.name || '', Lead_Created: l.Created_Time || '', Converted_On: l.Converted_Date_Time || l.Modified_Time || '',
       Deal_Name: d?.Deal_Name || ref.name || '', Stage: d?.Stage || '', Amount_In_Crores: d?.Amount_In_Crores ?? '', Deal_Owner: d?.Owner?.name || '',
       Lead_Conversion_Time: d?.Lead_Conversion_Time ?? '' });
   });
   crmDeals.filter(d => d.Lead_Conversion_Time && !used.has(d.id)).forEach(d => rows.push({
-    id: 'D' + d.id, _lead: null, _deal: d, Lead_Name: d.Contact_Name?.name || '', Company: d.Account_Name?.name || '', Email: '', Lead_Owner: '',
+    id: 'D' + d.id, _lead: null, _deal: d, _noLead: true, SP_Source: '', Lead_Name: d.Contact_Name?.name || '', Company: d.Account_Name?.name || '', Email: '', Lead_Owner: '',
     Lead_Created: '', Converted_On: d.Created_Time || '', Deal_Name: d.Deal_Name || '', Stage: d.Stage || '', Amount_In_Crores: d.Amount_In_Crores ?? '',
     Deal_Owner: d.Owner?.name || '', Lead_Conversion_Time: d.Lead_Conversion_Time }));
   rows.sort((a, b) => String(b.Converted_On).localeCompare(String(a.Converted_On)));
@@ -543,6 +567,7 @@ function renderBusinessCards() {
   let h = `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:8px">
     <div style="font-size:13px;color:var(--muted)">${bizCards.length} card(s) scanned</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button onclick="luxOpen()" class="btn btn-secondary btn-sm">📥 Import leads from Excel</button>
       <button onclick="bizCardsExportExcel()" class="btn btn-secondary btn-sm">📊 Export Excel</button>
       <button onclick="bizStartScan()" class="btn btn-primary btn-sm">+ Add Cards</button>
     </div>
@@ -1087,4 +1112,242 @@ async function anxSync(src) {
     toast(res.status === 'ok' ? 'Synced' : (res.message || 'Sync failed'), res.status === 'ok' ? 'success' : 'error');
     anxLoad(src);
   } catch (e) { toast('Sync failed: ' + e.message, 'error'); }
+}
+
+
+/* ═══════════════════════════════════════════════════
+   IMPORT LEADS FROM EXCEL  (Upload Leads page)
+   Template -> upload -> pick which rows -> duplicate check -> Zoho
+   All names start with "lux".
+═══════════════════════════════════════════════════ */
+const LUX_COLS = [
+  { h: 'First Name',       k: 'First_Name',       sample: 'Asha' },
+  { h: 'Last Name *',      k: 'Last_Name',        sample: 'Verma' },
+  { h: 'Company *',        k: 'Company',          sample: 'Example Bank Ltd' },
+  { h: 'Designation',      k: 'Designation',      sample: 'CISO' },
+  { h: 'Email',            k: 'Email',            sample: 'asha.verma@example.com' },
+  { h: 'Phone',            k: 'Phone',            sample: '+91 98765 43210' },
+  { h: 'Phone 2',          k: 'Phone_2',          sample: '' },
+  { h: 'Lead Source',      k: 'Lead_Source',      sample: 'Event' },
+  { h: 'SP Source',        k: 'SP_Source',        sample: '' },
+  { h: 'Customer Segment', k: 'Customer_Segment', sample: '' },
+  { h: 'Description',      k: 'Description',      sample: 'Met at the conference' },
+];
+const LUX_ALIAS = { firstname: 'First_Name', lastname: 'Last_Name', surname: 'Last_Name', company: 'Company', organization: 'Company', organisation: 'Company',
+  designation: 'Designation', title: 'Designation', jobtitle: 'Designation', role: 'Designation', email: 'Email', emailaddress: 'Email',
+  phone: 'Phone', mobile: 'Phone', phone1: 'Phone', phone2: 'Phone_2', secondaryphone: 'Phone_2', leadsource: 'Lead_Source', source: 'Lead_Source',
+  spsource: 'SP_Source', customersegment: 'Customer_Segment', segment: 'Customer_Segment', description: 'Description', notes: 'Description', message: 'Description',
+  fullname: '_full', name: '_full', contactname: '_full' };
+let _luxRows = [], _luxIdx = null, _luxAllowed = {}, _luxBusy = false;
+
+function luxOpen() {
+  document.getElementById('luxOverlay')?.remove();
+  const o = document.createElement('div');
+  o.id = 'luxOverlay';
+  o.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px';
+  o.innerHTML = `<div style="background:var(--surface);border-radius:14px;max-width:1100px;width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 8px 40px rgba(0,0,0,0.3)">
+    <div style="padding:16px 22px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
+      <div><div style="font-size:15px;font-weight:700">Import leads from Excel</div><div id="luxSub" style="font-size:12px;color:var(--muted)">Download the template, fill it, then upload it here.</div></div>
+      <button onclick="luxClose()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--muted)">✕</button>
+    </div>
+    <div id="luxBody" style="padding:18px 22px;overflow:auto;flex:1"></div>
+    <div id="luxFoot" style="padding:12px 22px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:10px"></div>
+  </div>`;
+  document.body.appendChild(o);
+  luxStep1();
+}
+function luxClose() { if (_luxBusy && !confirm('Import is running. Close anyway?')) return; document.getElementById('luxOverlay')?.remove(); }
+function luxStep1() {
+  _luxRows = [];
+  $('luxSub').textContent = 'Download the template, fill it, then upload it here.';
+  $('luxBody').innerHTML = `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+      <div style="border:1px solid var(--border);border-radius:10px;padding:16px">
+        <div style="font-weight:700;margin-bottom:6px">1. Download the template</div>
+        <div style="font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:12px">Columns match the Zoho lead fields. <b>Last Name</b> and <b>Company</b> are required. A second sheet lists the Lead Source, SP Source and Customer Segment values already used in Zoho, so spellings match.</div>
+        <button class="btn btn-secondary btn-sm" onclick="luxTemplate(this)">⬇ Download template (.xlsx)</button>
+      </div>
+      <div style="border:1px solid var(--border);border-radius:10px;padding:16px">
+        <div style="font-weight:700;margin-bottom:6px">2. Upload the filled sheet</div>
+        <div style="font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:12px">You will see every row, with duplicates marked, and choose which leads to add. Nothing is sent to Zoho until you confirm.</div>
+        <input id="luxFile" type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="luxPick(this)"/>
+        <button class="btn btn-primary btn-sm" onclick="document.getElementById('luxFile').click()">📂 Choose Excel file</button>
+      </div>
+    </div>`;
+  $('luxFoot').innerHTML = `<button class="btn btn-secondary" onclick="luxClose()">Close</button>`;
+}
+
+async function luxLoadExisting() {
+  // everything already in Zoho (leads + converted leads) so duplicates can be spotted
+  const L = CRM_T.leads;
+  if (!L.loaded) {
+    for (let i = 0; i < 240 && L.loading; i++) await new Promise(r => setTimeout(r, 500));
+    if (!L.loaded) await crmEnsure('leads', true);
+  }
+  if (!crmConvLeads.length) {
+    try { crmConvLeads = (await crmLoadAll('get_converted_leads', 'leads')).rows; } catch (_) { /* needs updated function; server re-checks anyway */ }
+  }
+  const all = (crmLeads || []).concat(crmConvLeads || []);
+  const emails = new Map(), phones = new Map();
+  const ph = v => { const d = String(v || '').replace(/\D/g, ''); return d.length >= 7 ? d.slice(-10) : ''; };
+  all.forEach(l => {
+    const nm = l.Full_Name || l.Last_Name || '';
+    if (l.Email) emails.set(String(l.Email).trim().toLowerCase(), nm);
+    ['Phone', 'Phone_2', 'Mobile'].forEach(f => { const p = ph(l[f]); if (p) phones.set(p, nm); });
+  });
+  _luxIdx = { emails, phones, total: all.length, ph };
+  _luxAllowed = {};
+  ['Lead_Source', 'SP_Source', 'Customer_Segment'].forEach(k => {
+    const set = new Set(); all.forEach(l => { const v = k === 'SP_Source' ? crmSpOf(l) : (l[k] && typeof l[k] === 'object' ? l[k].name : l[k]); if (v) set.add(String(v).trim()); });
+    _luxAllowed[k] = [...set].sort((a, b) => a.localeCompare(b));
+  });
+}
+
+async function luxTemplate(btn) {
+  const old = btn.textContent; btn.disabled = true; btn.textContent = 'Preparing…';
+  try {
+    await luxLoadExisting();
+    const ws = XLSX.utils.aoa_to_sheet([LUX_COLS.map(c => c.h), LUX_COLS.map(c => c.sample)]);
+    ws['!cols'] = LUX_COLS.map(c => ({ wch: Math.max(16, c.h.length + 4) }));
+    const keys = ['Lead_Source', 'SP_Source', 'Customer_Segment'], names = ['Lead Source', 'SP Source', 'Customer Segment'];
+    const max = Math.max(1, ...keys.map(k => _luxAllowed[k].length));
+    const aoa = [names]; for (let i = 0; i < max; i++) aoa.push(keys.map(k => _luxAllowed[k][i] || ''));
+    const ws2 = XLSX.utils.aoa_to_sheet(aoa); ws2['!cols'] = names.map(() => ({ wch: 28 }));
+    const ws3 = XLSX.utils.aoa_to_sheet([['How to fill this template'],
+      ['1. Fill one lead per row on the "Leads" sheet. Delete the sample row first.'],
+      ['2. Last Name and Company are required. Everything else is optional.'],
+      ['3. Lead Source, SP Source and Customer Segment must match the "Allowed values" sheet exactly (leave blank if unsure).'],
+      ['4. Leave SP Source blank for leads that do not come from a Sales Partner.'],
+      ['5. Email and Phone are used to detect duplicates, so fill them wherever you can.'],
+      ['6. Do not rename or reorder the column headings.']]);
+    ws3['!cols'] = [{ wch: 110 }];
+    const wb = { SheetNames: ['Leads', 'Allowed values', 'Instructions'], Sheets: { 'Leads': ws, 'Allowed values': ws2, 'Instructions': ws3 } };
+    const out = XLSX.write(wb, { bookType: 'xlsx', type: 'binary' });
+    const buf = new ArrayBuffer(out.length), v = new Uint8Array(buf);
+    for (let i = 0; i < out.length; i++) v[i] = out.charCodeAt(i) & 0xFF;
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type: 'application/octet-stream' }));
+    a.download = 'OneView_Leads_Upload_Template.xlsx';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a); setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  } catch (e) { toast('Could not prepare template: ' + e.message, 'error'); }
+  btn.disabled = false; btn.textContent = old;
+}
+
+function luxPick(input) {
+  const file = input.files[0]; if (!file) return;
+  $('luxBody').innerHTML = '<div class="loading-row"><span class="spinner"></span> Reading the file and checking for duplicates in Zoho…</div>';
+  const reader = new FileReader();
+  reader.onload = async e => {
+    try {
+      const wb = XLSX.read(e.target.result, { type: 'binary' });
+      const sheet = wb.Sheets['Leads'] || wb.Sheets[wb.SheetNames[0]];
+      const raw = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+      if (!raw.length) { toast('No rows found in the file', 'error'); luxStep1(); return; }
+      await luxLoadExisting();
+      luxParse(raw);
+    } catch (err) { toast('Could not read file: ' + err.message, 'error'); luxStep1(); }
+  };
+  reader.readAsBinaryString(file);
+  input.value = '';
+}
+
+function luxParse(raw) {
+  const norm = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+  const seenE = new Map(), seenP = new Map(), rows = [];
+  raw.forEach((r, n) => {
+    const rec = {};
+    Object.keys(r).forEach(h => { const k = LUX_ALIAS[norm(h)]; if (k && String(r[h]).trim() !== '' && !rec[k]) rec[k] = String(r[h]).trim(); });
+    if (rec._full) {
+      if (!rec.Last_Name) { const p = rec._full.split(/\s+/); rec.Last_Name = p.length > 1 ? p.pop() : p[0]; if (!rec.First_Name && p.length) rec.First_Name = p.join(' '); }
+      delete rec._full;
+    }
+    if (!Object.keys(rec).length) return;                                  // blank row
+    if (/^example\b/i.test(rec.Company || '') && /example\.com$/i.test(rec.Email || '')) return;   // untouched sample row
+    const row = { n: n + 2, rec, status: 'ok', note: '', selected: true };
+    const email = (rec.Email || '').toLowerCase(), ph = _luxIdx.ph(rec.Phone);
+    if (!rec.Last_Name) { row.status = 'bad'; row.note = 'Last Name is missing'; }
+    else if (rec.Email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(rec.Email)) { row.status = 'bad'; row.note = 'Email looks invalid'; }
+    else if (email && _luxIdx.emails.has(email)) { row.status = 'dup'; row.note = 'Email already in Zoho' + (_luxIdx.emails.get(email) ? ' (' + _luxIdx.emails.get(email) + ')' : ''); }
+    else if (ph && _luxIdx.phones.has(ph)) { row.status = 'dup'; row.note = 'Phone already in Zoho' + (_luxIdx.phones.get(ph) ? ' (' + _luxIdx.phones.get(ph) + ')' : ''); }
+    else if (email && seenE.has(email)) { row.status = 'dup'; row.note = 'Same email as row ' + seenE.get(email) + ' in this file'; }
+    else if (ph && seenP.has(ph)) { row.status = 'dup'; row.note = 'Same phone as row ' + seenP.get(ph) + ' in this file'; }
+    else {
+      const warn = [];
+      if (!rec.Company) warn.push('Company empty (will be saved as "Unknown")');
+      ['Lead_Source', 'SP_Source', 'Customer_Segment'].forEach(k => { if (rec[k] && _luxAllowed[k].length && !_luxAllowed[k].includes(rec[k])) warn.push(k.replace('_', ' ') + ' "' + rec[k] + '" is not an existing value'); });
+      if (warn.length) { row.status = 'warn'; row.note = warn.join('; '); }
+    }
+    if (row.status === 'ok' || row.status === 'warn') { if (email) seenE.set(email, row.n); if (ph) seenP.set(ph, row.n); }
+    else row.selected = false;
+    rows.push(row);
+  });
+  if (!rows.length) { toast('No lead rows found. Make sure you used the template.', 'error'); luxStep1(); return; }
+  _luxRows = rows; luxRender();
+}
+
+function luxCounts() {
+  const c = { ok: 0, warn: 0, dup: 0, bad: 0, sel: 0 };
+  _luxRows.forEach(r => { c[r.status]++; if (r.selected) c.sel++; });
+  return c;
+}
+function luxRender() {
+  const c = luxCounts(), pill = (t, col) => `<span style="font-size:10px;font-weight:700;color:${col};background:${col}22;border:1px solid ${col}55;border-radius:10px;padding:2px 8px;white-space:nowrap">${t}</span>`;
+  const sel = r => r.status === 'ok' || r.status === 'warn';
+  $('luxSub').textContent = `${_luxRows.length} rows read · checked against ${_luxIdx.total.toLocaleString('en-IN')} leads already in Zoho`;
+  $('luxBody').innerHTML = `
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+      ${pill(c.ok + ' ready', '#10B981')} ${c.warn ? pill(c.warn + ' with warnings', '#F59E0B') : ''} ${pill(c.dup + ' duplicates (skipped)', '#6B7280')} ${c.bad ? pill(c.bad + ' invalid', '#EF4444') : ''}
+      <span style="flex:1"></span>
+      <button class="btn btn-secondary btn-sm" onclick="luxAll(true)">Select all valid</button>
+      <button class="btn btn-secondary btn-sm" onclick="luxAll(false)">Select none</button>
+    </div>
+    <div style="overflow:auto;max-height:52vh;border:1px solid var(--border);border-radius:8px"><table>
+      <thead><tr><th style="width:34px"></th><th>Row</th><th>Status</th><th>First</th><th>Last</th><th>Company</th><th>Email</th><th>Phone</th><th>Lead Source</th><th>SP Source</th><th>Note</th></tr></thead>
+      <tbody>${_luxRows.map((r, i) => {
+        const col = { ok: '#10B981', warn: '#F59E0B', dup: '#6B7280', bad: '#EF4444' }[r.status], lab = { ok: 'Ready', warn: 'Check', dup: 'Duplicate', bad: 'Invalid' }[r.status], x = r.rec;
+        return `<tr style="${sel(r) ? '' : 'opacity:.6'}"><td><input type="checkbox" ${r.selected ? 'checked' : ''} ${sel(r) ? '' : 'disabled'} onchange="luxToggle(${i},this.checked)"/></td>
+          <td class="td-num">${r.n}</td><td>${pill(lab, col)}</td><td>${esc(x.First_Name || '')}</td><td>${esc(x.Last_Name || '')}</td><td>${esc(x.Company || '')}</td>
+          <td>${esc(x.Email || '')}</td><td>${esc(x.Phone || '')}</td><td>${esc(x.Lead_Source || '')}</td><td>${esc(x.SP_Source || '')}</td>
+          <td style="font-size:11px;color:var(--muted);white-space:normal;min-width:180px">${esc(r.note)}</td></tr>`;
+      }).join('')}</tbody></table></div>`;
+  $('luxFoot').innerHTML = `<button class="btn btn-secondary" onclick="luxStep1()">← Choose another file</button><span style="flex:1"></span>
+    <button class="btn btn-secondary" onclick="luxClose()">Cancel</button>
+    <button class="btn btn-primary" ${c.sel ? '' : 'disabled'} onclick="luxImport()">Add ${c.sel} lead${c.sel === 1 ? '' : 's'} to Zoho</button>`;
+}
+function luxToggle(i, v) { _luxRows[i].selected = v; const c = luxCounts(); const b = $('luxFoot').querySelector('.btn-primary'); b.disabled = !c.sel; b.textContent = `Add ${c.sel} lead${c.sel === 1 ? '' : 's'} to Zoho`; }
+function luxAll(v) { _luxRows.forEach(r => { if (r.status === 'ok' || r.status === 'warn') r.selected = v; }); luxRender(); }
+
+async function luxImport() {
+  const todo = _luxRows.filter(r => r.selected); if (!todo.length) return;
+  if (!confirm(`Add ${todo.length} lead(s) to Zoho CRM?`)) return;
+  _luxBusy = true;
+  const res = { created: 0, dup: 0, failed: [] };
+  $('luxFoot').innerHTML = '';
+  try {
+    for (let i = 0; i < todo.length; i += 20) {
+      $('luxBody').innerHTML = `<div class="loading-row"><span class="spinner"></span> Adding leads to Zoho… ${Math.min(i, todo.length)} / ${todo.length}</div>`;
+      const chunk = todo.slice(i, i + 20), token = await getToken();
+      const r = await fetch(ZOHO_CRM_EDGE, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, apikey: SUPA_KEY },
+        body: JSON.stringify({ action: 'create_leads', check_duplicates: true, leads: chunk.map(x => x.rec) }) });
+      const j = await r.json();
+      if (!j.success) throw new Error(j.error || 'Zoho request failed');
+      (j.results || []).forEach((x, k) => {
+        if (x && x.ok) res.created++;
+        else if (x && x.duplicate) res.dup++;
+        else res.failed.push({ n: chunk[k].n, name: [chunk[k].rec.First_Name, chunk[k].rec.Last_Name].filter(Boolean).join(' '), why: (x && x.error) || 'Unknown error' });
+      });
+    }
+  } catch (e) { res.failed.push({ n: '-', name: 'Import stopped', why: e.message }); }
+  _luxBusy = false;
+  CRM_T.leads.loaded = false; CRM_T.conv.loaded = false; _luxIdx = null;
+  $('luxSub').textContent = 'Import finished';
+  $('luxBody').innerHTML = `
+    <div style="display:flex;gap:10px;margin-bottom:14px;flex-wrap:wrap">
+      <div style="border:2px solid #10B981;border-radius:10px;padding:12px 18px"><div style="font-size:26px;font-weight:800;color:#10B981">${res.created}</div><div style="font-size:12px;color:var(--muted)">added to Zoho</div></div>
+      <div style="border:2px solid #6B7280;border-radius:10px;padding:12px 18px"><div style="font-size:26px;font-weight:800">${res.dup}</div><div style="font-size:12px;color:var(--muted)">skipped, already in Zoho</div></div>
+      <div style="border:2px solid ${res.failed.length ? '#EF4444' : 'var(--border)'};border-radius:10px;padding:12px 18px"><div style="font-size:26px;font-weight:800;color:${res.failed.length ? '#EF4444' : 'inherit'}">${res.failed.length}</div><div style="font-size:12px;color:var(--muted)">failed</div></div>
+    </div>
+    ${res.failed.length ? `<div style="font-weight:700;margin-bottom:6px">Failed rows</div><div style="overflow:auto;max-height:40vh;border:1px solid var(--border);border-radius:8px"><table><thead><tr><th>Row</th><th>Lead</th><th>Reason</th></tr></thead><tbody>
+      ${res.failed.map(f => `<tr><td class="td-num">${f.n}</td><td>${esc(f.name)}</td><td style="white-space:normal">${esc(f.why)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+  $('luxFoot').innerHTML = `<button class="btn btn-primary" onclick="luxClose()">Done</button>`;
+  toast(`${res.created} lead(s) added to Zoho.`, res.failed.length ? 'error' : 'success');
 }
