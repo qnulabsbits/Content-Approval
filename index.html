@@ -406,6 +406,8 @@
           <div class="page-sub">Create and publish job postings directly to Webflow</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <span id="hrSyncStatus" style="font-size:11px;color:var(--muted);align-self:center"></span>
+          <button id="hrSyncBtn" class="btn btn-secondary btn-sm" onclick="hrSyncFromWebflow(true)" title="Pull new and changed jobs from Webflow now">⟳ Sync with Webflow</button>
           <button class="btn btn-secondary btn-sm" onclick="hrDownloadTemplate()">⬇ Excel Template</button>
           <label class="btn btn-secondary btn-sm" style="cursor:pointer;margin:0">
             📥 Bulk Upload
