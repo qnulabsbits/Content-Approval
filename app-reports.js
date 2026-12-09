@@ -2155,8 +2155,10 @@ function ceoOpenForm(id) {
           <label style="font-size:11px;font-weight:600;color:var(--muted)">Month<br><select id="ceoMonth" class="input">${CEO_MONTHS.map((m, i) => `<option ${i === prev.getMonth() ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
           <label style="font-size:11px;font-weight:600;color:var(--muted)">Year<br><select id="ceoYear" class="input">${[2026, 2027, 2028].map(y => `<option ${y === prev.getFullYear() ? 'selected' : ''}>${y}</option>`).join('')}</select></label>
           <button class="btn btn-primary btn-sm" onclick="ceoPullCrm()">⟳ Pull from CRM</button>
+          <button class="btn btn-secondary btn-sm" onclick="ceoPullAnalytics()">⟳ Pull from Analytics</button>
         </div>
-        <div id="ceoCrmBox" style="margin-top:12px"></div>`)}
+        <div id="ceoCrmBox" style="margin-top:12px"></div>
+        <div id="ceoAnxBox" style="margin-top:12px"></div>`)}
       ${ceoSec('1', 'Cover', '', ceoRow(4, ceoIn('cover.title', 'Title') + [0, 1, 2].map(i => ceoIn('cover.tags.' + i, 'Tag ' + (i + 1))).join('')))}
       ${ceoSec('2', 'Summary', 'Headline, four stat cards (the first is highlighted), the “So what” and three segments.', `
         ${ceoIn('summary.headline', 'Headline (**orange part**)', { ph: '**₹39 Cr International pipeline** built' })}<div style="height:10px"></div>
@@ -2553,4 +2555,35 @@ async function dbSendNowGo() {
     loadDailyBriefs();
   } catch (e) { msg.style.color = '#c0392b'; msg.textContent = e.message; }
   btn.disabled = false;
+}
+
+
+/* CEO report: pull LinkedIn / GA4 / GSC figures for the chosen month from analytics_daily */
+async function ceoPullAnalytics() {
+  const box = $('ceoAnxBox');
+  const mi = CEO_MONTHS.indexOf($('ceoMonth').value), y = parseInt($('ceoYear').value, 10);
+  const iso = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const a = iso(new Date(y, mi, 1)), b = iso(new Date(y, mi + 1, 1)), pa = iso(new Date(y, mi - 1, 1));
+  box.innerHTML = '<div class="loading-row"><span class="spinner"></span> Reading analytics…</div>';
+  try {
+    const rows = await sbFetch(`analytics_daily?metric_date=gte.${pa}&metric_date=lt.${b}&select=source,metric_date,metric,value&limit=50000`);
+    const sum = (src, m, from, to) => { const f = (rows || []).filter(r => r.source === src && r.metric === m && r.metric_date >= from && r.metric_date < to); return f.length ? f.reduce((t, r) => t + Number(r.value), 0) : null; };
+    const pct = (c, p) => (c != null && p) ? ((c - p) / Math.abs(p) * 100) : null;
+    const sg = v => v == null ? '' : ' (' + (v >= 0 ? '+' : '') + v.toFixed(1) + '%)';
+    const n = v => v == null ? '–' : Math.round(v).toLocaleString('en-IN');
+    const li = {};
+    ['impressions', 'reactions', 'comments'].forEach(m => { li[m] = { c: sum('linkedin', m, a, b), p: sum('linkedin', m, pa, a) }; });
+    let filled = '';
+    if (li.impressions.c != null) {
+      ceoSetVal('content.stats.0.value', n(li.impressions.c)); ceoSetVal('content.stats.0.label', 'LinkedIn impressions' + sg(pct(li.impressions.c, li.impressions.p)));
+      ceoSetVal('content.stats.1.value', n(li.reactions.c)); ceoSetVal('content.stats.1.label', 'Reactions' + sg(pct(li.reactions.c, li.reactions.p)));
+      ceoSetVal('content.stats.2.value', n(li.comments.c)); ceoSetVal('content.stats.2.label', 'Comments' + sg(pct(li.comments.c, li.comments.p)));
+      filled = '<div style="color:#1a7f37;font-weight:600">LinkedIn figures filled into the Content stats (cards 1–3).</div>';
+    } else filled = '<div style="color:var(--muted)">No LinkedIn data for this month yet.</div>';
+    const line = (l, src, m) => { const c = sum(src, m, a, b), p = sum(src, m, pa, a); return c == null ? '' : `<div>${l}: <b>${n(c)}</b>${sg(pct(c, p))}</div>`; };
+    const hints = line('Website sessions', 'ga4', 'sessions') + line('Website users', 'ga4', 'users') + line('Key events (conversions)', 'ga4', 'key_events') +
+      line('Search clicks', 'gsc', 'clicks') + line('Search impressions', 'gsc', 'impressions') + line('X impressions', 'x', 'impressions');
+    box.innerHTML = `<div style="border:1px dashed var(--border);border-radius:8px;padding:12px;font-size:13px;line-height:1.8">${filled}
+      ${hints ? '<div style="margin-top:8px;font-weight:700">For reference (type into any card you like):</div>' + hints : ''}</div>`;
+  } catch (e) { box.innerHTML = `<div style="color:#c0392b;font-size:13px">Could not read analytics: ${esc(e.message)}</div>`; }
 }
