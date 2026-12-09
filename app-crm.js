@@ -409,6 +409,7 @@ function crmExportDealsExcel() {
 async function loadAnalyticsPage() {
   const wrap = $('crmAnalyticsPane');
   if (!wrap) return;
+  if (typeof anxBuild === 'function') { anxBuild(); if (_anxTab !== 'wp') anxTab(_anxTab); }
   wrap.innerHTML = '<div class="loading-row"><span class="spinner"></span> Loading analytics...</div>';
   try {
     wpDownloads = await sbFetch('whitepaper_downloads?order=downloaded_at.desc&select=*') || [];
@@ -922,4 +923,179 @@ function bizCardsExportExcel() {
   const _a=document.createElement('a'); _a.href=URL.createObjectURL(new Blob([_b],{type:'application/octet-stream'})); _a.download='Business_Cards_'+new Date().toISOString().slice(0,10)+'.xlsx';
   document.body.appendChild(_a); _a.click(); document.body.removeChild(_a); setTimeout(()=>URL.revokeObjectURL(_a.href),1500);
   toast('Business cards exported.');
+}
+
+
+/* ═══════════════════════════════════════════════════
+   ANALYTICS HUB — Website (GA4), Search (GSC), LinkedIn, X
+   Data comes from analytics_daily / analytics_top, filled by the
+   analytics-sync edge function. All names here start with "anx".
+═══════════════════════════════════════════════════ */
+let _anxTab = 'wp', _anxDays = 28, _anxMetric = {};
+const ANX_CFG = {
+  ga4: { title: 'Website (GA4)', metrics: [
+      { k: 'sessions', l: 'Sessions' }, { k: 'users', l: 'Users' }, { k: 'new_users', l: 'New users' },
+      { k: 'pageviews', l: 'Page views' }, { k: 'engaged_sessions', l: 'Engaged sessions' },
+      { k: 'key_events', l: 'Key events (conversions)' }, { k: 'avg_session_seconds', l: 'Avg. session', agg: 'avg', fmt: 'dur' }],
+    tops: [{ kind: 'page', t: 'Top pages', c: ['Views', 'Users', 'Sessions'] }, { kind: 'channel', t: 'Traffic channels', c: ['Sessions', 'Users', 'Key events'] },
+      { kind: 'keyevent', t: 'Key events', c: ['Count'] }, { kind: 'country', t: 'Countries', c: ['Sessions', 'Users'] }] },
+  gsc: { title: 'Search (Search Console)', metrics: [
+      { k: 'clicks', l: 'Clicks' }, { k: 'impressions', l: 'Impressions' }, { k: 'ctr', l: 'CTR', agg: 'ctr', fmt: 'pct' }, { k: 'position', l: 'Avg. position', agg: 'avg', fmt: 'pos' }],
+    tops: [{ kind: 'query', t: 'Top queries', c: ['Clicks', 'Impressions', 'CTR', 'Position'], f: ['n', 'n', 'pct', 'pos'] },
+      { kind: 'page', t: 'Top pages', c: ['Clicks', 'Impressions', 'CTR', 'Position'], f: ['n', 'n', 'pct', 'pos'] },
+      { kind: 'country', t: 'Countries', c: ['Clicks', 'Impressions', 'CTR', 'Position'], f: ['n', 'n', 'pct', 'pos'] },
+      { kind: 'device', t: 'Devices', c: ['Clicks', 'Impressions', 'CTR', 'Position'], f: ['n', 'n', 'pct', 'pos'] }] },
+  linkedin: { title: 'LinkedIn', metrics: [
+      { k: 'impressions', l: 'Impressions' }, { k: 'clicks', l: 'Clicks' }, { k: 'reactions', l: 'Reactions' },
+      { k: 'comments', l: 'Comments' }, { k: 'shares', l: 'Shares' }, { k: 'followers', l: 'Followers', agg: 'last' }], tops: [] },
+  x: { title: 'X (Twitter)', metrics: [
+      { k: 'impressions', l: 'Impressions' }, { k: 'likes', l: 'Likes' }, { k: 'replies', l: 'Replies' },
+      { k: 'reposts', l: 'Reposts' }, { k: 'posts', l: 'Posts' }, { k: 'followers', l: 'Followers', agg: 'last' }],
+    tops: [{ kind: 'post', t: 'Top posts', c: ['Impressions', 'Likes', 'Replies', 'Reposts'] }] },
+};
+
+function anxFmt(v, f) {
+  if (v == null || isNaN(v)) return '–';
+  if (f === 'pct') return (v * 100).toFixed(1) + '%';
+  if (f === 'pos') return v.toFixed(1);
+  if (f === 'dur') { const m = Math.floor(v / 60), s = Math.round(v % 60); return m + 'm ' + String(s).padStart(2, '0') + 's'; }
+  return Math.round(v).toLocaleString('en-IN');
+}
+function anxBuild() {
+  const pane = $('crmAnalyticsPane'); if (!pane) return;
+  const card = pane.closest('.card'); if (!card || $('anxTabs')) return;
+  const tabs = document.createElement('div');
+  tabs.id = 'anxTabs'; tabs.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px';
+  tabs.innerHTML = [['wp', 'Whitepapers'], ['ga4', 'Website (GA4)'], ['gsc', 'Search (GSC)'], ['linkedin', 'LinkedIn'], ['x', 'X']]
+    .map(([k, l]) => `<button class="btn btn-secondary btn-sm" data-anx="${k}" onclick="anxTab('${k}')">${l}</button>`).join('');
+  card.parentNode.insertBefore(tabs, card);
+  const box = document.createElement('div'); box.id = 'anxPane'; box.style.display = 'none';
+  card.parentNode.insertBefore(box, card.nextSibling);
+  anxMark();
+}
+function anxMark() {
+  document.querySelectorAll('#anxTabs [data-anx]').forEach(b => {
+    const on = b.dataset.anx === _anxTab;
+    b.className = 'btn btn-sm ' + (on ? 'btn-primary' : 'btn-secondary');
+  });
+}
+function anxTab(k) {
+  _anxTab = k; anxMark();
+  const pane = $('crmAnalyticsPane'), card = pane && pane.closest('.card'), box = $('anxPane');
+  if (k === 'wp') { if (card) card.style.display = ''; if (box) box.style.display = 'none'; return; }
+  if (card) card.style.display = 'none';
+  if (box) { box.style.display = ''; anxLoad(k); }
+}
+
+async function anxLoad(src) {
+  const box = $('anxPane'); if (!box) return;
+  box.innerHTML = '<div class="card card-pad"><div class="loading-row"><span class="spinner"></span> Loading…</div></div>';
+  const cfg = ANX_CFG[src];
+  const since = new Date(Date.now() - _anxDays * 2 * 86400e3).toISOString().slice(0, 10);
+  try {
+    const [daily, tops, logs] = await Promise.all([
+      sbFetch(`analytics_daily?source=eq.${src}&metric_date=gte.${since}&select=metric_date,metric,value&order=metric_date.asc&limit=20000`),
+      sbFetch(`analytics_top?source=eq.${src}&order=kind.asc,rank.asc&select=*`),
+      sbFetch(`analytics_sync_log?source=eq.${src}&order=ran_at.desc&limit=1&select=*`)
+    ]);
+    anxRender(src, cfg, daily || [], tops || [], (logs || [])[0]);
+  } catch (e) {
+    box.innerHTML = `<div class="card card-pad"><div class="empty-state"><div class="empty-title">Could not load</div><div class="empty-sub">${esc(e.message)}<br>Run analytics_tables.sql in Supabase first.</div></div></div>`;
+  }
+}
+
+function anxCanSync() { return ['admin', 'cmo'].includes(String((window.SESSION && (SESSION.role || (SESSION.profile && SESSION.profile.role))) || '').toLowerCase()); }
+
+function anxAgg(rows, metric, a, b, kind) {
+  // rows within [a,b) for a metric; kind: sum | avg | last | ctr
+  const f = rows.filter(r => r.metric === metric && r.metric_date >= a && r.metric_date < b);
+  if (!f.length) return null;
+  if (kind === 'avg') return f.reduce((s, r) => s + Number(r.value), 0) / f.length;
+  if (kind === 'last') return Number(f[f.length - 1].value);
+  return f.reduce((s, r) => s + Number(r.value), 0);
+}
+function anxRender(src, cfg, daily, tops, last) {
+  const box = $('anxPane');
+  const iso = d => d.toISOString().slice(0, 10);
+  const now = new Date(); now.setDate(now.getDate() + 1);          // exclusive end = tomorrow
+  const curA = new Date(now); curA.setDate(curA.getDate() - _anxDays);
+  const prvA = new Date(curA); prvA.setDate(prvA.getDate() - _anxDays);
+  const [cb, ca, pa] = [iso(now), iso(curA), iso(prvA)];
+  const head = `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+      <div><div style="font-weight:800;font-size:16px">${esc(cfg.title)}</div>
+        <div style="font-size:12px;color:var(--muted)">${last ? 'Last sync: ' + esc(new Date(last.ran_at).toLocaleString('en-IN')) + ' · ' + esc(last.status) : 'Not synced yet'}</div></div>
+      <div style="display:flex;gap:6px;align-items:center">
+        ${[7, 28, 90].map(d => `<button class="btn btn-sm ${d === _anxDays ? 'btn-primary' : 'btn-secondary'}" onclick="anxSetDays(${d})">${d}d</button>`).join('')}
+        ${anxCanSync() ? `<button class="btn btn-secondary btn-sm" onclick="anxSync('${src}')">⟳ Sync now</button>` : ''}
+      </div></div>`;
+  if (!daily.length) {
+    const why = last && last.message ? esc(last.message) : 'No data has been pulled yet.';
+    box.innerHTML = `<div class="card card-pad">${head}<div class="empty-state"><div class="empty-icon">📊</div><div class="empty-title">No ${esc(cfg.title)} data yet</div>
+      <div class="empty-sub">${why}<br>${src === 'linkedin' || src === 'x' ? 'This source needs API access to be approved and its secrets added in Supabase.' : 'Check the Google secrets in Supabase, then click Sync now.'}</div></div></div>`;
+    return;
+  }
+  const sel = _anxMetric[src] || cfg.metrics[0].k;
+  const cards = cfg.metrics.map(m => {
+    const kind = m.agg || 'sum';
+    let cur, prv;
+    if (kind === 'ctr') {
+      const c = anxAgg(daily, 'clicks', ca, cb), i = anxAgg(daily, 'impressions', ca, cb), pc = anxAgg(daily, 'clicks', pa, ca), pi = anxAgg(daily, 'impressions', pa, ca);
+      cur = i ? c / i : null; prv = pi ? pc / pi : null;
+    } else { cur = anxAgg(daily, m.k, ca, cb, kind); prv = anxAgg(daily, m.k, pa, ca, kind); }
+    let delta = '';
+    if (cur != null && prv != null && prv !== 0) {
+      const p = (cur - prv) / Math.abs(prv) * 100, good = m.k === 'position' ? p < 0 : p >= 0;
+      delta = `<div style="font-size:11px;font-weight:700;color:${good ? '#1a7f37' : '#c0392b'}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p).toFixed(1)}% vs previous ${_anxDays}d</div>`;
+    }
+    return `<div onclick="anxPick('${src}','${m.k}')" style="cursor:pointer;border:2px solid ${m.k === sel ? '#FF4801' : 'var(--border)'};border-radius:8px;padding:12px 14px;background:${m.k === sel ? 'rgba(255,72,1,.07)' : 'var(--surface)'}">
+      <div style="font-size:11px;color:var(--muted);font-weight:600">${esc(m.l)}</div><div style="font-size:24px;font-weight:800;margin-top:2px">${anxFmt(cur, m.fmt)}</div>${delta}</div>`;
+  }).join('');
+  const sm = cfg.metrics.find(m => m.k === sel) || cfg.metrics[0];
+  const series = daily.filter(r => r.metric === sm.k && r.metric_date >= ca && r.metric_date < cb).map(r => [r.metric_date, Number(r.value)]);
+  let topsHtml = '';
+  cfg.tops.forEach(t => {
+    const rows = tops.filter(x => x.kind === t.kind);
+    if (!rows.length) return;
+    const fm = t.f || t.c.map(() => 'n');
+    topsHtml += `<div class="card card-pad" style="margin-top:14px"><div style="font-weight:700;margin-bottom:8px">${esc(t.t)} <span style="font-weight:400;font-size:11px;color:var(--muted)">(last 28 days)</span></div>
+      <div style="overflow:auto"><table class="table"><thead><tr><th>${t.kind === 'post' ? 'Post' : 'Item'}</th>${t.c.map(c => `<th style="text-align:right">${c}</th>`).join('')}</tr></thead><tbody>
+      ${rows.map(r => `<tr><td style="max-width:420px;overflow:hidden;text-overflow:ellipsis">${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener" style="color:#FF4801">${esc(r.label)}</a>` : esc(r.label)}</td>
+        ${['v1', 'v2', 'v3', 'v4'].slice(0, t.c.length).map((k, i) => `<td style="text-align:right">${anxFmt(Number(r[k]), fm[i] === 'n' ? '' : fm[i])}</td>`).join('')}</tr>`).join('')}
+      </tbody></table></div></div>`;
+  });
+  box.innerHTML = `<div class="card card-pad">${head}
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-bottom:16px">${cards}</div>
+    <div style="font-weight:700;font-size:13px;margin-bottom:6px">${esc(sm.l)} · daily</div>${anxChart(series, sm.fmt)}</div>${topsHtml}`;
+}
+
+function anxChart(series, fmt) {
+  if (series.length < 2) return '<div style="color:var(--muted);font-size:12px;padding:10px 0">Not enough days to draw a chart yet.</div>';
+  const W = 900, H = 210, pl = 44, pr = 10, pt = 10, pb = 24;
+  const vals = series.map(s => s[1]); let mx = Math.max(...vals), mn = Math.min(0, ...vals); if (mx === mn) mx = mn + 1;
+  const x = i => pl + i * (W - pl - pr) / (series.length - 1), y = v => pt + (1 - (v - mn) / (mx - mn)) * (H - pt - pb);
+  const pts = series.map((s, i) => `${x(i).toFixed(1)},${y(s[1]).toFixed(1)}`).join(' ');
+  const area = `${pl},${H - pb} ${pts} ${x(series.length - 1).toFixed(1)},${H - pb}`;
+  const ticks = [0, .5, 1].map(t => { const v = mn + t * (mx - mn); return `<line x1="${pl}" x2="${W - pr}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="#e3e3e3"/><text x="${pl - 6}" y="${(y(v) + 4).toFixed(1)}" font-size="10" text-anchor="end" fill="#6E7178">${anxFmt(v, fmt)}</text>`; }).join('');
+  const dots = series.map((s, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(s[1]).toFixed(1)}" r="6" fill="transparent"><title>${s[0]}: ${anxFmt(s[1], fmt)}</title></circle>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${ticks}
+    <polygon points="${area}" fill="rgba(255,72,1,.12)"/><polyline points="${pts}" fill="none" stroke="#FF4801" stroke-width="2"/>${dots}
+    <text x="${pl}" y="${H - 6}" font-size="10" fill="#6E7178">${series[0][0]}</text><text x="${W - pr}" y="${H - 6}" font-size="10" text-anchor="end" fill="#6E7178">${series[series.length - 1][0]}</text></svg>`;
+}
+function anxSetDays(d) { _anxDays = d; anxLoad(_anxTab); }
+function anxPick(src, k) { _anxMetric[src] = k; anxLoad(src); }
+
+async function anxSync(src) {
+  toast('Syncing…', 'info');
+  try {
+    const token = await getToken();
+    const r = await fetch(SUPA_URL + '/functions/v1/analytics-sync', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPA_KEY, Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ action: 'sync', source: src })
+    });
+    const j = await r.json();
+    if (j.error) throw new Error(j.error);
+    const res = (j.results || {})[src] || {};
+    toast(res.status === 'ok' ? 'Synced' : (res.message || 'Sync failed'), res.status === 'ok' ? 'success' : 'error');
+    anxLoad(src);
+  } catch (e) { toast('Sync failed: ' + e.message, 'error'); }
 }
