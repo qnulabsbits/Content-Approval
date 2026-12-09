@@ -17,11 +17,11 @@ const LEADS_FIELDS = [
   { key: 'Phone',                        label: 'Phone' },
   { key: 'Phone_2',                      label: 'Phone 2' },
   { key: 'Email',                        label: 'Email' },
-  { key: 'Lead_Source',                  label: 'Lead Source' },
-  { key: 'SP_Source',                    label: 'SP Source' },
-  { key: 'Customer_Segment',             label: 'Customer Segment' },
-  { key: 'Owner',                        label: 'Lead Owner', render: v => v?.name||'-' },
-  { key: 'Created_By',                   label: 'Lead Generator', render: v => v?.name||'-' },
+  { key: 'Lead_Source',                  label: 'Lead Source', dd: 1 },
+  { key: 'SP_Source',                    label: 'SP Source', dd: 1 },
+  { key: 'Customer_Segment',             label: 'Customer Segment', dd: 1 },
+  { key: 'Owner',                        label: 'Lead Owner', render: v => v?.name||'-', dd: 1 },
+  { key: 'Created_By',                   label: 'Lead Generator', render: v => v?.name||'-', dd: 1 },
   { key: 'Average_Time_Spent_Minutes',   label: 'Avg Time Spent (min)' },
   { key: 'Description',                  label: 'Description' },
   { key: 'Message',                      label: 'Message' },
@@ -38,14 +38,14 @@ const DEALS_FIELDS = [
   { key: 'Product_Specification',        label: 'Product Specification' },
   { key: 'Amount_In_Crores',             label: 'Amount In Crores' },
   { key: 'Amount',                       label: 'Amount' },
-  { key: 'Customer_Segment',             label: 'Customer Segment' },
-  { key: 'Confidence',                   label: 'Confidence' },
-  { key: 'Quarter',                      label: 'Quarter' },
-  { key: 'Probability',                  label: 'Probability (%)' },
-  { key: 'Level_of_Stage',               label: 'Level of Stage' },
-  { key: 'Lead_Conversion_Time',         label: 'Lead Conversion Time' },
-  { key: 'Lead_Source',                  label: 'Lead Source' },
-  { key: 'Targeted_Booking_PO_Date',     label: 'Targeted Booking (PO) Date', render: v => v ? formatDate(v) : '-' },
+  { key: 'Customer_Segment',             label: 'Customer Segment', dd: 1 },
+  { key: 'Confidence',                   label: 'Confidence', dd: 1 },
+  { key: 'Quarter',                      label: 'Quarter', dd: 1 },
+  { key: 'Probability',                  label: 'Probability (%)', dd: 1 },
+  { key: 'Level_of_Stage',               label: 'Level of Stage', dd: 1 },
+  { key: 'Lead_Conversion_Time',         label: 'Lead Conversion Time', dd: 1 },
+  { key: 'Lead_Source',                  label: 'Lead Source', dd: 1 },
+  { key: 'Targeted_Booking_PO_Date',     label: 'Targeted Booking (PO) Date', render: v => v ? formatDate(v) : '-', dd: 'month' },
   { key: 'Targeted_Revenue_Date',        label: 'Targeted Revenue Date', render: v => v ? formatDate(v) : '-' },
   { key: 'Closing_Date',                 label: 'Closing Date', render: v => v ? formatDate(v) : '-' },
   { key: 'Modified_Time',                label: 'Modified Time', render: v => formatDateTime(v) },
@@ -60,16 +60,16 @@ const DEALS_FIELDS = [
 const CRM_CONV_FIELDS = [
   { key: 'Lead_Name',            label: 'Lead / Contact' },
   { key: 'Company',              label: 'Company' },
-  { key: 'SP_Source',            label: 'SP Source' },
+  { key: 'SP_Source',            label: 'SP Source', dd: 1 },
   { key: 'Email',                label: 'Email' },
-  { key: 'Lead_Owner',           label: 'Lead Owner' },
+  { key: 'Lead_Owner',           label: 'Lead Owner', dd: 1 },
   { key: 'Lead_Created',         label: 'Lead Created', render: v => v ? formatDateTime(v) : '-' },
   { key: 'Converted_On',         label: 'Moved to Deal On', render: v => v ? formatDateTime(v) : '-' },
   { key: 'Deal_Name',            label: 'Deal' },
   { key: 'Stage',                label: 'Stage' },
   { key: 'Amount_In_Crores',     label: 'Amount (Cr)' },
   { key: 'Deal_Owner',           label: 'Deal Owner' },
-  { key: 'Lead_Conversion_Time', label: 'Lead Conversion Time' },
+  { key: 'Lead_Conversion_Time', label: 'Lead Conversion Time', dd: 1 },
 ];
 const CRM_T = {
   leads: { wrap: 'crmLeadsTable', fields: LEADS_FIELDS, noun: 'leads', title: 'Leads', detail: 'crmShowLeadDetail',
@@ -116,9 +116,38 @@ function crmRowsFiltered(k) {
       if (t.from && d < t.from) return false;
       if (t.to && d > t.to) return false;
     }
-    for (const [key, val] of cols) if (!crmCell(r, fmap[key]).toLowerCase().includes(val)) return false;
+    for (const [key, val] of cols) {
+      const f = fmap[key];
+      if (f.dd && !(t.ddText && t.ddText[key])) { if (!crmDdMatch(r, f, val)) return false; }
+      else if (!crmCell(r, f).toLowerCase().includes(val)) return false;
+    }
     return true;
   });
+}
+// Column filters that are dropdowns (recurring values). Falls back to a text box when a column has too many different values.
+function crmDdMatch(r, f, val) {
+  if (f.dd === 'month') return crmDateKey(r[f.key]).slice(0, 7) === val;
+  const c = crmCell(r, f).trim().toLowerCase();
+  return val === '__blank__' ? c === '' || c === '-' : c === val;
+}
+function crmColFilter(k, t, f) {
+  const cur = t.cols[f.key] || '';
+  const text = `<input type="text" class="field-input" placeholder="Filter..." style="font-size:11px;padding:4px 6px;min-width:80px;width:100%" value="${esc(cur)}" oninput="crmSetCol('${k}','${f.key}',this.value)"/>`;
+  if (!f.dd) return text;
+  const counts = new Map(); let blank = 0;
+  t.rows.forEach(r => {
+    if (f.dd === 'month') { const m = crmDateKey(r[f.key]).slice(0, 7); if (m) counts.set(m, (counts.get(m) || 0) + 1); else blank++; return; }
+    const v = crmCell(r, f).trim(); if (v && v !== '-') counts.set(v, (counts.get(v) || 0) + 1); else blank++;
+  });
+  if (counts.size > 60) { (t.ddText = t.ddText || {})[f.key] = true; return text; }
+  if (t.ddText) delete t.ddText[f.key];
+  const label = v => f.dd === 'month' ? new Date(v + '-01T00:00:00').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) : v;
+  let keys = [...counts.keys()];
+  keys = f.dd === 'month' ? keys.sort().reverse() : keys.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const sel = v => String(cur).toLowerCase() === String(v).toLowerCase() ? ' selected' : '';
+  return `<select class="field-select" style="font-size:11px;padding:4px 4px;min-width:90px;width:100%" onchange="crmSetCol('${k}','${f.key}',this.value)">
+    <option value="">All</option>${blank ? `<option value="__blank__"${sel('__blank__')}>(Blank) · ${blank}</option>` : ''}
+    ${keys.map(v => `<option value="${esc(v)}"${sel(v)}>${esc(label(v))} · ${counts.get(v)}</option>`).join('')}</select>`;
 }
 function crmGetFilteredLeads() { return crmRowsFiltered('leads'); }
 function crmGetFilteredDeals() { return crmRowsFiltered('deals'); }
@@ -166,9 +195,7 @@ function crmBuild(k) {
   <div style="overflow-x:auto"><table>
     <thead>
       <tr>${t.fields.map(f => `<th style="white-space:nowrap">${f.label}</th>`).join('')}</tr>
-      <tr class="filter-row">${t.fields.map(f => `<th style="padding:4px 6px;background:var(--surface2)">
-        <input type="text" class="field-input" placeholder="Filter..." style="font-size:11px;padding:4px 6px;min-width:80px;width:100%"
-          value="${esc(t.cols[f.key] || '')}" oninput="crmSetCol('${k}','${f.key}',this.value)"/></th>`).join('')}</tr>
+      <tr class="filter-row">${t.fields.map(f => `<th style="padding:4px 6px;background:var(--surface2)">${crmColFilter(k, t, f)}</th>`).join('')}</tr>
     </thead>
     <tbody id="${id('body')}"></tbody>
   </table></div>`;
