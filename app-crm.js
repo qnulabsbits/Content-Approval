@@ -8,12 +8,7 @@
 
 const ZOHO_CRM_EDGE = SUPA_URL + '/functions/v1/zoho-crm';
 
-let crmLeads = [], crmDeals = [], crmTab = 'leads';
-let crmLeadsPage = 1, crmDealsPage = 1;
-let crmLeadsPerPage = 25, crmDealsPerPage = 25;
-let crmLeadsFilters = {}, crmDealsFilters = {};
-let crmLeadsSearch = '', crmDealsSearch = '';
-let crmLeadsTotal = 0, crmDealsTotal = 0;
+let crmLeads = [], crmDeals = [], crmConvLeads = [], crmTab = 'leads';
 
 // ── Required fields ───────────────────────────────────────────────
 const LEADS_FIELDS = [
@@ -35,6 +30,7 @@ const LEADS_FIELDS = [
 
 const DEALS_FIELDS = [
   { key: 'Deal_Name',                    label: 'Deal Name' },
+  { key: 'Account_Name',                 label: 'Account', render: v => v?.name||'-' },
   { key: 'Stage',                        label: 'Stage' },
   { key: 'Owner',                        label: 'Deal Owner', render: v => v?.name||'-' },
   { key: 'Product_Family',               label: 'Product Family' },
@@ -56,261 +52,237 @@ const DEALS_FIELDS = [
   { key: 'Created_Time',                 label: 'Created Time', render: v => formatDateTime(v) },
 ];
 
-// ── Load ──────────────────────────────────────────────────────────
-async function loadCRM() {
-  crmTab = 'leads';
-  renderCRMPage();
-  await crmFetchLeads();
+// ── Table engine (leads / deals / converted) ──────────────────────
+// All data is loaded once (every page from Zoho), then searched, filtered and
+// paged here in the browser, so search covers the WHOLE list. The toolbar and
+// column-filter inputs are built once; only the rows are redrawn, so typing
+// never loses focus.
+const CRM_CONV_FIELDS = [
+  { key: 'Lead_Name',            label: 'Lead / Contact' },
+  { key: 'Company',              label: 'Company' },
+  { key: 'Email',                label: 'Email' },
+  { key: 'Lead_Owner',           label: 'Lead Owner' },
+  { key: 'Lead_Created',         label: 'Lead Created', render: v => v ? formatDateTime(v) : '-' },
+  { key: 'Converted_On',         label: 'Moved to Deal On', render: v => v ? formatDateTime(v) : '-' },
+  { key: 'Deal_Name',            label: 'Deal' },
+  { key: 'Stage',                label: 'Stage' },
+  { key: 'Amount_In_Crores',     label: 'Amount (Cr)' },
+  { key: 'Deal_Owner',           label: 'Deal Owner' },
+  { key: 'Lead_Conversion_Time', label: 'Lead Conversion Time' },
+];
+const CRM_T = {
+  leads: { wrap: 'crmLeadsTable', fields: LEADS_FIELDS, noun: 'leads', title: 'Leads', detail: 'crmShowLeadDetail',
+           dfs: [['Created_Time', 'Created date']], df: 'Created_Time', export: 'crmExportLeadsExcel' },
+  deals: { wrap: 'crmDealsTable', fields: DEALS_FIELDS, noun: 'deals', title: 'Deals', detail: 'crmShowDealDetail',
+           dfs: [['Created_Time', 'Created date'], ['Closing_Date', 'Closing date'], ['Modified_Time', 'Modified date'], ['Targeted_Booking_PO_Date', 'Booking (PO) date']], df: 'Created_Time', export: 'crmExportDealsExcel' },
+  conv:  { wrap: 'crmConvTable', fields: CRM_CONV_FIELDS, noun: 'converted leads', title: 'Converted', detail: 'crmShowConvDetail',
+           dfs: [['Converted_On', 'Moved-to-deal date'], ['Lead_Created', 'Lead created date']], df: 'Converted_On', export: 'crmExportConvExcel' },
+};
+Object.values(CRM_T).forEach(t => Object.assign(t, { rows: [], q: '', cols: {}, from: '', to: '', page: 1, per: 50, loaded: false, loading: false, filtered: [] }));
+
+function crmDateKey(v) {
+  if (!v) return '';
+  const d = new Date(v); if (isNaN(d)) return '';
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function crmCell(r, f) {
+  let v = r[f.key];
+  if (f.render) return String(f.render(v) ?? '');
+  if (v && typeof v === 'object') v = v.name || '';
+  return v == null ? '' : String(v);
+}
+function crmRowText(r, t) { return r.__q || (r.__q = t.fields.map(f => crmCell(r, f)).join(' ').toLowerCase()); }
+
+function crmRowsFiltered(k) {
+  const t = CRM_T[k], q = t.q.trim().toLowerCase();
+  const fmap = {}; t.fields.forEach(f => fmap[f.key] = f);
+  const cols = Object.entries(t.cols).filter(([, v]) => v && v.trim()).map(([a, b]) => [a, b.trim().toLowerCase()]);
+  return t.rows.filter(r => {
+    if (q && !crmRowText(r, t).includes(q)) return false;
+    if (t.from || t.to) {
+      const d = crmDateKey(r[t.df]); if (!d) return false;
+      if (t.from && d < t.from) return false;
+      if (t.to && d > t.to) return false;
+    }
+    for (const [key, val] of cols) if (!crmCell(r, fmap[key]).toLowerCase().includes(val)) return false;
+    return true;
+  });
+}
+function crmGetFilteredLeads() { return crmRowsFiltered('leads'); }
+function crmGetFilteredDeals() { return crmRowsFiltered('deals'); }
+
+function crmBuild(k) {
+  const t = CRM_T[k], wrap = $(t.wrap); if (!wrap) return;
+  const id = s => `crm_${k}_${s}`;
+  const dfSel = t.dfs.length > 1
+    ? `<select id="${id('df')}" class="field-select" onchange="crmSetDF('${k}',this.value)" style="font-size:12px;width:auto;padding:6px 10px">${t.dfs.map(([v, l]) => `<option value="${v}"${v === t.df ? ' selected' : ''}>${l}</option>`).join('')}</select>`
+    : `<span style="font-size:12px;color:var(--muted);font-weight:600">${t.dfs[0][1]}</span>`;
+  wrap.innerHTML = `
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+    <input id="${id('q')}" type="text" class="field-input" placeholder="Search all ${t.noun}…" value="${esc(t.q)}"
+      oninput="crmSetQ('${k}',this.value)" style="font-size:13px;padding:7px 12px;width:240px;border-radius:8px"/>
+    <span style="width:1px;height:22px;background:var(--border)"></span>
+    ${dfSel}
+    <label style="font-size:12px;color:var(--muted)">From <input id="${id('from')}" type="date" class="field-input" value="${t.from}" onchange="crmSetDate('${k}','from',this.value)" style="font-size:12px;padding:5px 8px;width:auto"/></label>
+    <label style="font-size:12px;color:var(--muted)">To <input id="${id('to')}" type="date" class="field-input" value="${t.to}" onchange="crmSetDate('${k}','to',this.value)" style="font-size:12px;padding:5px 8px;width:auto"/></label>
+    <button class="btn btn-secondary btn-sm" onclick="crmPreset('${k}','month')">This month</button>
+    <button class="btn btn-secondary btn-sm" onclick="crmPreset('${k}','last')">Last month</button>
+    <button class="btn btn-secondary btn-sm" onclick="crmPreset('${k}','30')">Last 30 days</button>
+    <button id="${id('clear')}" class="btn btn-secondary btn-sm" style="color:#DC2626;display:none" onclick="crmClearAll('${k}')">✕ Clear filters</button>
+  </div>
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px">
+    <div id="${id('count')}" style="font-size:12px;color:var(--muted)"></div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <select class="field-select" onchange="crmSetPer('${k}',this.value)" style="font-size:12px;width:auto;padding:6px 10px">${[25, 50, 100, 200].map(n => `<option value="${n}"${t.per === n ? ' selected' : ''}>${n} per page</option>`).join('')}</select>
+      <button onclick="${t.export}()" class="btn btn-secondary btn-sm">📊 Export</button>
+      <button id="${id('prev')}" onclick="crmGo('${k}',-1)" class="btn btn-secondary btn-sm">◀</button>
+      <span id="${id('pg')}" style="font-size:12px;color:var(--muted);min-width:80px;text-align:center"></span>
+      <button id="${id('next')}" onclick="crmGo('${k}',1)" class="btn btn-secondary btn-sm">▶</button>
+    </div>
+  </div>
+  <div style="overflow-x:auto"><table>
+    <thead>
+      <tr>${t.fields.map(f => `<th style="white-space:nowrap">${f.label}</th>`).join('')}</tr>
+      <tr class="filter-row">${t.fields.map(f => `<th style="padding:4px 6px;background:var(--surface2)">
+        <input type="text" class="field-input" placeholder="Filter..." style="font-size:11px;padding:4px 6px;min-width:80px;width:100%"
+          value="${esc(t.cols[f.key] || '')}" oninput="crmSetCol('${k}','${f.key}',this.value)"/></th>`).join('')}</tr>
+    </thead>
+    <tbody id="${id('body')}"></tbody>
+  </table></div>`;
 }
 
-async function crmFetchLeads() {
-  const wrap = $('crmLeadsTable');
-  if (wrap) wrap.innerHTML = '<div class="loading-row"><span class="spinner"></span> Loading leads from Zoho CRM...</div>';
-  try {
-    const token = await getToken();
-    const res = await fetch(ZOHO_CRM_EDGE, {
-      method: 'POST',
-      headers: { 'Content-Type':'application/json', 'Authorization':'Bearer '+token, 'apikey':SUPA_KEY },
-      body: JSON.stringify({ action:'get_leads', page: crmLeadsPage, per_page: crmLeadsPerPage })
-    });
-    const data = await res.json();
-    if (!data.success) throw new Error(data.error || 'Failed to fetch leads');
-    crmLeads = data.leads || [];
-    renderCRMLeadsTable();
-  } catch(e) {
-    if (wrap) wrap.innerHTML = `<div class="empty-state"><div class="empty-title">Could not load leads</div><div class="empty-sub">${esc(e.message)}</div><div style="margin-top:12px"><button onclick="crmFetchLeads()" class="btn btn-primary btn-sm">Retry</button></div></div>`;
-  }
+function crmRefresh(k) {
+  const t = CRM_T[k], id = s => `crm_${k}_${s}`;
+  const body = $(id('body')); if (!body) return;
+  const f = t.filtered = crmRowsFiltered(k);
+  const pages = Math.max(1, Math.ceil(f.length / t.per));
+  t.page = Math.min(Math.max(1, t.page), pages);
+  const slice = f.slice((t.page - 1) * t.per, t.page * t.per);
+  body.innerHTML = slice.length
+    ? slice.map(r => `<tr style="cursor:pointer" onclick="${t.detail}('${esc(String(r.id))}')">${t.fields.map(fl => {
+        const d = esc(crmCell(r, fl)) || '-';
+        return `<td style="white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis" title="${d}">${d}</td>`;
+      }).join('')}</tr>`).join('')
+    : `<tr><td colspan="${t.fields.length}" style="text-align:center;padding:32px;color:var(--muted)">No ${t.noun} match the current filters</td></tr>`;
+  $(id('count')).textContent = `${f.length.toLocaleString('en-IN')} of ${t.rows.length.toLocaleString('en-IN')} ${t.noun}`;
+  $(id('pg')).textContent = `Page ${t.page} of ${pages}`;
+  $(id('prev')).disabled = t.page <= 1;
+  $(id('next')).disabled = t.page >= pages;
+  const active = (t.q ? 1 : 0) + (t.from || t.to ? 1 : 0) + Object.values(t.cols).filter(v => v && v.trim()).length;
+  const clr = $(id('clear')); clr.style.display = active ? '' : 'none'; clr.textContent = `✕ Clear ${active} filter${active > 1 ? 's' : ''}`;
 }
 
-async function crmFetchDeals() {
-  const wrap = $('crmDealsTable');
-  if (wrap) wrap.innerHTML = '<div class="loading-row"><span class="spinner"></span> Loading deals from Zoho CRM...</div>';
-  try {
-    const token = await getToken();
-    const res = await fetch(ZOHO_CRM_EDGE, {
-      method: 'POST',
-      headers: { 'Content-Type':'application/json', 'Authorization':'Bearer '+token, 'apikey':SUPA_KEY },
-      body: JSON.stringify({ action:'get_deals', page: crmDealsPage, per_page: crmDealsPerPage })
-    });
-    const data = await res.json();
-    if (!data.success) throw new Error(data.error || 'Failed to fetch deals');
-    crmDeals = data.deals || [];
-    renderCRMDealsTable();
-  } catch(e) {
-    if (wrap) wrap.innerHTML = `<div class="empty-state"><div class="empty-title">Could not load deals</div><div class="empty-sub">${esc(e.message)}</div></div>`;
-  }
+const _crmTimers = {};
+function crmLater(k) { clearTimeout(_crmTimers[k]); _crmTimers[k] = setTimeout(() => { CRM_T[k].page = 1; crmRefresh(k); }, 180); }
+function crmSetQ(k, v) { CRM_T[k].q = v; crmLater(k); }
+function crmSetCol(k, key, v) { CRM_T[k].cols[key] = v; crmLater(k); }
+function crmSetDate(k, which, v) { CRM_T[k][which] = v; CRM_T[k].page = 1; crmRefresh(k); }
+function crmSetDF(k, v) { CRM_T[k].df = v; CRM_T[k].page = 1; crmRefresh(k); }
+function crmSetPer(k, v) { CRM_T[k].per = parseInt(v, 10) || 50; CRM_T[k].page = 1; crmRefresh(k); }
+function crmGo(k, d) { CRM_T[k].page += d; crmRefresh(k); }
+function crmPreset(k, p) {
+  const t = CRM_T[k], now = new Date(), iso = d => crmDateKey(d.getTime());
+  let a, b;
+  if (p === 'month') { a = new Date(now.getFullYear(), now.getMonth(), 1); b = now; }
+  else if (p === 'last') { a = new Date(now.getFullYear(), now.getMonth() - 1, 1); b = new Date(now.getFullYear(), now.getMonth(), 0); }
+  else { a = new Date(now.getTime() - 29 * 86400e3); b = now; }
+  t.from = iso(a); t.to = iso(b); t.page = 1;
+  $(`crm_${k}_from`).value = t.from; $(`crm_${k}_to`).value = t.to;
+  crmRefresh(k);
 }
+function crmClearAll(k) {
+  const t = CRM_T[k]; t.q = ''; t.cols = {}; t.from = ''; t.to = ''; t.page = 1;
+  crmBuild(k); crmRefresh(k);
+}
+
+// ── Loading every page from Zoho ─────────────────────────────────
+async function crmLoadAll(action, key, onProg) {
+  let all = [], page = 1, pt = null, partial = '';
+  for (let i = 0; i < 150; i++) {
+    let j;
+    try {
+      const token = await getToken();
+      const res = await fetch(ZOHO_CRM_EDGE, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, apikey: SUPA_KEY },
+        body: JSON.stringify(pt ? { action, per_page: 200, page_token: pt } : { action, page, per_page: 200 })
+      });
+      j = await res.json();
+      if (!j.success) throw new Error(j.error || 'Zoho request failed');
+    } catch (e) { if (!all.length) throw e; partial = e.message; break; }
+    const rows = j[key] || [];
+    all = all.concat(rows); if (onProg) onProg(all.length);
+    if (!rows.length || (!j.more_records && rows.length < 200)) break;
+    if (page >= 10) { if (j.next_page_token) pt = j.next_page_token; else { partial = 'Zoho paging limit reached (update the zoho-crm function to load beyond 2,000 records)'; break; } }
+    page++;
+  }
+  return { rows: all, partial };
+}
+
+function crmBuildConvRows() {
+  const dealsById = {}, dealsByName = {};
+  crmDeals.forEach(d => { dealsById[d.id] = d; if (d.Deal_Name) dealsByName[d.Deal_Name] = d; });
+  const used = new Set(), rows = [];
+  crmConvLeads.forEach(l => {
+    const ref = l.Converted_Deal || {}, d = dealsById[ref.id] || dealsByName[ref.name] || null;
+    if (d) used.add(d.id);
+    rows.push({ id: 'L' + l.id, _lead: l, _deal: d,
+      Lead_Name: l.Full_Name || [l.First_Name, l.Last_Name].filter(Boolean).join(' ') || '', Company: l.Company || '', Email: l.Email || '',
+      Lead_Owner: l.Owner?.name || '', Lead_Created: l.Created_Time || '', Converted_On: l.Converted_Date_Time || l.Modified_Time || '',
+      Deal_Name: d?.Deal_Name || ref.name || '', Stage: d?.Stage || '', Amount_In_Crores: d?.Amount_In_Crores ?? '', Deal_Owner: d?.Owner?.name || '',
+      Lead_Conversion_Time: d?.Lead_Conversion_Time ?? '' });
+  });
+  crmDeals.filter(d => d.Lead_Conversion_Time && !used.has(d.id)).forEach(d => rows.push({
+    id: 'D' + d.id, _lead: null, _deal: d, Lead_Name: d.Contact_Name?.name || '', Company: d.Account_Name?.name || '', Email: '', Lead_Owner: '',
+    Lead_Created: '', Converted_On: d.Created_Time || '', Deal_Name: d.Deal_Name || '', Stage: d.Stage || '', Amount_In_Crores: d.Amount_In_Crores ?? '',
+    Deal_Owner: d.Owner?.name || '', Lead_Conversion_Time: d.Lead_Conversion_Time }));
+  rows.sort((a, b) => String(b.Converted_On).localeCompare(String(a.Converted_On)));
+  return rows;
+}
+
+async function crmEnsure(k, force) {
+  const t = CRM_T[k], wrap = $(t.wrap); if (!wrap) return;
+  if (t.loading) return;
+  if (t.loaded && !force) { if (!$(`crm_${k}_body`)) crmBuild(k); crmRefresh(k); return; }
+  t.loading = true;
+  const msg = n => { if ($(t.wrap)) $(t.wrap).innerHTML = `<div class="loading-row"><span class="spinner"></span> Loading ${t.noun} from Zoho CRM… ${n ? n.toLocaleString('en-IN') + ' loaded' : ''}</div>`; };
+  msg(0);
+  try {
+    let partial = '';
+    if (k === 'leads') { const r = await crmLoadAll('get_leads', 'leads', msg); crmLeads = t.rows = r.rows; partial = r.partial; }
+    else if (k === 'deals') { const r = await crmLoadAll('get_deals', 'deals', msg); crmDeals = t.rows = r.rows; partial = r.partial; }
+    else {
+      const d = await crmLoadAll('get_deals', 'deals', msg); crmDeals = CRM_T.deals.rows = d.rows; CRM_T.deals.loaded = true;
+      let c = { rows: [], partial: '' };
+      try { c = await crmLoadAll('get_converted_leads', 'leads', msg); }
+      catch (e) { toast('Converted leads need the updated zoho-crm function; showing deals created from leads only.', 'error'); }
+      crmConvLeads = c.rows; partial = d.partial || c.partial;
+      t.rows = crmBuildConvRows();
+    }
+    t.loaded = true;
+    if (partial) toast('Loaded part of the list: ' + partial, 'error');
+    crmBuild(k); crmRefresh(k);
+  } catch (e) {
+    wrap.innerHTML = `<div class="empty-state"><div class="empty-title">Could not load ${t.noun}</div><div class="empty-sub">${esc(e.message)}</div><div style="margin-top:12px"><button onclick="crmEnsure('${k}',true)" class="btn btn-primary btn-sm">Retry</button></div></div>`;
+  } finally { t.loading = false; }
+}
+function crmFetchLeads() { return crmEnsure('leads', true); }
+function crmFetchDeals() { return crmEnsure('deals', true); }
+function crmRefreshAll() { CRM_T.leads.loaded = CRM_T.deals.loaded = CRM_T.conv.loaded = false; return crmEnsure(crmTab, true); }
 
 // ── Page render ───────────────────────────────────────────────────
+async function loadCRM() { crmTab = 'leads'; renderCRMPage(); await crmEnsure('leads'); }
 function renderCRMPage() {
-  ['leads','deals'].forEach(t => {
-    const el = $('crmTab_'+t);
-    if (el) el.classList.toggle('active', t === crmTab);
-    const pg = $('crmPane_'+t);
-    if (pg) pg.style.display = t === crmTab ? 'block' : 'none';
+  ['leads', 'deals', 'conv'].forEach(t => {
+    const el = $('crmTab_' + t); if (el) el.classList.toggle('active', t === crmTab);
+    const pg = $('crmPane_' + t); if (pg) pg.style.display = t === crmTab ? 'block' : 'none';
   });
 }
-
-function crmSetTab(tab) {
-  crmTab = tab;
-  renderCRMPage();
-  if (tab === 'leads') crmFetchLeads();
-  else if (tab === 'deals') crmFetchDeals();
-}
-
-// ── Filter helpers ────────────────────────────────────────────────
-function crmSetLeadSearch(val) { crmLeadsSearch = val; renderCRMLeadsTable(); }
-function crmSetDealSearch(val) { crmDealsSearch = val; renderCRMDealsTable(); }
-
-function crmGetFilteredLeads() {
-  return crmLeads.filter(lead => {
-    // Global search
-    if (crmLeadsSearch) {
-      const q = crmLeadsSearch.toLowerCase();
-      const searchable = LEADS_FIELDS.map(f => {
-        let v = lead[f.key];
-        if (typeof v === 'object' && v !== null) v = v.name || '';
-        return String(v||'');
-      }).join(' ').toLowerCase();
-      if (!searchable.includes(q)) return false;
-    }
-    // Column filters
-    return Object.entries(crmLeadsFilters).every(([key, val]) => {
-      if (!val || val === '') return true;
-      let cellVal = lead[key];
-      if (typeof cellVal === 'object' && cellVal !== null) cellVal = cellVal.name || '';
-      return String(cellVal||'').toLowerCase().includes(val.toLowerCase());
-    });
-  });
-}
-
-function crmGetFilteredDeals() {
-  return crmDeals.filter(deal => {
-    if (crmDealsSearch) {
-      const q = crmDealsSearch.toLowerCase();
-      const searchable = DEALS_FIELDS.map(f => {
-        let v = deal[f.key];
-        if (typeof v === 'object' && v !== null) v = v.name || '';
-        return String(v||'');
-      }).join(' ').toLowerCase();
-      if (!searchable.includes(q)) return false;
-    }
-    return Object.entries(crmDealsFilters).every(([key, val]) => {
-      if (!val || val === '') return true;
-      let cellVal = deal[key];
-      if (typeof cellVal === 'object' && cellVal !== null) cellVal = cellVal.name || '';
-      return String(cellVal||'').toLowerCase().includes(val.toLowerCase());
-    });
-  });
-}
-
-function crmSetLeadFilter(key, val) {
-  crmLeadsFilters[key] = val;
-  renderCRMLeadsTable();
-}
-
-function crmSetDealFilter(key, val) {
-  crmDealsFilters[key] = val;
-  renderCRMDealsTable();
-}
-
-function crmClearLeadFilters() {
-  crmLeadsFilters = {};
-  document.querySelectorAll('.crm-lead-filter').forEach(el => el.value = '');
-  renderCRMLeadsTable();
-}
-
-function crmClearDealFilters() {
-  crmDealsFilters = {};
-  document.querySelectorAll('.crm-deal-filter').forEach(el => el.value = '');
-  renderCRMDealsTable();
-}
-
-// ── Per page selector ─────────────────────────────────────────────
-function crmPerPageSelector(current, onchange) {
-  return `<select onchange="${onchange}" class="field-select" style="font-size:12px;width:auto;padding:6px 10px">
-    ${[25,50,75,100].map(n => `<option value="${n}"${current===n?' selected':''}>${n} per page</option>`).join('')}
-  </select>`;
-}
-
-// ── Leads Table ───────────────────────────────────────────────────
-function renderCRMLeadsTable() {
-  const wrap = $('crmLeadsTable'); if (!wrap) return;
-  const filtered = crmGetFilteredLeads();
-  const activeFilters = Object.values(crmLeadsFilters).filter(v=>v&&v!=='').length;
-
-  let h = `
-  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:8px">
-    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-      <input type="text" class="field-input" placeholder="Search leads..." value="${esc(crmLeadsSearch)}"
-        oninput="crmSetLeadSearch(this.value)"
-        style="font-size:13px;padding:7px 12px;width:220px;border-radius:8px"/>
-      <div style="font-size:12px;color:var(--muted)">${filtered.length} of ${crmLeads.length} leads</div>
-      ${activeFilters ? `<button onclick="crmClearLeadFilters()" class="btn btn-secondary btn-sm" style="color:#DC2626">✕ Clear ${activeFilters} filter${activeFilters>1?'s':''}</button>` : ''}
-    </div>
-    <div style="display:flex;gap:8px;align-items:center">
-      ${crmPerPageSelector(crmLeadsPerPage, `crmLeadsPerPage=parseInt(this.value);crmLeadsPage=1;crmFetchLeads()`)}
-      <button onclick="crmExportLeadsExcel()" class="btn btn-secondary btn-sm">📊 Export</button>
-      <button onclick="crmLeadsPage=Math.max(1,crmLeadsPage-1);crmFetchLeads()" class="btn btn-secondary btn-sm"${crmLeadsPage===1?' disabled':''}>◀</button>
-      <button onclick="crmLeadsPage++;crmFetchLeads()" class="btn btn-secondary btn-sm"${crmLeads.length<crmLeadsPerPage?' disabled':''}>▶</button>
-    </div>
-  </div>
-  <div style="overflow-x:auto">
-  <table>
-    <thead>
-      <tr>${LEADS_FIELDS.map(f => `<th style="white-space:nowrap">${f.label}</th>`).join('')}</tr>
-      <tr class="filter-row">${LEADS_FIELDS.map(f => `
-        <th style="padding:4px 6px;background:var(--surface2)">
-          <input type="text" class="crm-lead-filter field-input" placeholder="Filter..." 
-            style="font-size:11px;padding:4px 6px;min-width:80px;width:100%"
-            value="${esc(crmLeadsFilters[f.key]||'')}"
-            oninput="crmSetLeadFilter('${f.key}',this.value)"/>
-        </th>`).join('')}
-      </tr>
-    </thead>
-    <tbody>`;
-
-  if (!filtered.length) {
-    h += `<tr><td colspan="${LEADS_FIELDS.length}" style="text-align:center;padding:32px;color:var(--muted)">No leads match the current filters</td></tr>`;
-  } else {
-    filtered.forEach(lead => {
-      const lid = lead.id || lead.Email || lead.Full_Name || Math.random();
-      window['_crm_'+lid] = lead;
-      h += `<tr style="cursor:pointer" onclick="crmShowLeadDetail('${lid}')">`;
-      LEADS_FIELDS.forEach(f => {
-        let val = lead[f.key];
-        const display = f.render ? f.render(val) : (val == null ? '-' : esc(String(val)));
-        h += `<td style="white-space:nowrap;max-width:200px;overflow:hidden;text-overflow:ellipsis" title="${typeof display==='string'?display:''}">${display||'-'}</td>`;
-      });
-      h += `</tr>`;
-    });
-  }
-
-  h += `</tbody></table></div>`;
-  wrap.innerHTML = h;
-}
-
-// ── Deals Table ───────────────────────────────────────────────────
-function renderCRMDealsTable() {
-  const wrap = $('crmDealsTable'); if (!wrap) return;
-  const filtered = crmGetFilteredDeals();
-  const activeFilters = Object.values(crmDealsFilters).filter(v=>v&&v!=='').length;
-
-  let h = `
-  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:8px">
-    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-      <input type="text" class="field-input" placeholder="Search deals..." value="${esc(crmDealsSearch)}"
-        oninput="crmSetDealSearch(this.value)"
-        style="font-size:13px;padding:7px 12px;width:220px;border-radius:8px"/>
-      <div style="font-size:12px;color:var(--muted)">${filtered.length} of ${crmDeals.length} deals</div>
-      ${activeFilters ? `<button onclick="crmClearDealFilters()" class="btn btn-secondary btn-sm" style="color:#DC2626">✕ Clear ${activeFilters} filter${activeFilters>1?'s':''}</button>` : ''}
-    </div>
-    <div style="display:flex;gap:8px;align-items:center">
-      ${crmPerPageSelector(crmDealsPerPage, `crmDealsPerPage=parseInt(this.value);crmDealsPage=1;crmFetchDeals()`)}
-      <button onclick="crmExportDealsExcel()" class="btn btn-secondary btn-sm">📊 Export</button>
-      <button onclick="crmDealsPage=Math.max(1,crmDealsPage-1);crmFetchDeals()" class="btn btn-secondary btn-sm"${crmDealsPage===1?' disabled':''}>◀</button>
-      <button onclick="crmDealsPage++;crmFetchDeals()" class="btn btn-secondary btn-sm"${crmDeals.length<crmDealsPerPage?' disabled':''}>▶</button>
-    </div>
-  </div>
-  <div style="overflow-x:auto">
-  <table>
-    <thead>
-      <tr>${DEALS_FIELDS.map(f => `<th style="white-space:nowrap">${f.label}</th>`).join('')}</tr>
-      <tr class="filter-row">${DEALS_FIELDS.map(f => `
-        <th style="padding:4px 6px;background:var(--surface2)">
-          <input type="text" class="crm-deal-filter field-input" placeholder="Filter..."
-            style="font-size:11px;padding:4px 6px;min-width:80px;width:100%"
-            value="${esc(crmDealsFilters[f.key]||'')}"
-            oninput="crmSetDealFilter('${f.key}',this.value)"/>
-        </th>`).join('')}
-      </tr>
-    </thead>
-    <tbody>`;
-
-  if (!filtered.length) {
-    h += `<tr><td colspan="${DEALS_FIELDS.length}" style="text-align:center;padding:32px;color:var(--muted)">No deals match the current filters</td></tr>`;
-  } else {
-    filtered.forEach(deal => {
-      const did = deal.id || deal.Deal_Name || Math.random();
-      window['_crm_'+did] = deal;
-      h += `<tr style="cursor:pointer" onclick="crmShowDealDetail('${did}')">`;
-      DEALS_FIELDS.forEach(f => {
-        let val = deal[f.key];
-        const display = f.render ? f.render(val) : (val == null ? '-' : esc(String(val)));
-        h += `<td style="white-space:nowrap;max-width:200px;overflow:hidden;text-overflow:ellipsis" title="${typeof display==='string'?display:''}">${display||'-'}</td>`;
-      });
-      h += `</tr>`;
-    });
-  }
-
-  h += `</tbody></table></div>`;
-  wrap.innerHTML = h;
-}
+function crmSetTab(tab) { crmTab = tab; renderCRMPage(); crmEnsure(tab); }
 
 // ── Detail panels ─────────────────────────────────────────────────
 function crmShowLeadDetail(id) {
   // Try cache first, then search all loaded leads
-  const lead = window['_crm_'+id] || crmLeads.find(l => String(l.id||l.Email||l.Full_Name) === String(id));
+  const lead = crmLeads.find(l => String(l.id) === String(id)) || crmConvLeads.find(l => String(l.id) === String(id));
   if (!lead) { toast('Lead data not found — please refresh.', 'error'); return; }
   const overlay = document.createElement('div');
   overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px';
@@ -332,7 +304,7 @@ function crmShowLeadDetail(id) {
 }
 
 function crmShowDealDetail(id) {
-  const deal = window['_crm_'+id] || crmDeals.find(d => String(d.id||d.Deal_Name) === String(id));
+  const deal = crmDeals.find(d => String(d.id) === String(id));
   if (!deal) { toast('Deal data not found — please refresh.', 'error'); return; }
   const overlay = document.createElement('div');
   overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px';
@@ -351,6 +323,23 @@ function crmShowDealDetail(id) {
   </div>`;
   overlay.onclick = e => { if(e.target===overlay) overlay.remove(); };
   document.body.appendChild(overlay);
+}
+
+function crmShowConvDetail(id) {
+  const r = CRM_T.conv.rows.find(x => String(x.id) === String(id)); if (!r) return;
+  if (r._deal) crmShowDealDetail(r._deal.id); else if (r._lead) crmShowLeadDetail(r._lead.id);
+}
+function crmExportConvExcel() {
+  const t = CRM_T.conv, rows = t.filtered.length || t.q || t.from || t.to ? t.filtered : t.rows;
+  const ws = XLSX.utils.aoa_to_sheet([t.fields.map(f => f.label), ...rows.map(r => t.fields.map(f => crmCell(r, f)))]);
+  ws['!cols'] = t.fields.map(() => ({ wch: 22 }));
+  const out = XLSX.write({ SheetNames: ['Converted'], Sheets: { Converted: ws } }, { bookType: 'xlsx', type: 'binary' });
+  const buf = new ArrayBuffer(out.length), v = new Uint8Array(buf);
+  for (let i = 0; i < out.length; i++) v[i] = out.charCodeAt(i) & 0xFF;
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type: 'application/octet-stream' }));
+  a.download = 'CRM_Converted_Leads_' + new Date().toISOString().slice(0, 10) + '.xlsx';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a); setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  toast('Converted leads exported.');
 }
 
 // ── Export ────────────────────────────────────────────────────────
