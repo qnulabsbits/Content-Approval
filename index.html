@@ -513,17 +513,19 @@
       <div class="page-sub">Leads and Deals from Zoho CRM</div>
     </div>
     <div style="display:flex;gap:8px">
-      <button onclick="crmFetchLeads()" class="btn btn-secondary btn-sm">↻ Refresh</button>
+      <button onclick="crmRefreshAll()" class="btn btn-secondary btn-sm">↻ Refresh</button>
     </div>
   </div>
   <!-- Tabs -->
   <div style="display:flex;gap:4px;margin-bottom:20px;border-bottom:2px solid var(--border);padding-bottom:0">
     <button id="crmTab_leads" onclick="crmSetTab('leads')" class="ftab active" style="border-radius:8px 8px 0 0;padding:10px 20px;font-weight:700">👤 Leads</button>
     <button id="crmTab_deals" onclick="crmSetTab('deals')" class="ftab"        style="border-radius:8px 8px 0 0;padding:10px 20px;font-weight:700">💼 Deals</button>
+    <button id="crmTab_conv"  onclick="crmSetTab('conv')"  class="ftab"        style="border-radius:8px 8px 0 0;padding:10px 20px;font-weight:700">🔁 Converted to Deals</button>
   </div>
   <!-- Panes -->
   <div id="crmPane_leads"     class="card card-pad"><div id="crmLeadsTable"><div class="loading-row"><span class="spinner"></span> Loading...</div></div></div>
   <div id="crmPane_deals"     class="card card-pad" style="display:none"><div id="crmDealsTable"></div></div>
+  <div id="crmPane_conv"      class="card card-pad" style="display:none"><div id="crmConvTable"></div></div>
   <div id="crmPane_analytics" class="card card-pad" style="display:none"><div id="crmAnalyticsPane"></div></div>
   <div id="crmPane_cards"     class="card card-pad" style="display:none"><div id="crmCardsPane"></div></div>
 </div>
