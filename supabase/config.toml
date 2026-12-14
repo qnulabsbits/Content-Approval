@@ -1,0 +1,6 @@
+project_id = "imtoahbuliuywiljxvpg"
+
+# This function checks the caller itself (service key, admin sign-in, or a recipient's unsubscribe token),
+# so the gateway JWT check is off. Without this, the pg_cron call and the public unsubscribe page could be refused.
+[functions.daily-brief-mail]
+verify_jwt = false

@@ -1,0 +1,72 @@
+name: Supabase deploy
+
+# Deploys the Edge Functions in supabase/functions and runs any SQL file in supabase/sql that
+# was added or changed in the push. Needs the repository secret SUPABASE_ACCESS_TOKEN.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/**'
+      - '.github/workflows/supabase-deploy.yml'
+  workflow_dispatch:
+    inputs:
+      sql_file:
+        description: 'Optional: run this one file from supabase/sql (for example daily_brief_v2.sql)'
+        required: false
+        default: ''
+
+env:
+  PROJECT_REF: imtoahbuliuywiljxvpg
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check the token is present
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then echo "SUPABASE_ACCESS_TOKEN secret is missing"; exit 1; fi
+
+      - name: Run new or changed SQL files
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          BEFORE: ${{ github.event.before }}
+          SQL_FILE: ${{ github.event.inputs.sql_file }}
+        run: |
+          set -e
+          if [ -n "$SQL_FILE" ]; then
+            FILES="supabase/sql/$SQL_FILE"
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            FILES=$(git diff --name-only --diff-filter=AM "$BEFORE" "$GITHUB_SHA" -- 'supabase/sql/*.sql' | sort)
+          else
+            FILES=""
+          fi
+          if [ -z "$FILES" ]; then echo "No SQL files to run."; exit 0; fi
+          for f in $FILES; do
+            echo "== Running $f"
+            jq -Rs '{query: .}' "$f" > /tmp/q.json
+            curl -sS --fail-with-body -X POST "https://api.supabase.com/v1/projects/$PROJECT_REF/database/query" \
+              -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" \
+              --data @/tmp/q.json | head -c 2000
+            echo
+          done
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Deploy Edge Functions
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          set -e
+          for d in supabase/functions/*/; do
+            n=$(basename "$d")
+            echo "== Deploying $n"
+            supabase functions deploy "$n" --project-ref "$PROJECT_REF" --use-api
+          done
