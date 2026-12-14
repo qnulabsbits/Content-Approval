@@ -68,6 +68,7 @@ const CRM_CONV_FIELDS = [
   { key: 'Deal_Name',            label: 'Deal' },
   { key: 'Stage',                label: 'Stage' },
   { key: 'Amount_In_Crores',     label: 'Amount (Cr)' },
+  { key: 'Same_Account',         label: 'Same account', dd: 1 },
   { key: 'Segment',              label: 'Segment', dd: 1, edit: 'seg' },
   { key: 'Approx_Value',         label: 'Approx value', edit: 'val', render: v => (v === '' || v == null || !Number(v)) ? '-' : crmFmtLakh(v) },
   { key: 'Deal_Owner',           label: 'Deal Owner' },
@@ -364,7 +365,12 @@ async function crmPipeLoad() {
 }
 // Work out segment, value and source for every converted row
 function crmPipeApply(rows) {
+  // How many rows share the same account name (and where a row is a deal with no lead record)
+  const nameOf = r => String(r.Company || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const cnt = {}; rows.forEach(r => { const n = nameOf(r); if (n) cnt[n] = (cnt[n] || 0) + 1; });
   rows.forEach(r => {
+    const n = nameOf(r), c = n ? cnt[n] : 1;
+    r.Same_Account = (c > 1 ? 'Repeated (' + c + ' rows)' : 'Single') + (r._noLead ? ', deal only' : '');
     const ov = crmPipeOv[r.id] || {};
     const seg = ov.segment && CRM_PIPE_LABEL[ov.segment] ? ov.segment : crmPipeGuess(r);
     r._seg = seg; r._segOv = !!(ov.segment && CRM_PIPE_LABEL[ov.segment]); r.Segment = CRM_PIPE_LABEL[seg];
