@@ -68,6 +68,8 @@ const CRM_CONV_FIELDS = [
   { key: 'Deal_Name',            label: 'Deal' },
   { key: 'Stage',                label: 'Stage' },
   { key: 'Amount_In_Crores',     label: 'Amount (Cr)' },
+  { key: 'Segment',              label: 'Segment', dd: 1, edit: 'seg' },
+  { key: 'Approx_Value',         label: 'Approx value (₹ Lakh)', edit: 'val', render: v => (v === '' || v == null) ? '-' : Number(v).toFixed(2) },
   { key: 'Deal_Owner',           label: 'Deal Owner' },
   { key: 'Lead_Conversion_Time', label: 'Lead Conversion Time', dd: 1 },
 ];
@@ -169,6 +171,7 @@ function crmBuild(k) {
     ? `<select id="${id('df')}" class="field-select" onchange="crmSetDF('${k}',this.value)" style="font-size:12px;width:auto;padding:6px 10px">${t.dfs.map(([v, l]) => `<option value="${v}"${v === t.df ? ' selected' : ''}>${l}</option>`).join('')}</select>`
     : `<span style="font-size:12px;color:var(--muted);font-weight:600">${t.dfs[0][1]}</span>`;
   wrap.innerHTML = `
+  ${k === 'conv' ? '<div id="crm_conv_pipe"></div>' : ''}
   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
     <input id="${id('q')}" type="text" class="field-input" placeholder="Search all ${t.noun}…" value="${esc(t.q)}"
       oninput="crmSetQ('${k}',this.value)" style="font-size:13px;padding:7px 12px;width:240px;border-radius:8px"/>
@@ -181,6 +184,7 @@ function crmBuild(k) {
     <button class="btn btn-secondary btn-sm" onclick="crmPreset('${k}','last')">Last month</button>
     <button class="btn btn-secondary btn-sm" onclick="crmPreset('${k}','30')">Last 30 days</button>
     <button id="${id('clear')}" class="btn btn-secondary btn-sm" style="color:#DC2626;display:none" onclick="crmClearAll('${k}')">✕ Clear filters</button>
+    ${k === 'conv' ? '<button class="btn btn-primary btn-sm" onclick="crmPipeOpen()">💰 Pipeline value</button>' : ''}
   </div>
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px">
     <div id="${id('count')}" style="font-size:12px;color:var(--muted)"></div>
@@ -210,6 +214,7 @@ function crmRefresh(k) {
   const slice = f.slice((t.page - 1) * t.per, t.page * t.per);
   body.innerHTML = slice.length
     ? slice.map(r => `<tr style="cursor:pointer" onclick="${t.detail}('${esc(String(r.id))}')">${t.fields.map(fl => {
+        if (fl.edit && crmPipeCanEdit()) return crmPipeCell(r, fl);
         const d = esc(crmCell(r, fl)) || '-';
         return `<td style="white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis" title="${d}">${d}</td>`;
       }).join('')}</tr>`).join('')
@@ -220,6 +225,7 @@ function crmRefresh(k) {
   $(id('next')).disabled = t.page >= pages;
   const active = (t.hasSp && t.sp !== '' ? 1 : 0) + (t.q ? 1 : 0) + (t.from || t.to ? 1 : 0) + Object.values(t.cols).filter(v => v && v.trim()).length;
   const clr = $(id('clear')); clr.style.display = active ? '' : 'none'; clr.textContent = `✕ Clear ${active} filter${active > 1 ? 's' : ''}`;
+  if (k === 'conv') crmPipeRender(f);
 }
 
 const _crmTimers = {};
@@ -290,6 +296,115 @@ function crmBuildConvRows() {
   return rows;
 }
 
+/* ═══ Pipeline value (Converted tab): segment guess, editable approximate values, totals ═══
+   Tables: crm_segment_values (value per segment, in ₹ Lakh) and crm_deal_overrides (per-deal segment / value).
+   Run crm_pipeline.sql first. */
+const CRM_PIPE_SEGS = [['academy', 'Academy'], ['tier1', 'Tier 1 University'], ['enterprise', 'Enterprise'], ['bfsi', 'Banks / BFSI']];
+const CRM_PIPE_LABEL = Object.fromEntries(CRM_PIPE_SEGS);
+const CRM_RE_EDU = /\b(universit(?:y|ies)|univ|vishwavidyalaya|vidyapeeth|vidyalaya|institutes?|institution|colleges?|schools?|academy|academies|polytechnic|campus|education(?:al)?|edu|iit[a-z]{0,2}|iiit[a-z]{0,2}|iim[a-z]{0,2}|iiser|iisc|nit|nits)\b/i;
+const CRM_RE_T1 = /\b(iit[a-z]{0,2}|iisc|iim[a-z]{0,2}|iiser|nit|nits|aiims|jnu|bhu|bits(?:[- ]pilani)?|jadavpur|tifr|iiit[- ]?(?:h|hyderabad|delhi|bangalore|allahabad)|indian institute of (?:science|technology|management)|national institute of technology|birla institute of technology and science|jawaharlal nehru university|(?:university of delhi|delhi university)|banaras hindu|indian statistical institute|tata institute of fundamental research)\b/i;
+const CRM_RE_BFSI = /\b(banks?|banking|bfsi|finance|financial|finserv|nbfc|insurance|assurance|securities|mutual fund|microfinance|credit|co-?operative|sahakari|nabard|sidbi|npci|rbi|idrbt|hdfc|icici|sbi|kotak|idfc|indusind|pnb|canara|bandhan|rbl)\b/i;
+let crmPipeVals = { academy: 0, tier1: 0, enterprise: 0, bfsi: 0 }, crmPipeUseZoho = true, crmPipeOv = {}, crmPipeReady = false;
+
+// Guess the segment from the account / company name (and a .edu / .ac.in e-mail). Education: Tier 1 list = Tier 1 University, otherwise Academy.
+function crmPipeGuess(r) {
+  const text = [r.Company, r._deal?.Account_Name?.name, r._lead?.Company, r.Deal_Name].filter(Boolean).join(' ');
+  const mail = String(r.Email || r._lead?.Email || '').toLowerCase().split('@')[1] || '';
+  const edu = CRM_RE_EDU.test(text) || /(^|\.)(edu|ac)(\.[a-z]{2})?$/.test(mail) || /\.(edu|ac)\.[a-z]{2}$/.test(mail);
+  if (edu) return CRM_RE_T1.test(text + ' ' + mail.replace(/[.\-]/g, ' ')) ? 'tier1' : 'academy';
+  if (CRM_RE_BFSI.test(text)) return 'bfsi';
+  return 'enterprise';
+}
+function crmPipeCanEdit() { return ['admin', 'cmo'].includes(String((window.SESSION && (SESSION.role || (SESSION.profile && SESSION.profile.role))) || '').toLowerCase()); }
+const crmPipeIsLost = st => /lost|dropped|dead|disqualif/i.test(String(st || ''));
+function crmFmtLakh(v) { v = Number(v) || 0; return v >= 100 ? '₹' + (v / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 }) + ' Cr' : '₹' + v.toLocaleString('en-IN', { maximumFractionDigits: 2 }) + ' L'; }
+
+async function crmPipeLoad() {
+  try {
+    const [sv, ov] = await Promise.all([sbFetch('crm_segment_values?select=*'), sbFetch('crm_deal_overrides?select=*&limit=10000')]);
+    (sv || []).forEach(x => { if (x.segment === '_use_zoho_amount') crmPipeUseZoho = Number(x.value_lakh) !== 0; else if (x.segment in crmPipeVals) crmPipeVals[x.segment] = Number(x.value_lakh) || 0; });
+    crmPipeOv = {}; (ov || []).forEach(x => crmPipeOv[x.row_key] = x);
+    crmPipeReady = true;
+  } catch (e) { crmPipeReady = false; toast('Pipeline values need crm_pipeline.sql: ' + e.message, 'error'); }
+}
+// Work out segment, value and source for every converted row
+function crmPipeApply(rows) {
+  rows.forEach(r => {
+    const ov = crmPipeOv[r.id] || {};
+    const seg = ov.segment && CRM_PIPE_LABEL[ov.segment] ? ov.segment : crmPipeGuess(r);
+    r._seg = seg; r._segOv = !!(ov.segment && CRM_PIPE_LABEL[ov.segment]); r.Segment = CRM_PIPE_LABEL[seg];
+    const zo = Number(r.Amount_In_Crores) || 0;
+    if (ov.value_lakh != null && ov.value_lakh !== '') { r.Approx_Value = Number(ov.value_lakh); r._valSrc = 'set'; }
+    else if (crmPipeUseZoho && zo > 0) { r.Approx_Value = zo * 100; r._valSrc = 'zoho'; }
+    else { r.Approx_Value = crmPipeVals[seg] || 0; r._valSrc = 'est'; }
+    r._lost = crmPipeIsLost(r.Stage); r.__q = null;
+  });
+}
+function crmPipeCell(r, fl) {
+  const stop = 'onclick="event.stopPropagation()"';
+  if (fl.edit === 'seg') {
+    const opts = `<option value=""${r._segOv ? '' : ' selected'}>Auto · ${esc(CRM_PIPE_LABEL[crmPipeGuess(r)])}</option>` + CRM_PIPE_SEGS.map(([k, l]) => `<option value="${k}"${r._segOv && r._seg === k ? ' selected' : ''}>${l}</option>`).join('');
+    return `<td ${stop} style="white-space:nowrap"><select class="field-select" style="font-size:12px;padding:3px 4px;width:auto${r._segOv ? ';font-weight:700' : ''}" onchange="crmPipeSetSeg('${esc(String(r.id))}',this.value)">${opts}</select></td>`;
+  }
+  const tag = r._valSrc === 'zoho' ? 'Zoho amount' : r._valSrc === 'set' ? 'set by you' : 'estimate';
+  return `<td ${stop} style="white-space:nowrap"><input type="number" min="0" step="0.01" class="field-input" style="font-size:12px;padding:3px 6px;width:92px${r._valSrc === 'set' ? ';font-weight:700' : ''}" value="${r.Approx_Value ? Number(r.Approx_Value).toFixed(2) : ''}" placeholder="0" title="${tag}" onchange="crmPipeSetVal('${esc(String(r.id))}',this.value)"> <span style="font-size:10px;color:var(--muted)">${tag}</span></td>`;
+}
+async function crmPipeSaveOv(id, patch) {
+  const cur = crmPipeOv[id] || { row_key: id };
+  const row = { row_key: id, segment: cur.segment || null, value_lakh: cur.value_lakh == null ? null : cur.value_lakh, ...patch, updated_by: (window.SESSION && SESSION.email) || '', updated_at: new Date().toISOString() };
+  try {
+    if (row.segment == null && row.value_lakh == null) { await sbFetch(`crm_deal_overrides?row_key=eq.${encodeURIComponent(id)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }); delete crmPipeOv[id]; }
+    else { await sbFetch('crm_deal_overrides', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([row]) }); crmPipeOv[id] = row; }
+  } catch (e) { toast('Could not save: ' + e.message, 'error'); return false; }
+  crmPipeApply(CRM_T.conv.rows); crmRefresh('conv'); return true;
+}
+function crmPipeSetSeg(id, v) { crmPipeSaveOv(id, { segment: v || null }); }
+function crmPipeSetVal(id, v) { const n = String(v).trim() === '' ? null : Math.max(0, parseFloat(v)); crmPipeSaveOv(id, { value_lakh: isNaN(n) ? null : n }); }
+
+// Totals for the rows currently shown (all filters applied): by segment and overall. Lost deals are left out.
+function crmPipeRender(rows) {
+  const box = $('crm_conv_pipe'); if (!box) return;
+  const agg = {}; CRM_PIPE_SEGS.forEach(([k]) => agg[k] = { n: 0, v: 0 });
+  let lost = 0;
+  (rows || []).forEach(r => { if (r._lost) { lost++; return; } const a = agg[r._seg]; if (a) { a.n++; a.v += Number(r.Approx_Value) || 0; } });
+  const totN = Object.values(agg).reduce((s, a) => s + a.n, 0), totV = Object.values(agg).reduce((s, a) => s + a.v, 0);
+  const card = (l, n, v, hl) => `<div style="flex:1;min-width:150px;background:${hl ? 'rgba(255,72,1,.08)' : 'var(--surface2)'};border:1px solid ${hl ? '#FF4801' : 'var(--border)'};border-radius:10px;padding:10px 14px">
+    <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em">${l}</div>
+    <div style="font-size:20px;font-weight:800;margin:2px 0">${crmFmtLakh(v)}</div><div style="font-size:11px;color:var(--muted)">${n} deal${n === 1 ? '' : 's'}</div></div>`;
+  const unset = CRM_PIPE_SEGS.some(([k]) => !crmPipeVals[k]);
+  box.innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px">${CRM_PIPE_SEGS.map(([k, l]) => card(l, agg[k].n, agg[k].v)).join('')}${card('Approx. pipeline', totN, totV, true)}</div>
+    <div style="font-size:11px;color:var(--muted);margin-bottom:12px">Totals follow the filters below. ${lost ? lost + ' lost deal' + (lost === 1 ? '' : 's') + ' left out. ' : ''}${unset ? '<b style="color:#c0392b">Some segment values are 0: click “Pipeline value” to set them.</b>' : ''}</div>`;
+}
+function crmPipeOpen() {
+  const can = crmPipeCanEdit();
+  const ov = document.createElement('div'); ov.id = 'crmPipeOv';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:flex-start;justify-content:center;padding:50px 16px;overflow:auto';
+  ov.innerHTML = `<div style="background:var(--surface);border-radius:12px;max-width:520px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,.25)">
+    <div style="padding:16px 22px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center"><div><div style="font-weight:800;font-size:16px">Approximate sale value per deal</div><div style="font-size:12px;color:var(--muted)">In ₹ Lakh (100 Lakh = 1 Crore). Used to estimate the sales pipeline.</div></div><button class="btn btn-secondary btn-xs" onclick="document.getElementById('crmPipeOv').remove()">✕</button></div>
+    <div style="padding:16px 22px">
+      ${CRM_PIPE_SEGS.map(([k, l]) => `<label style="display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px;font-weight:600;margin-bottom:10px">${l}<span><input id="crmPv_${k}" type="number" min="0" step="0.01" class="field-input" style="width:130px;text-align:right" value="${crmPipeVals[k] || ''}" placeholder="0" ${can ? '' : 'disabled'}> <span style="font-size:11px;color:var(--muted)">₹ Lakh</span></span></label>`).join('')}
+      <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin:12px 0 4px"><input id="crmPvZoho" type="checkbox" ${crmPipeUseZoho ? 'checked' : ''} ${can ? '' : 'disabled'}> Use the Zoho deal amount where a deal already has one</label>
+      <div style="font-size:11px;color:var(--muted);line-height:1.6;margin-top:10px;border-top:1px solid var(--border);padding-top:10px">
+        <b>How accounts are sorted:</b> names with University, Institute, College, School, Academy and similar (or a .edu / .ac.in e-mail) are education accounts. Known Tier 1 names (IIT, IISc, IIM, NIT, BITS, AIIMS, JNU, Delhi University and similar) become <b>Tier 1 University</b>; all other education accounts become <b>Academy</b> (Tier 2 and Tier 3). Bank, Finance, Insurance, NBFC and similar become <b>Banks / BFSI</b>. Everything else is <b>Enterprise</b>.<br>
+        Wrong guess? Change the Segment or the value on any row in the table. Deals with a lost stage are not counted.</div>
+      ${can ? '' : '<div style="font-size:12px;color:#c0392b;margin-top:8px">Only Admin and CMO can change these values.</div>'}
+      <div id="crmPvMsg" style="font-size:12px;margin-top:8px"></div>
+    </div>
+    <div style="padding:12px 22px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px"><button class="btn btn-secondary btn-sm" onclick="document.getElementById('crmPipeOv').remove()">Close</button>${can ? '<button class="btn btn-primary btn-sm" onclick="crmPipeSave(this)">Save</button>' : ''}</div></div>`;
+  document.body.appendChild(ov);
+}
+async function crmPipeSave(btn) {
+  const by = (window.SESSION && SESSION.email) || '', now = new Date().toISOString(), msg = $('crmPvMsg');
+  const rows = CRM_PIPE_SEGS.map(([k]) => ({ segment: k, value_lakh: Math.max(0, parseFloat($('crmPv_' + k).value) || 0), updated_by: by, updated_at: now }));
+  rows.push({ segment: '_use_zoho_amount', value_lakh: $('crmPvZoho').checked ? 1 : 0, updated_by: by, updated_at: now });
+  btn.disabled = true; msg.style.color = 'var(--muted)'; msg.textContent = 'Saving…';
+  try {
+    await sbFetch('crm_segment_values', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(rows) });
+    rows.forEach(x => { if (x.segment === '_use_zoho_amount') crmPipeUseZoho = x.value_lakh !== 0; else crmPipeVals[x.segment] = x.value_lakh; });
+    crmPipeApply(CRM_T.conv.rows); crmRefresh('conv'); $('crmPipeOv').remove(); toast('Pipeline values saved', 'success');
+  } catch (e) { msg.style.color = '#c0392b'; msg.textContent = 'Could not save: ' + e.message + ' (run crm_pipeline.sql first)'; btn.disabled = false; }
+}
+
 async function crmEnsure(k, force) {
   const t = CRM_T[k], wrap = $(t.wrap); if (!wrap) return;
   if (t.loading) return;
@@ -307,7 +422,8 @@ async function crmEnsure(k, force) {
       try { c = await crmLoadAll('get_converted_leads', 'leads', msg); }
       catch (e) { toast('Converted leads need the updated zoho-crm function; showing deals created from leads only.', 'error'); }
       crmConvLeads = c.rows; partial = d.partial || c.partial;
-      t.rows = crmBuildConvRows();
+      await crmPipeLoad();
+      t.rows = crmBuildConvRows(); crmPipeApply(t.rows);
     }
     t.loaded = true;
     if (partial) toast('Loaded part of the list: ' + partial, 'error');
