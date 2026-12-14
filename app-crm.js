@@ -102,7 +102,7 @@ function crmCell(r, f) {
 }
 function crmRowText(r, t) { return r.__q || (r.__q = t.fields.map(f => crmCell(r, f)).join(' ').toLowerCase()); }
 
-function crmRowsFiltered(k) {
+function crmRowsFiltered(k, skipTile) {
   const t = CRM_T[k], q = t.q.trim().toLowerCase();
   const fmap = {}; t.fields.forEach(f => fmap[f.key] = f);
   const cols = Object.entries(t.cols).filter(([, v]) => v && v.trim()).map(([a, b]) => [a, b.trim().toLowerCase()]);
@@ -112,6 +112,7 @@ function crmRowsFiltered(k) {
       const sv = crmSpOf(r);
       if (t.sp === '__blank__' ? sv !== '' : sv !== t.sp) return false;
     }
+    if (!skipTile && t.tile && !t.tile.includes(r._seg)) return false;   // clicked a pipeline tile
     if (q && !crmRowText(r, t).includes(q)) return false;
     if (t.from || t.to) {
       const d = crmDateKey(r[t.df]); if (!d) return false;
@@ -223,9 +224,9 @@ function crmRefresh(k) {
   $(id('pg')).textContent = `Page ${t.page} of ${pages}`;
   $(id('prev')).disabled = t.page <= 1;
   $(id('next')).disabled = t.page >= pages;
-  const active = (t.hasSp && t.sp !== '' ? 1 : 0) + (t.q ? 1 : 0) + (t.from || t.to ? 1 : 0) + Object.values(t.cols).filter(v => v && v.trim()).length;
+  const active = (t.hasSp && t.sp !== '' ? 1 : 0) + (t.q ? 1 : 0) + (t.from || t.to ? 1 : 0) + (t.tile ? 1 : 0) + Object.values(t.cols).filter(v => v && v.trim()).length;
   const clr = $(id('clear')); clr.style.display = active ? '' : 'none'; clr.textContent = `✕ Clear ${active} filter${active > 1 ? 's' : ''}`;
-  if (k === 'conv') crmPipeRender(f);
+  if (k === 'conv') crmPipeRender(crmRowsFiltered('conv', true));
 }
 
 const _crmTimers = {};
@@ -248,7 +249,7 @@ function crmPreset(k, p) {
   crmRefresh(k);
 }
 function crmClearAll(k) {
-  const t = CRM_T[k]; t.q = ''; t.cols = {}; t.from = ''; t.to = ''; t.page = 1; t.sp = '';
+  const t = CRM_T[k]; t.q = ''; t.cols = {}; t.from = ''; t.to = ''; t.page = 1; t.sp = ''; t.tile = null;
   crmBuild(k); crmRefresh(k);
 }
 
@@ -402,12 +403,19 @@ function crmPipeRender(rows) {
   let lost = 0;
   (rows || []).forEach(r => { if (r._lost) { lost++; return; } const a = agg[r._seg]; if (a) { a.n++; a.v += Number(r.Approx_Value) || 0; } });
   const totN = Object.values(agg).reduce((s, a) => s + a.n, 0), totV = Object.values(agg).reduce((s, a) => s + a.v, 0);
-  const card = (l, n, v, hl, sub) => `<div style="flex:1;min-width:150px;background:${hl ? 'rgba(255,72,1,.08)' : 'var(--surface2)'};border:1px solid ${hl ? '#FF4801' : 'var(--border)'};border-radius:10px;padding:10px 14px">
+  const sel = CRM_T.conv.tile ? CRM_PIPE_TILES.findIndex(x => x[1].join() === CRM_T.conv.tile.join()) : -1;
+  const card = (l, n, v, hl, sub, ti) => `<div ${ti != null ? `onclick="crmPipeTile(${ti})" title="Click to show only these accounts"` : 'onclick="crmPipeTile(-1)" title="Click to show all"'} style="cursor:pointer;${ti != null && ti === sel ? 'outline:2px solid #FF4801;' : ''}flex:1;min-width:150px;background:${hl ? 'rgba(255,72,1,.08)' : 'var(--surface2)'};border:1px solid ${hl ? '#FF4801' : 'var(--border)'};border-radius:10px;padding:10px 14px">
     <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em">${l}</div>
     <div style="font-size:20px;font-weight:800;margin:2px 0">${crmFmtLakh(v)}</div><div style="font-size:11px;color:var(--muted)">${n} deal${n === 1 ? '' : 's'}${sub ? ' &nbsp;(' + sub + ')' : ''}</div></div>`;
   const unset = CRM_PIPE_SEGS.some(([k]) => !crmPipeVals[k]);
-  box.innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px">${CRM_PIPE_TILES.map(([l, ks]) => card(l, ks.reduce((a, k) => a + agg[k].n, 0), ks.reduce((a, k) => a + agg[k].v, 0), false, ks.length > 1 ? 'Tier 1: ' + agg[ks[0]].n + ' | Tier 2/3: ' + agg[ks[1]].n : '')).join('')}${card('Approx. pipeline', totN, totV, true)}</div>
-    <div style="font-size:11px;color:var(--muted);margin-bottom:12px">Totals follow the filters below. ${lost ? lost + ' lost deal' + (lost === 1 ? '' : 's') + ' left out. ' : ''}${unset ? '<b style="color:#c0392b">Some segment values are 0: click “Pipeline value” to set them.</b>' : ''}</div>`;
+  box.innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px">${CRM_PIPE_TILES.map(([l, ks], i) => card(l, ks.reduce((a, k) => a + agg[k].n, 0), ks.reduce((a, k) => a + agg[k].v, 0), false, ks.length > 1 ? 'Tier 1: ' + agg[ks[0]].n + ' | Tier 2/3: ' + agg[ks[1]].n : '', i)).join('')}${card('Approx. pipeline', totN, totV, true)}</div>
+    <div style="font-size:11px;color:var(--muted);margin-bottom:12px">Click a tile to list only those accounts below; click it again to show all. Totals follow the other filters. ${lost ? lost + ' lost deal' + (lost === 1 ? '' : 's') + ' left out. ' : ''}${unset ? '<b style="color:#c0392b">Some segment values are 0: click “Pipeline value” to set them.</b>' : ''}</div>`;
+}
+// Click a tile: show only that segment's accounts in the table (click again, or Approx. pipeline, to show all)
+function crmPipeTile(i) {
+  const t = CRM_T.conv, ks = i >= 0 ? CRM_PIPE_TILES[i][1] : null;
+  t.tile = (ks && !(t.tile && t.tile.join() === ks.join())) ? ks : null;
+  t.page = 1; crmRefresh('conv');
 }
 function crmPipeOpen() {
   const can = crmPipeCanEdit();
