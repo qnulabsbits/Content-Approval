@@ -364,7 +364,7 @@ async function saveConvertToProject(){
     for(const p of privs){
       await sendNotification(p.id,'Project Created from Request',(owner||SESSION?.full_name)+' created "'+title+'" from '+(cr.token||crId)+' (due '+formatDate(due)+').','info','projects',projId);
     }
-    toast('Project "'+title+'" created! ✅');
+    toast('Project "'+title+'" created! ');
     logActivity('created','Project from request: '+title);
     closeModal('convertToProjectModal');
     await loadProjects();

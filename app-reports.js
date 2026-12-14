@@ -117,17 +117,17 @@ async function rptLoadLibrary(type) {
           <td>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
               ${files.map(f => `<a href="${esc(f.url)}" target="_blank" class="btn btn-secondary btn-xs" style="text-decoration:none" download>
-                ${f.type === 'pptx' ? '' : f.type === 'docx' ? '📄' : f.type === 'pdf' ? '📋' : '📁'} ${f.type?.toUpperCase() || 'File'}
+                ${f.type === 'pptx' ? '' : f.type === 'docx' ? '' : f.type === 'pdf' ? '' : ''} ${f.type?.toUpperCase() || 'File'}
               </a>`).join('')}
               ${files.length === 0 ? '<span style="font-size:12px;color:var(--muted)">No files yet</span>' : ''}
             </div>
           </td>
           <td>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
-              ${r.kind==='monthly' ? `<button onclick="ceoViewSaved('${r.id}')" class="btn btn-primary btn-xs">View Slides</button><button onclick="ceoOpenForm('${r.id}')" class="btn btn-secondary btn-xs">Edit</button><button onclick="ceoDownloadPptx('${r.id}')" class="btn btn-secondary btn-xs">⬇ PPTX</button>` : ''}
+              ${r.kind==='monthly' ? `<button onclick="ceoViewSaved('${r.id}')" class="btn btn-primary btn-xs">View Slides</button><button onclick="ceoOpenForm('${r.id}')" class="btn btn-secondary btn-xs">Edit</button><button onclick="ceoDownloadPptx('${r.id}')" class="btn btn-secondary btn-xs">PPTX</button>` : ''}
               ${r.kind==='monthly' ? '' : r.kind==='weekly' ? `<button onclick="rptViewWeeklyCompiled('${r.week_start}')" class="btn btn-primary btn-xs">View Slides</button>` : (hasHtml ? `<button onclick="rptOpenHtmlReport('${r.id}')" class="btn btn-primary btn-xs">View Report</button>` : '')}
               ${r.kind==='weekly' || r.kind==='monthly' ? '' : `<button onclick="rptUploadToMonth('${r.id}','${r.month}','${r.year}')" class="btn btn-secondary btn-xs">+ Upload File</button>`}
-              ${files.length > 0 ? `<button onclick="rptDownloadAll('${r.id}')" class="btn btn-secondary btn-xs">⬇ All</button>` : ''}
+              ${files.length > 0 ? `<button onclick="rptDownloadAll('${r.id}')" class="btn btn-secondary btn-xs">All</button>` : ''}
             </div>
           </td>
         </tr>`;
@@ -367,8 +367,8 @@ async function loadWeeklyReports() {
         </div>
       </div>
       <div class="page-actions">
-        ${isAdmin ? `<button onclick="rptEmailSettings()" class="btn btn-secondary btn-sm">✉ Email Settings</button>` : ''}
-        ${isAdmin ? `<button onclick="rptManageTeam()" class="btn btn-secondary btn-sm">⚙ Manage Team</button>` : ''}
+        ${isAdmin ? `<button onclick="rptEmailSettings()" class="btn btn-secondary btn-sm">Email Settings</button>` : ''}
+        ${isAdmin ? `<button onclick="rptManageTeam()" class="btn btn-secondary btn-sm">Manage Team</button>` : ''}
         ${isCMO   ? `<button onclick="rptCompileNow()" class="btn btn-primary btn-sm">Compile & Download PPT</button>` : ''}
       </div>
     </div>
@@ -434,7 +434,7 @@ async function rptLoadWeeklyContent(isAdmin, isCMO, userEmail) {
       <div style="font-size:13px;margin-top:12px">
         <span style="font-weight:600;color:var(--muted)">Showing:</span>
         <span style="font-weight:700">${formatDate(weekStart)} – ${formatDate(getWeekEnd(weekStart))}</span>
-        ${curSelected ? '<span style="color:var(--muted)"> (this week)</span>' : (canEdit ? '<span style="color:var(--muted)"> (still open until the Tuesday compile)</span>' : '<span style="color:var(--muted)"> (closed)</span>')}
+        ${curSelected ? '<span style="color:var(--muted)">(this week)</span>' : (canEdit ? '<span style="color:var(--muted)">(still open until the Tuesday compile)</span>' : '<span style="color:var(--muted)">(closed)</span>')}
       </div>
     </div>`;
 
@@ -463,7 +463,7 @@ async function rptLoadWeeklyContent(isAdmin, isCMO, userEmail) {
       <div class="card">
         <div style="font-size:14px;font-weight:700;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between">
           <span>Team Submissions — Week of ${formatDate(weekStart)}</span>
-          <button onclick="rptCompileNow()" class="btn btn-primary btn-sm"> Compile PPT</button>
+          <button onclick="rptCompileNow()" class="btn btn-primary btn-sm">Compile PPT</button>
         </div>
         <table class="table">
           <thead><tr><th>Team Member</th><th>Status</th><th>Work Done</th><th>KPI / Impact</th><th>Next Week Plan</th><th>Submitted</th></tr></thead>
@@ -719,7 +719,7 @@ function rptSubmissionForm(weekStart, userEmail) {
     <!-- Box 2: Plans for next week -->
     <div>
       <div class="field-label">2. What will you be working on next week
-        <span style="font-size:11px;font-weight:400;color:var(--muted)"> — leave blank to carry forward In Progress tasks</span>
+        <span style="font-size:11px;font-weight:400;color:var(--muted)">— leave blank to carry forward In Progress tasks</span>
       </div>
       <textarea id="wk_plans" class="field-textarea" rows="3"
         placeholder="Describe your plans for next week. If blank, all In Progress tasks above will be carried forward automatically."></textarea>
@@ -991,7 +991,7 @@ async function rptGenerateWeeklyPPT(subs, members, weekStart) {
         <div class="qnu-band-title">Weekly Marketing Report &middot; ${rptEsc(weekLabel)}</div>
       </div>
       <div class="qnu-headline">
-        <span class="qnu-ink">${rptEsc(memberName)}</span><span class="qnu-orange"> &mdash; Weekly Update</span>
+        <span class="qnu-ink">${rptEsc(memberName)}</span><span class="qnu-orange">&mdash; Weekly Update</span>
       </div>
       <div class="qnu-cards">
         <div class="qnu-card qnu-card-wide">
@@ -2144,8 +2144,8 @@ function ceoOpenForm(id) {
       </div>
       <div class="page-actions">
         <button onclick="ceoLoadExample()" class="btn btn-secondary btn-sm">Load November example</button>
-        <button onclick="ceoPreview()" class="btn btn-secondary btn-sm">👁 Preview slides</button>
-        <button onclick="ceoDownloadPptx()" class="btn btn-secondary btn-sm">⬇ PowerPoint</button>
+        <button onclick="ceoPreview()" class="btn btn-secondary btn-sm">Preview slides</button>
+        <button onclick="ceoDownloadPptx()" class="btn btn-secondary btn-sm">PowerPoint</button>
         <button onclick="ceoSave()" class="btn btn-primary btn-sm">Save report</button>
       </div>
     </div>
@@ -2186,8 +2186,8 @@ function ceoOpenForm(id) {
         ${ceoCols3('next.cols')}`)}
       ${ceoSec('7', 'Closing slide', '', ceoIn('closing', 'Text'))}
       <div style="display:flex;gap:8px;margin-bottom:40px">
-        <button onclick="ceoPreview()" class="btn btn-secondary">👁 Preview slides</button>
-        <button onclick="ceoDownloadPptx()" class="btn btn-secondary">⬇ PowerPoint</button>
+        <button onclick="ceoPreview()" class="btn btn-secondary">Preview slides</button>
+        <button onclick="ceoDownloadPptx()" class="btn btn-secondary">PowerPoint</button>
         <button onclick="ceoSave()" class="btn btn-primary">Save report</button>
       </div>
     </div>`;
@@ -2382,7 +2382,7 @@ async function loadDailyBriefs() {
       </div>
       <div class="page-actions">
         <input id="dbSearch" class="input" placeholder="Search briefs…" oninput="dbRender()" style="width:200px"/>
-        ${dbCanEdit() ? `<button onclick="dbRecipients()" class="btn btn-secondary btn-sm">✉ Recipients</button><button onclick="dbLogOpen()" class="btn btn-secondary btn-sm">Activity log</button><button onclick="dbSendNow()" class="btn btn-secondary btn-sm">Send now</button>` : ''}
+        ${dbCanEdit() ? `<button onclick="dbRecipients()" class="btn btn-secondary btn-sm">Recipients</button><button onclick="dbLogOpen()" class="btn btn-secondary btn-sm">Activity log</button><button onclick="dbSendNow()" class="btn btn-secondary btn-sm">Send now</button>` : ''}
         <button onclick="dbOpenForm()" class="btn btn-primary btn-sm">＋ Add brief</button>
       </div>
     </div>

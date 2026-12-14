@@ -232,7 +232,7 @@ function contentRenderTable() {
     posted:r=>!!r.posted_to_webflow,ready:r=>r.cmo_approved&&!r.posted_to_webflow
   };
   const rows=contentFilter==='all'?contentRows:contentRows.filter(filterMap[contentFilter]||Boolean);
-  if (!rows.length){c.innerHTML='<div class="empty-state"><div class="empty-icon">📄</div><div class="empty-title">Nothing here yet</div><div class="empty-sub">No content matches this filter.</div></div>';return;}
+  if (!rows.length){c.innerHTML='<div class="empty-state"><div class="empty-icon"></div><div class="empty-title">Nothing here yet</div><div class="empty-sub">No content matches this filter.</div></div>';return;}
   const status=r=>contentGetStatus(r);
   const infoForRemind=s=>CONTENT_REMIND[s];
   const isAdminView=SESSION?.role==='admin';
@@ -714,7 +714,7 @@ async function contentOpenModal(id) {
     if (hasRevision && isWriter) {
       revNotice.style.display = 'block';
       revNotice.innerHTML = `<div style="background:#FEF3C7;border:2px solid #FCD34D;border-radius:10px;padding:14px 16px;margin-bottom:16px">
-        <div style="font-size:13px;font-weight:700;color:#92400E;margin-bottom:4px">⚠️ Revision Requested by SEO</div>
+        <div style="font-size:13px;font-weight:700;color:#92400E;margin-bottom:4px"> Revision Requested by SEO</div>
         <div style="font-size:12px;color:#78350F">SEO has left ${reviewComments.filter(c=>c.status==='open').length} comment(s) on this content. 
         Review each highlighted section, make corrections, and re-submit when done.</div>
       </div>`;

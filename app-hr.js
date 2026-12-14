@@ -452,7 +452,7 @@ function hrStatusBadge(s) {
     'live':         { label:'● Live',        color:'#059669', bg:'#D1FAE5' },
     'draft':        { label:'◉ Draft',       color:'#D97706', bg:'#FEF3C7' },
     'unpublished':  { label:'↓ Unpublished', color:'#6B7280', bg:'#F3F4F6' },
-    'draft-local':  { label:'✎ Not Posted',  color:'#3B82F6', bg:'#EFF6FF' },
+    'draft-local':  { label:' Not Posted',  color:'#3B82F6', bg:'#EFF6FF' },
   };
   const st = map[s] || map['draft-local'];
   return `<span style="background:${st.bg};color:${st.color};border:1px solid ${st.color}44;border-radius:12px;padding:3px 10px;font-size:11px;font-weight:700">${st.label}</span>`;
@@ -471,14 +471,14 @@ function renderHRTable() {
   const rows = hrFilter==='all' ? hrPosts : hrPosts.filter(filterMap[hrFilter]||Boolean);
 
   if (!rows.length) {
-    c.innerHTML='<div class="empty-state"><div class="empty-icon">💼</div><div class="empty-title">No job postings yet</div><div class="empty-sub">Click "+ New Job Posting" to create one.</div></div>';
+    c.innerHTML='<div class="empty-state"><div class="empty-icon"></div><div class="empty-title">No job postings yet</div><div class="empty-sub">Click "+ New Job Posting" to create one.</div></div>';
     return;
   }
 
   const multiOn = window._hrMultiSelect === true;
   let h=`<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
     <button onclick="hrToggleMultiSelect()" class="btn btn-secondary btn-sm" id="hrMultiSelectBtn">
-      ${multiOn ? '✕ Exit Multi-Select' : '☑ Multi Select'}
+      ${multiOn ? '✕ Exit Multi-Select' : ' Multi Select'}
     </button>
     <button onclick="hrSyncFromWebflow(true)" class="btn btn-secondary btn-sm" title="Pull live/draft status from Webflow">⟳ Sync with Webflow</button>
     ${multiOn ? `
@@ -509,7 +509,7 @@ function renderHRTable() {
       <td style="font-size:12px;color:var(--muted)">${formatDate(p.posted_date||p.created_at)}</td>
       <td>${hrStatusBadge(st)}</td>
       <td><button onclick="hrViewApplications('${p.id}',event)" class="btn btn-secondary btn-xs"${appCount?'':' style="color:var(--muted)"'}>
-        ${appCount?'📋 '+appCount+' application'+(appCount!==1?'s':'') : '0 applications'}
+        ${appCount?' '+appCount+' application'+(appCount!==1?'s':'') : '0 applications'}
       </button></td>
       <td><div style="display:flex;gap:6px">
         <button onclick="openHRModal('${p.id}',event)" class="btn btn-primary btn-xs">Edit & Post</button>
@@ -548,11 +548,11 @@ async function hrViewApplications(jobId, e) {
           <div style="font-size:12px;color:var(--muted)">${apps.length} application(s) received</div>
         </div>
       </div>
-      <button onclick="hrExportApplications('${esc(post.title)}')" class="btn btn-secondary btn-sm">📊 Export Excel</button>
+      <button onclick="hrExportApplications('${esc(post.title)}')" class="btn btn-secondary btn-sm">Export Excel</button>
     </div>
     <div style="flex:1;overflow-y:auto;padding:20px 24px">
       ${ (function(){
-        if(!apps.length) return '<div class="empty-state"><div class="empty-icon">📋</div><div class="empty-title">No applications yet</div><div class="empty-sub">Applications submitted via the careers page will appear here.</div></div>';
+        if(!apps.length) return '<div class="empty-state"><div class="empty-icon"></div><div class="empty-title">No applications yet</div><div class="empty-sub">Applications submitted via the careers page will appear here.</div></div>';
         return '<table><thead><tr><th>#</th><th>Name</th><th>Email</th><th>Phone</th><th>Location</th><th>Notice</th><th>Current CTC</th><th>Expected CTC</th><th>LinkedIn</th><th>Applied</th><th>Resume</th></tr></thead><tbody>'
           + apps.map((a,i)=>'<tr>'
             +'<td class="td-num">'+(i+1)+'</td>'

@@ -99,7 +99,7 @@ function renderEmailTemplates() {
   wrap.innerHTML = `
     <!-- Template 1: User thank you email -->
     <div class="card card-pad" style="margin-bottom:20px">
-      <div class="card-title" style="margin-bottom:4px">📧 User Thank You Email</div>
+      <div class="card-title" style="margin-bottom:4px"> User Thank You Email</div>
       <div style="font-size:12px;color:var(--muted);margin-bottom:16px">Sent to the person who downloads the whitepaper. Use variables: <code>{{full_name}}</code> <code>{{whitepaper_title}}</code> <code>{{pdf_url}}</code> <code>{{company}}</code></div>
       <div class="field-grid">
         <div class="field-group full">
@@ -116,7 +116,7 @@ function renderEmailTemplates() {
 
     <!-- Template 2: Internal notification -->
     <div class="card card-pad">
-      <div class="card-title" style="margin-bottom:4px">📬 Internal Notification Email</div>
+      <div class="card-title" style="margin-bottom:4px"> Internal Notification Email</div>
       <div style="font-size:12px;color:var(--muted);margin-bottom:16px">Sent to your team when someone downloads a whitepaper. Variables: <code>{{full_name}}</code> <code>{{email}}</code> <code>{{company}}</code> <code>{{designation}}</code> <code>{{phone}}</code> <code>{{how_heard}}</code> <code>{{whitepaper_title}}</code></div>
       <div class="field-grid">
         <div class="field-group full">

@@ -199,7 +199,7 @@ hr.div{border:none;border-top:1.5px solid var(--border);margin:16px 0}
       <div class="char-counter" id="cc_title">0 / 80</div>
       <div class="err-inline" id="e_title">Required</div>
     </div>
-    <div id="dupWarn" class="warn-box"><span>⚠</span><span id="dupWarnText"></span></div>
+    <div id="dupWarn" class="warn-box"><span></span><span id="dupWarnText"></span></div>
     <div class="field">
       <label class="fl">Deliverable Type <span class="req">*</span></label>
       <select id="f_deliv_type" onchange="onDelivTypeChange(this.value)">
@@ -305,7 +305,7 @@ hr.div{border:none;border-top:1.5px solid var(--border);margin:16px 0}
       <div class="field"><label class="fl">Start Date</label><input id="f_start" type="date" oninput="validateDates()"/></div>
       <div class="field"><label class="fl">End Date (Deadline) <span class="req">*</span></label><input id="f_end" type="date" oninput="validateDates()"/><div class="err-inline" id="e_end">Required — and must not be before start date</div></div>
     </div>
-    <div id="rushBadge" class="rush-badge">⚡ Rush request — below minimum lead time for this deliverable type. Marketing team will be notified.</div>
+    <div id="rushBadge" class="rush-badge"> Rush request — below minimum lead time for this deliverable type. Marketing team will be notified.</div>
     <div class="field">
       <label class="fl">Deadline Type</label>
       <div class="radio-row">
@@ -343,7 +343,7 @@ hr.div{border:none;border-top:1.5px solid var(--border);margin:16px 0}
     </div>
     <div class="err-inline" id="e_priority" style="margin-top:8px">Please select a priority</div>
     <div id="p1WarnBox" class="warn-box" style="margin-top:10px">
-      <span>⚠</span>
+      <span></span>
       <span id="p1WarnText">P1 requires CMO/Admin approval. Your request will be held until approved. Max 4 P1s allowed in the queue at a time.</span>
     </div>
     <div class="conditional" id="p1JustifyWrap" style="margin-top:12px">
@@ -360,7 +360,7 @@ hr.div{border:none;border-top:1.5px solid var(--border);margin:16px 0}
     <div class="field">
       <label class="fl">Attachment</label>
       <label class="attach-area" for="f_file">
-        <div style="font-size:28px;margin-bottom:6px">📎</div>
+        <div style="font-size:28px;margin-bottom:6px"></div>
         <div style="font-size:13px;font-weight:600;color:var(--text)">Click to attach a file</div>
         <div style="font-size:11px;color:var(--muted);margin-top:3px">PDF, Word, PPT, images or ZIP · Max 10 MB</div>
         <input type="file" id="f_file" accept=".pdf,.doc,.docx,.ppt,.pptx,.jpg,.jpeg,.png,.zip" onchange="onFileSelect(this)"/>
@@ -374,7 +374,7 @@ hr.div{border:none;border-top:1.5px solid var(--border);margin:16px 0}
         <label class="radio-btn" onclick="toggleRadio('confidential','Yes',this)"><input type="radio" name="confidential" value="Yes"/>Yes</label>
         <label class="radio-btn" onclick="toggleRadio('confidential','No',this)"><input type="radio" name="confidential" value="No"/>No</label>
       </div>
-      <div id="confNote" style="display:none;margin-top:6px;font-size:11px;color:var(--red);font-weight:600">⚠ Covers customer names, NDA material or pricing. Marketing team will handle with restricted access.</div>
+      <div id="confNote" style="display:none;margin-top:6px;font-size:11px;color:var(--red);font-weight:600"> Covers customer names, NDA material or pricing. Marketing team will handle with restricted access.</div>
     </div>
     <div class="field"><label class="fl">Other Comments</label><textarea id="f_comments" placeholder="Anything else the marketing team should know..." style="min-height:60px"></textarea></div>
   </div>
@@ -427,7 +427,7 @@ hr.div{border:none;border-top:1.5px solid var(--border);margin:16px 0}
 
   <!-- Submit -->
   <div class="card" style="padding:20px 24px">
-    <div id="submitErrBox" class="warn-box" style="margin-bottom:12px"><span>⚠</span><span id="submitErrText"></span></div>
+    <div id="submitErrBox" class="warn-box" style="margin-bottom:12px"><span></span><span id="submitErrText"></span></div>
     <button class="btn-submit" id="submitBtn" onclick="submitForm()">Submit Request</button>
     <p style="font-size:11px;color:var(--muted);text-align:center;margin-top:10px">You will receive a token number after submission. Use it to track your request status below.</p>
   </div>
@@ -438,7 +438,7 @@ hr.div{border:none;border-top:1.5px solid var(--border);margin:16px 0}
   <div id="successCard" style="display:none">
     <div class="card">
       <div class="success-wrap">
-        <div style="font-size:48px;margin-bottom:14px">✅</div>
+        <div style="font-size:48px;margin-bottom:14px"></div>
         <div style="font-size:20px;font-weight:800;margin-bottom:6px" id="successTitle">Request Submitted!</div>
         <div style="font-size:13px;color:var(--muted);margin-bottom:20px" id="successMsg">Your request has been sent to the QNu Labs marketing team for triage.</div>
         <div style="background:var(--surface2);border:2px dashed var(--accent);border-radius:12px;padding:20px;margin-bottom:20px;display:inline-block;min-width:280px">
@@ -621,7 +621,7 @@ async function checkP1Count(){
     const pt=document.getElementById('p1WarnText');
     if(pt){
       if(count>=4){
-        pt.textContent='⚠ There are already '+count+' P1 requests in the queue (max 4). CMO/Admin will review whether this can be P1 or should be downgraded.';
+        pt.textContent=' There are already '+count+' P1 requests in the queue (max 4). CMO/Admin will review whether this can be P1 or should be downgraded.';
         if(pw) pw.style.borderColor='#DC2626';
       } else {
         pt.textContent='P1 requires CMO/Admin approval before work begins. '+count+' of 4 P1 slots currently used.';
@@ -660,7 +660,7 @@ function onFileSelect(input){
   if(!f){selectedFile=null;if(nm)nm.textContent='';return;}
   if(f.size>10*1024*1024){alert('File too large (max 10 MB)');input.value='';selectedFile=null;if(nm)nm.textContent='';return;}
   selectedFile=f;
-  if(nm) nm.textContent='📎 '+f.name+' ('+(f.size/1024).toFixed(0)+' KB)';
+  if(nm) nm.textContent=' '+f.name+' ('+(f.size/1024).toFixed(0)+' KB)';
 }
 
 function g(id){return(document.getElementById(id)?.value||'').trim();}

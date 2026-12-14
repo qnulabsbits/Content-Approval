@@ -59,7 +59,7 @@ function renderLeavesPage() {
   // Table
   const tb = $('leavesTable'); if (!tb) return;
   if (!filtered.length) {
-    tb.innerHTML = '<div class="empty-state"><div class="empty-icon">🗓</div><div class="empty-title">No leave requests</div><div class="empty-sub">No requests match this filter.</div></div>';
+    tb.innerHTML = '<div class="empty-state"><div class="empty-icon"></div><div class="empty-title">No leave requests</div><div class="empty-sub">No requests match this filter.</div></div>';
     return;
   }
   let h = '<table><thead><tr>';
@@ -306,7 +306,7 @@ function leavesToggleTeam() {
   leavesTeamMode = !leavesTeamMode;
   const btn = $('lvTeamBtn');
   if (btn) {
-    btn.textContent = leavesTeamMode ? '👤 My Calendar' : '👥 Team Calendar';
+    btn.textContent = leavesTeamMode ? ' My Calendar' : ' Team Calendar';
     btn.style.background = leavesTeamMode ? 'var(--accent)' : 'var(--surface)';
     btn.style.color = leavesTeamMode ? '#fff' : 'var(--text)';
   }

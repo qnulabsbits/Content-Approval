@@ -184,13 +184,13 @@ function crmBuild(k) {
     <button class="btn btn-secondary btn-sm" onclick="crmPreset('${k}','last')">Last month</button>
     <button class="btn btn-secondary btn-sm" onclick="crmPreset('${k}','30')">Last 30 days</button>
     <button id="${id('clear')}" class="btn btn-secondary btn-sm" style="color:#DC2626;display:none" onclick="crmClearAll('${k}')">✕ Clear filters</button>
-    ${k === 'conv' ? '<button class="btn btn-primary btn-sm" onclick="crmPipeOpen()">💰 Pipeline value</button>' : ''}
+    ${k === 'conv' ? '<button class="btn btn-primary btn-sm" onclick="crmPipeOpen()">Pipeline value</button>' : ''}
   </div>
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px">
     <div id="${id('count')}" style="font-size:12px;color:var(--muted)"></div>
     <div style="display:flex;gap:8px;align-items:center">
       <select class="field-select" onchange="crmSetPer('${k}',this.value)" style="font-size:12px;width:auto;padding:6px 10px">${[25, 50, 100, 200].map(n => `<option value="${n}"${t.per === n ? ' selected' : ''}>${n} per page</option>`).join('')}</select>
-      <button onclick="${t.export}()" class="btn btn-secondary btn-sm">📊 Export</button>
+      <button onclick="${t.export}()" class="btn btn-secondary btn-sm">Export</button>
       <button id="${id('prev')}" onclick="crmGo('${k}',-1)" class="btn btn-secondary btn-sm">◀</button>
       <span id="${id('pg')}" style="font-size:12px;color:var(--muted);min-width:80px;text-align:center"></span>
       <button id="${id('next')}" onclick="crmGo('${k}',1)" class="btn btn-secondary btn-sm">▶</button>
@@ -299,12 +299,14 @@ function crmBuildConvRows() {
 /* ═══ Pipeline value (Converted tab): segment guess, editable approximate values, totals ═══
    Tables: crm_segment_values (value per segment, in ₹ Lakh) and crm_deal_overrides (per-deal segment / value).
    Run crm_pipeline.sql first. */
-const CRM_PIPE_SEGS = [['academy', 'Academy'], ['tier1', 'Tier 1 University'], ['enterprise', 'Enterprise'], ['bfsi', 'Banks / BFSI']];
+const CRM_PIPE_SEGS = [['academy', 'Academy'], ['tier1', 'Tier 1 University'], ['enterprise', 'Enterprise'], ['bfsi', 'Banks / BFSI'], ['defence', 'Defence'], ['psu', 'Govt PSU']];
 const CRM_PIPE_LABEL = Object.fromEntries(CRM_PIPE_SEGS);
 const CRM_RE_EDU = /\b(universit(?:y|ies)|univ|vishwavidyalaya|vidyapeeth|vidyalaya|institutes?|institution|colleges?|schools?|academy|academies|polytechnic|campus|education(?:al)?|edu|iit[a-z]{0,2}|iiit[a-z]{0,2}|iim[a-z]{0,2}|iiser|iisc|nit|nits)\b/i;
 const CRM_RE_T1 = /\b(iit[a-z]{0,2}|iisc|iim[a-z]{0,2}|iiser|nit|nits|aiims|jnu|bhu|bits(?:[- ]pilani)?|jadavpur|tifr|iiit[- ]?(?:h|hyderabad|delhi|bangalore|allahabad)|indian institute of (?:science|technology|management)|national institute of technology|birla institute of technology and science|jawaharlal nehru university|(?:university of delhi|delhi university)|banaras hindu|indian statistical institute|tata institute of fundamental research)\b/i;
+const CRM_RE_DEF = /\b(defen[cs]e|army|navy|naval|air ?force|armed forces|military|drdo|hal|bel|beml|bdl|midhani|ordnance|mazagon|grse|garden reach|cochin shipyard|goa shipyard|hindustan aeronautics|bharat electronics|bharat dynamics|crpf|bsf|cisf|itbp|ssb|nsg|paramilitary|cantonment|coast guard|isro|dgqa|dgaqa)\b/i;
+const CRM_RE_PSU = /\b(psu|psus|public sector|govt enterprise|government enterprise|navratna|maharatna|miniratna|ongc|ntpc|bhel|sail|gail|iocl|indian oil|bpcl|hpcl|coal india|nhpc|sjvn|power grid|powergrid|bsnl|mtnl|railtel|irctc|ircon|rites|concor|railways?|nmdc|nalco|mecon|ecil|electronics corporation of india|iti limited|hmt|bharat sanchar|nic|c-?dac|power finance|rural electrification|repco|nbcc|hudco|airports authority|port trust|oil india|engineers india|balmer lawrie|national fertili[sz]ers|rcf|nfl|mmtc|stc|pawan hans|air india)\b/i;
 const CRM_RE_BFSI = /\b(banks?|banking|bfsi|finance|financial|finserv|nbfc|insurance|assurance|securities|mutual fund|microfinance|credit|co-?operative|sahakari|nabard|sidbi|npci|rbi|idrbt|hdfc|icici|sbi|kotak|idfc|indusind|pnb|canara|bandhan|rbl)\b/i;
-let crmPipeVals = { academy: 0, tier1: 0, enterprise: 0, bfsi: 0 }, crmPipeUseZoho = true, crmPipeOv = {}, crmPipeReady = false;
+let crmPipeVals = { academy: 0, tier1: 0, enterprise: 0, bfsi: 0, defence: 0, psu: 0 }, crmPipeUseZoho = true, crmPipeOv = {}, crmPipeReady = false;
 
 // Guess the segment from the account / company name (and a .edu / .ac.in e-mail). Education: Tier 1 list = Tier 1 University, otherwise Academy.
 function crmPipeGuess(r) {
@@ -312,6 +314,8 @@ function crmPipeGuess(r) {
   const mail = String(r.Email || r._lead?.Email || '').toLowerCase().split('@')[1] || '';
   const edu = CRM_RE_EDU.test(text) || /(^|\.)(edu|ac)(\.[a-z]{2})?$/.test(mail) || /\.(edu|ac)\.[a-z]{2}$/.test(mail);
   if (edu) return CRM_RE_T1.test(text + ' ' + mail.replace(/[.\-]/g, ' ')) ? 'tier1' : 'academy';
+  if (CRM_RE_DEF.test(text)) return 'defence';
+  if (CRM_RE_PSU.test(text)) return 'psu';
   if (CRM_RE_BFSI.test(text)) return 'bfsi';
   return 'enterprise';
 }
@@ -385,7 +389,7 @@ function crmPipeOpen() {
       ${CRM_PIPE_SEGS.map(([k, l]) => `<label style="display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px;font-weight:600;margin-bottom:10px">${l}<span><input id="crmPv_${k}" type="number" min="0" step="0.01" class="field-input" style="width:130px;text-align:right" value="${crmPipeVals[k] || ''}" placeholder="0" ${can ? '' : 'disabled'}> <span style="font-size:11px;color:var(--muted)">₹ Lakh</span></span></label>`).join('')}
       <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin:12px 0 4px"><input id="crmPvZoho" type="checkbox" ${crmPipeUseZoho ? 'checked' : ''} ${can ? '' : 'disabled'}> Use the Zoho deal amount where a deal already has one</label>
       <div style="font-size:11px;color:var(--muted);line-height:1.6;margin-top:10px;border-top:1px solid var(--border);padding-top:10px">
-        <b>How accounts are sorted:</b> names with University, Institute, College, School, Academy and similar (or a .edu / .ac.in e-mail) are education accounts. Known Tier 1 names (IIT, IISc, IIM, NIT, BITS, AIIMS, JNU, Delhi University and similar) become <b>Tier 1 University</b>; all other education accounts become <b>Academy</b> (Tier 2 and Tier 3). Bank, Finance, Insurance, NBFC and similar become <b>Banks / BFSI</b>. Everything else is <b>Enterprise</b>.<br>
+        <b>How accounts are sorted:</b> names with University, Institute, College, School, Academy and similar (or a .edu / .ac.in e-mail) are education accounts. Known Tier 1 names (IIT, IISc, IIM, NIT, BITS, AIIMS, JNU, Delhi University and similar) become <b>Tier 1 University</b>; all other education accounts become <b>Academy</b> (Tier 2 and Tier 3). Army, Navy, Air Force, DRDO, HAL, BEL, ordnance and similar become <b>Defence</b>. Government companies (PSU, ONGC, NTPC, BHEL, SAIL, Indian Oil, BSNL, Railways and similar) become <b>Govt PSU</b>. Bank, Finance, Insurance, NBFC and similar become <b>Banks / BFSI</b>. Everything else is <b>Enterprise</b>.<br>
         Wrong guess? Change the Segment or the value on any row in the table. Deals with a lost stage are not counted.</div>
       ${can ? '' : '<div style="font-size:12px;color:#c0392b;margin-top:8px">Only Admin and CMO can change these values.</div>'}
       <div id="crmPvMsg" style="font-size:12px;margin-top:8px"></div>
@@ -591,7 +595,7 @@ async function crmLoadAnalytics() {
 function renderWPAnalytics() {
   const wrap = $('crmAnalyticsPane'); if (!wrap) return;
   if (!wpDownloads.length) {
-    wrap.innerHTML = '<div class="empty-state"><div class="empty-icon">📊</div><div class="empty-title">No downloads yet</div><div class="empty-sub">Downloads will appear here once users submit the whitepaper form.</div></div>';
+    wrap.innerHTML = '<div class="empty-state"><div class="empty-icon"></div><div class="empty-title">No downloads yet</div><div class="empty-sub">Downloads will appear here once users submit the whitepaper form.</div></div>';
     return;
   }
   // Group by whitepaper title
@@ -603,7 +607,7 @@ function renderWPAnalytics() {
   });
   const sorted = Object.entries(grouped).sort((a,b) => b[1].length - a[1].length);
   let h = `<div style="display:flex;justify-content:flex-end;margin-bottom:12px">
-    <button onclick="wpExportAllExcel()" class="btn btn-secondary btn-sm">📊 Export All to Excel</button>
+    <button onclick="wpExportAllExcel()" class="btn btn-secondary btn-sm">Export All to Excel</button>
   </div>`;
   sorted.forEach(([title, dls]) => {
     const isOpen = wpAnalyticsExpanded === title;
@@ -635,7 +639,7 @@ function renderWPAnalytics() {
         </tr>`).join('')}
         </tbody></table>
         <div style="padding:8px 16px">
-          <button onclick="wpExportTitleExcel('${esc(title).replace(/'/g,"\\'")}',event)" class="btn btn-secondary btn-xs">📊 Export this whitepaper</button>
+          <button onclick="wpExportTitleExcel('${esc(title).replace(/'/g,"\\'")}',event)" class="btn btn-secondary btn-xs">Export this whitepaper</button>
         </div>
       </div>` : ''}
     </div>`;
@@ -710,13 +714,13 @@ function renderBusinessCards() {
   let h = `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:8px">
     <div style="font-size:13px;color:var(--muted)">${bizCards.length} card(s) scanned</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button onclick="luxOpen()" class="btn btn-secondary btn-sm">📥 Import leads from Excel</button>
-      <button onclick="bizCardsExportExcel()" class="btn btn-secondary btn-sm">📊 Export Excel</button>
+      <button onclick="luxOpen()" class="btn btn-secondary btn-sm">Import leads from Excel</button>
+      <button onclick="bizCardsExportExcel()" class="btn btn-secondary btn-sm">Export Excel</button>
       <button onclick="bizStartScan()" class="btn btn-primary btn-sm">+ Add Cards</button>
     </div>
   </div>`;
   if (!bizCards.length) {
-    h += '<div class="empty-state"><div class="empty-icon">📇</div><div class="empty-title">No cards scanned yet</div><div class="empty-sub">Click "Add Cards" to scan or upload business cards.</div></div>';
+    h += '<div class="empty-state"><div class="empty-icon"></div><div class="empty-title">No cards scanned yet</div><div class="empty-sub">Click "Add Cards" to scan or upload business cards.</div></div>';
   } else {
     h += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px">';
     bizCards.forEach(c => {
@@ -724,7 +728,7 @@ function renderBusinessCards() {
       h += `<div style="background:var(--surface);border:1.5px solid var(--border);border-radius:12px;padding:14px;cursor:pointer" onclick="bizShowCard(${c.id})">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
           <span style="font-size:10px;font-weight:700;color:${statusColor};background:${statusColor}22;border:1px solid ${statusColor}44;border-radius:10px;padding:2px 8px;text-transform:uppercase">${c.crm_status||'pending'}</span>
-          ${c.event_name?`<span style="font-size:10px;color:var(--muted);font-style:italic">📍${esc(c.event_name)}</span>`:''}
+          ${c.event_name?`<span style="font-size:10px;color:var(--muted);font-style:italic">${esc(c.event_name)}</span>`:''}
         </div>
         <div style="font-size:14px;font-weight:700;margin-bottom:2px">${esc(c.full_name||'Unknown')}</div>
         <div style="font-size:12px;color:var(--accent);font-weight:600">${esc(c.designation||'')}</div>
@@ -751,7 +755,7 @@ function bizStartScan() {
     <div style="padding:20px 24px">
       <!-- Event name question -->
       <div style="background:#EFF6FF;border:1.5px solid #BFDBFE;border-radius:10px;padding:14px;margin-bottom:16px">
-        <div style="font-size:13px;font-weight:700;color:#1D4ED8;margin-bottom:8px">📍 Are these cards from an event?</div>
+        <div style="font-size:13px;font-weight:700;color:#1D4ED8;margin-bottom:8px"> Are these cards from an event?</div>
         <div style="display:flex;gap:8px;margin-bottom:8px">
           <button onclick="bizEventYes()" id="bizEvtYesBtn" class="btn btn-secondary btn-sm">Yes, from an event</button>
           <button onclick="bizEventNo()" id="bizEvtNoBtn" class="btn btn-secondary btn-sm">No, general scan</button>
@@ -763,17 +767,17 @@ function bizStartScan() {
       <!-- Upload options -->
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">
         <div onclick="bizTriggerCamera()" style="border:2px dashed var(--border);border-radius:10px;padding:20px 10px;text-align:center;cursor:pointer;transition:all 0.15s" onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'">
-          <div style="font-size:28px;margin-bottom:6px">📷</div>
+          <div style="font-size:28px;margin-bottom:6px"></div>
           <div style="font-size:12px;font-weight:700">Take Photo</div>
           <div style="font-size:10px;color:var(--muted)">Use camera</div>
         </div>
         <div onclick="bizTriggerUpload()" style="border:2px dashed var(--border);border-radius:10px;padding:20px 10px;text-align:center;cursor:pointer;transition:all 0.15s" onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'">
-          <div style="font-size:28px;margin-bottom:6px">📸</div>
+          <div style="font-size:28px;margin-bottom:6px"></div>
           <div style="font-size:12px;font-weight:700">Upload Photo</div>
           <div style="font-size:10px;color:var(--muted)">From gallery</div>
         </div>
         <div onclick="bizTriggerExcel()" style="border:2px dashed var(--border);border-radius:10px;padding:20px 10px;text-align:center;cursor:pointer;transition:all 0.15s" onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'">
-          <div style="font-size:28px;margin-bottom:6px">📊</div>
+          <div style="font-size:28px;margin-bottom:6px"></div>
           <div style="font-size:12px;font-weight:700">Excel Import</div>
           <div style="font-size:10px;color:var(--muted)">Bulk upload</div>
         </div>
@@ -832,7 +836,7 @@ async function bizProcessImage(input) {
   const procOverlay = document.createElement('div');
   procOverlay.id = 'bizProcOverlay';
   procOverlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff';
-  procOverlay.innerHTML = `<div style="font-size:40px;margin-bottom:16px">🔍</div>
+  procOverlay.innerHTML = `<div style="font-size:40px;margin-bottom:16px"></div>
     <div style="font-size:16px;font-weight:700;margin-bottom:8px">Reading business card...</div>
     <div id="bizOCRProgress" style="font-size:12px;opacity:0.7">Starting OCR engine...</div>`;
   document.body.appendChild(procOverlay);
@@ -909,7 +913,7 @@ function bizShowReviewForm(fields, imgUrl, eventName) {
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:0">
       <div style="padding:16px 20px;border-right:1px solid var(--border)">
         <img src="${imgUrl}" style="width:100%;border-radius:8px;max-height:200px;object-fit:contain;background:#f5f5f5"/>
-        ${eventName?`<div style="margin-top:10px;font-size:12px;color:var(--accent);font-weight:600">📍 Event: ${esc(eventName)}</div>`:''}
+        ${eventName?`<div style="margin-top:10px;font-size:12px;color:var(--accent);font-weight:600"> Event: ${esc(eventName)}</div>`:''}
       </div>
       <div style="padding:16px 20px">
         <div style="font-size:11px;color:var(--muted);margin-bottom:10px">Review and correct if needed:</div>
@@ -921,7 +925,7 @@ function bizShowReviewForm(fields, imgUrl, eventName) {
     </div>
     <div style="padding:14px 24px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:10px">
       <button onclick="this.closest('[style*=fixed]').remove()" class="btn btn-secondary">Discard</button>
-      <button onclick="bizSaveCard(this,'${esc(eventName)}','${imgUrl}')" class="btn btn-primary">💾 Save & Add to CRM</button>
+      <button onclick="bizSaveCard(this,'${esc(eventName)}','${imgUrl}')" class="btn btn-primary">Save & Add to CRM</button>
     </div>
   </div>`;
   document.body.appendChild(overlay);
@@ -1187,7 +1191,7 @@ function anxRender(src, cfg, daily, tops, last) {
       </div></div>`;
   if (!daily.length) {
     const why = last && last.message ? esc(last.message) : 'No data has been pulled yet.';
-    box.innerHTML = `<div class="card card-pad">${head}<div class="empty-state"><div class="empty-icon">📊</div><div class="empty-title">No ${esc(cfg.title)} data yet</div>
+    box.innerHTML = `<div class="card card-pad">${head}<div class="empty-state"><div class="empty-icon"></div><div class="empty-title">No ${esc(cfg.title)} data yet</div>
       <div class="empty-sub">${why}<br>${src === 'linkedin' || src === 'x' ? 'This source needs API access to be approved and its secrets added in Supabase.' : 'Check the Google secrets in Supabase, then click Sync now.'}</div></div></div>`;
     return;
   }
@@ -1310,13 +1314,13 @@ function luxStep1() {
       <div style="border:1px solid var(--border);border-radius:10px;padding:16px">
         <div style="font-weight:700;margin-bottom:6px">1. Download the template</div>
         <div style="font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:12px">Use this template only. Contact name, company, designation, email, phone, industry, location, event/source, stage/status, owner and client status go into the matching Zoho fields. <b>Every other column is saved in the lead's Message note.</b> A second sheet lists the allowed dropdown values.</div>
-        <button class="btn btn-secondary btn-sm" onclick="luxTemplate(this)">⬇ Download template (.xlsx)</button>
+        <button class="btn btn-secondary btn-sm" onclick="luxTemplate(this)">Download template (.xlsx)</button>
       </div>
       <div style="border:1px solid var(--border);border-radius:10px;padding:16px">
         <div style="font-weight:700;margin-bottom:6px">2. Upload the filled sheet</div>
         <div style="font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:12px">You will see every row, with duplicates and wrong dropdown values marked, and choose which leads to add. Nothing is sent to Zoho until you confirm.</div>
         <input id="luxFile" type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="luxPick(this)"/>
-        <button class="btn btn-primary btn-sm" onclick="document.getElementById('luxFile').click()">📂 Choose Excel file</button>
+        <button class="btn btn-primary btn-sm" onclick="document.getElementById('luxFile').click()">Choose Excel file</button>
       </div>
     </div>`;
   $('luxFoot').innerHTML = `<button class="btn btn-secondary" onclick="luxClose()">Close</button>`;

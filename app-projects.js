@@ -599,7 +599,7 @@ async function loadProjectTasks(projectId) {
       +'<div style="font-size:13px;font-weight:600;'+(t.status==='done'?'text-decoration:line-through;color:var(--muted)':'')+'">'+esc(t.title)+'</div>'
       +'<span class="badge '+(t.priority||'medium')+'" style="font-size:9px">'+esc(t.priority||'medium')+'</span>'
       +'<span class="badge '+(t.status||'todo')+'" style="font-size:9px">'+(STATUS_LABELS[t.status]||t.status)+'</span>'
-      +'<span style="font-size:10px;color:var(--muted)">✏ Edit</span>'
+      +'<span style="font-size:10px;color:var(--muted)">Edit</span>'
       +'</div>'
       +'<div style="font-size:11px;color:var(--muted);margin-top:2px">'+esc(normaliseName(t.assignee_name)||'Unassigned')+(t.due_date?' · <span style="'+(overdue?'color:var(--accent);font-weight:600':'')+'">'+ formatDate(t.due_date)+'</span>':'')+'</div>'
       +(t.description?'<div style="font-size:11px;color:var(--muted);margin-top:4px;line-height:1.5;background:var(--surface2);border-radius:6px;padding:5px 8px;white-space:pre-wrap">'+esc(t.description)+'</div>':'')
@@ -652,7 +652,7 @@ async function checkProjectCompletion(projectId){
     if(newStatus && proj.status!==newStatus){
       await dbUpdate('projects',projectId,{status:newStatus});
       proj.status=newStatus; // update local array immediately
-      if(newStatus==='done') toast('All tasks done — project marked Completed! ✅');
+      if(newStatus==='done') toast('All tasks done — project marked Completed! ');
       renderProjectStats(); // refresh stat boxes
     }
   }catch(_){}

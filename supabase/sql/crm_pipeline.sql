@@ -10,13 +10,13 @@ create table if not exists public.crm_segment_values (
   updated_at timestamptz default now()
 );
 insert into public.crm_segment_values (segment, value_lakh) values
-  ('academy', 0), ('tier1', 0), ('enterprise', 0), ('bfsi', 0), ('_use_zoho_amount', 1)
+  ('academy', 0), ('tier1', 0), ('enterprise', 0), ('bfsi', 0), ('defence', 0), ('psu', 0), ('_use_zoho_amount', 1)
 on conflict (segment) do nothing;
 
 -- A person's correction for one row of the Converted tab (row_key is "L<lead id>" or "D<deal id>")
 create table if not exists public.crm_deal_overrides (
   row_key text primary key,
-  segment text,                 -- academy | tier1 | enterprise | bfsi (null = automatic)
+  segment text,                 -- academy | tier1 | enterprise | bfsi | defence | psu (null = automatic)
   value_lakh numeric,           -- null = use the segment value
   updated_by text default '',
   updated_at timestamptz default now()

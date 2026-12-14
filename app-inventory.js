@@ -293,8 +293,8 @@ async function loadInventoryRequests() {
           <div>
             <div style="font-weight:600">${esc(r.item_name||'-')} <span style="font-size:11px;color:var(--muted);font-weight:400">× ${r.quantity_requested}</span></div>
             <div style="font-size:12px;color:var(--muted);margin-top:2px">By: ${esc(r.requested_by_name||'-')} · ${formatDate(r.created_at)}</div>
-            ${r.event_name?`<div style="font-size:12px;font-weight:600;color:var(--blue);margin-top:3px">📅 ${esc(r.event_name)}${r.event_date?' — '+formatDate(r.event_date):''}</div>`:''}
-            ${r.location?`<div style="font-size:11px;color:var(--muted)">📍 ${esc(r.location)}</div>`:''}
+            ${r.event_name?`<div style="font-size:12px;font-weight:600;color:var(--blue);margin-top:3px"> ${esc(r.event_name)}${r.event_date?' — '+formatDate(r.event_date):''}</div>`:''}
+            ${r.location?`<div style="font-size:11px;color:var(--muted)"> ${esc(r.location)}</div>`:''}
             ${r.purpose?`<div style="font-size:11px;color:var(--muted);margin-top:3px;white-space:pre-wrap">${esc(r.purpose)}</div>`:''}
           </div>
           <div style="display:flex;gap:6px;flex-shrink:0">

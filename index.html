@@ -218,7 +218,7 @@
         </div>
         <div class="page-actions" style="display:flex;align-items:center;gap:8px">
           <div id="contentEmailSettingsBtn" style="display:none">
-            <button onclick="openEmailSettings()" class="btn btn-secondary btn-sm">📧 Email Settings</button>
+            <button onclick="openEmailSettings()" class="btn btn-secondary btn-sm">Email Settings</button>
           </div>
           <span id="contentLastUpdated" style="font-size:11px;color:var(--muted)"></span>
         </div>
@@ -351,10 +351,10 @@
           <div class="page-title">Analytics Hub</div>
           <div class="page-sub">Whitepaper download analytics and more</div>
         </div>
-        <button onclick="wpExportAllExcel()" class="btn btn-secondary btn-sm">📊 Export All Excel</button>
+        <button onclick="wpExportAllExcel()" class="btn btn-secondary btn-sm">Export All Excel</button>
       </div>
       <div class="card card-pad">
-        <div class="card-title" style="margin-bottom:16px">📥 Whitepaper Downloads</div>
+        <div class="card-title" style="margin-bottom:16px"> Whitepaper Downloads</div>
         <div id="crmAnalyticsPane"></div>
       </div>
     </div>
@@ -373,10 +373,10 @@
         <div class="page-actions" style="display:flex;gap:8px;align-items:center">
           <button class="btn btn-primary btn-sm" onclick="openAddItem()" id="addItemBtn">+ Add Item</button>
           <label class="btn btn-secondary btn-sm" style="cursor:pointer;margin:0" title="Upload items from Excel">
-            📥 Import Excel
+             Import Excel
             <input type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="importInventoryExcel(this)"/>
           </label>
-          <a href="#" onclick="downloadInventoryTemplate(event)" class="btn btn-secondary btn-sm" style="font-size:11px">⬇ Template</a>
+          <a href="#" onclick="downloadInventoryTemplate(event)" class="btn btn-secondary btn-sm" style="font-size:11px">Template</a>
         </div>
       </div>
       <div class="stats-row" style="grid-template-columns:repeat(4,1fr)">
@@ -408,12 +408,12 @@
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <span id="hrSyncStatus" style="font-size:11px;color:var(--muted);align-self:center"></span>
           <button id="hrSyncBtn" class="btn btn-secondary btn-sm" onclick="hrSyncFromWebflow(true)" title="Pull new and changed jobs from Webflow now">⟳ Sync with Webflow</button>
-          <button class="btn btn-secondary btn-sm" onclick="hrDownloadTemplate()">⬇ Excel Template</button>
+          <button class="btn btn-secondary btn-sm" onclick="hrDownloadTemplate()">Excel Template</button>
           <label class="btn btn-secondary btn-sm" style="cursor:pointer;margin:0">
-            📥 Bulk Upload
+             Bulk Upload
             <input type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="hrBulkUploadExcel(this)"/>
           </label>
-          <button class="btn btn-secondary btn-sm" onclick="hrOpenEmailSettings()">📧 Email Settings</button>
+          <button class="btn btn-secondary btn-sm" onclick="hrOpenEmailSettings()">Email Settings</button>
           <button class="btn btn-primary btn-sm" onclick="openAddJobPosting()">+ New Job Posting</button>
         </div>
       </div>
@@ -520,9 +520,9 @@
   </div>
   <!-- Tabs -->
   <div style="display:flex;gap:4px;margin-bottom:20px;border-bottom:2px solid var(--border);padding-bottom:0">
-    <button id="crmTab_leads" onclick="crmSetTab('leads')" class="ftab active" style="border-radius:8px 8px 0 0;padding:10px 20px;font-weight:700">👤 Leads</button>
-    <button id="crmTab_deals" onclick="crmSetTab('deals')" class="ftab"        style="border-radius:8px 8px 0 0;padding:10px 20px;font-weight:700">💼 Deals</button>
-    <button id="crmTab_conv"  onclick="crmSetTab('conv')"  class="ftab"        style="border-radius:8px 8px 0 0;padding:10px 20px;font-weight:700">🔁 Converted to Deals</button>
+    <button id="crmTab_leads" onclick="crmSetTab('leads')" class="ftab active" style="border-radius:8px 8px 0 0;padding:10px 20px;font-weight:700">Leads</button>
+    <button id="crmTab_deals" onclick="crmSetTab('deals')" class="ftab"        style="border-radius:8px 8px 0 0;padding:10px 20px;font-weight:700">Deals</button>
+    <button id="crmTab_conv"  onclick="crmSetTab('conv')"  class="ftab"        style="border-radius:8px 8px 0 0;padding:10px 20px;font-weight:700">Converted to Deals</button>
   </div>
   <!-- Panes -->
   <div id="crmPane_leads"     class="card card-pad"><div id="crmLeadsTable"><div class="loading-row"><span class="spinner"></span> Loading...</div></div></div>
@@ -539,7 +539,7 @@
       <div class="page-sub">Apply for leave, track approvals and view calendar</div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button id="lvTeamBtn" onclick="leavesToggleTeam()" class="btn btn-secondary btn-sm">👥 Team Calendar</button>
+      <button id="lvTeamBtn" onclick="leavesToggleTeam()" class="btn btn-secondary btn-sm">Team Calendar</button>
       <button onclick="$('lvApplyPanel').style.display=$('lvApplyPanel').style.display==='none'?'block':'none'" class="btn btn-primary btn-sm">+ Apply for Leave</button>
     </div>
   </div>
@@ -563,7 +563,7 @@
     </div>
     <!-- Red notice -->
     <div style="flex:1;min-width:220px;background:#FEF2F2;border:1.5px solid #FCA5A5;border-radius:10px;padding:10px 16px;display:flex;align-items:center;gap:10px">
-      <span style="font-size:18px">⚠️</span>
+      <span style="font-size:18px"></span>
       <div style="font-size:12px;font-weight:700;color:#DC2626;line-height:1.5">Please apply for leave at least <u>1 month in advance</u>.<br/><span style="font-weight:400;color:#B91C1C">Last-minute requests may not be approved.</span></div>
     </div>
   </div>
@@ -630,7 +630,7 @@
       <div style="max-width:560px;display:flex;flex-direction:column;gap:20px">
         <!-- Email Templates (admin only) -->
         <div class="card card-pad" id="emailTemplatesSection" style="margin-bottom:16px">
-          <div class="card-title" style="margin-bottom:16px">📧 Email Templates</div>
+          <div class="card-title" style="margin-bottom:16px"> Email Templates</div>
           <div id="emailTemplatesWrap"><div class="loading-row"><span class="spinner"></span> Loading...</div></div>
         </div>
         <!-- Profile card -->
@@ -698,15 +698,15 @@
 
   <!-- SEO Review Toolbar -->
   <div id="cfsReviewToolbar" style="display:none;background:#FFFBEB;border-bottom:2px solid #FCD34D;padding:10px 20px;display:none;align-items:center;gap:10px;flex-wrap:wrap">
-    <div style="font-size:12px;font-weight:700;color:#92400E">📝 Review Mode</div>
+    <div style="font-size:12px;font-weight:700;color:#92400E"> Review Mode</div>
     <div style="font-size:12px;color:#78350F;flex:1">Select any text in the content below, then add a comment on it.</div>
-    <button onclick="reviewEnableSelectionMode()" class="btn btn-sm" style="background:#F59E0B;color:#fff;font-size:12px">✏ Enable Text Selection</button>
+    <button onclick="reviewEnableSelectionMode()" class="btn btn-sm" style="background:#F59E0B;color:#fff;font-size:12px">Enable Text Selection</button>
     <button onclick="reviewSendBackToWriter()" class="btn btn-sm" style="background:#DC2626;color:#fff;font-size:12px">↩ Send Back to Writer</button>
   </div>
 
   <!-- Add Comment Box (shown on text selection) -->
   <div id="reviewAddBox" style="display:none;position:fixed;bottom:80px;right:24px;z-index:10001;background:#fff;border:2px solid #F59E0B;border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,0.18);padding:16px;width:320px">
-    <div style="font-size:13px;font-weight:700;color:#92400E;margin-bottom:4px">💬 Add Comment on Selected Text</div>
+    <div style="font-size:13px;font-weight:700;color:#92400E;margin-bottom:4px"> Add Comment on Selected Text</div>
     <div id="reviewAnchorPreview" style="font-size:11px;color:#6B7280;font-style:italic;margin-bottom:8px;max-height:36px;overflow:hidden"></div>
     <textarea id="reviewNewCommentText" placeholder="What needs to be changed here?" style="width:100%;border:1px solid #D1D5DB;border-radius:7px;padding:8px;font-size:13px;font-family:Inter,sans-serif;resize:none;min-height:80px;box-sizing:border-box"></textarea>
     <div style="display:flex;gap:8px;margin-top:8px">
@@ -755,7 +755,7 @@
         <div id="cfsPdfUploadRow" style="display:none;background:#F0FDF4;border:1.5px solid #86EFAC;border-radius:10px;padding:12px 14px;margin-bottom:12px">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;flex-wrap:wrap;gap:8px">
             <div>
-              <div style="font-size:13px;font-weight:700;color:#15803D">📄 Whitepaper PDF <span style="color:#DC2626">*</span></div>
+              <div style="font-size:13px;font-weight:700;color:#15803D"> Whitepaper PDF <span style="color:#DC2626">*</span></div>
               <div style="font-size:11px;color:#166534;margin-top:2px">Required · This PDF is sent to users via email only — not published on the website</div>
             </div>
             <div>
@@ -764,7 +764,7 @@
             </div>
           </div>
           <div id="cfsPdfStatus" style="display:none;align-items:center;gap:8px;background:#fff;border-radius:7px;padding:8px 10px;border:1px solid #86EFAC">
-            <span style="font-size:16px">✅</span>
+            <span style="font-size:16px"></span>
             <span id="cfsPdfName" style="font-size:12px;font-weight:600;color:#15803D;flex:1"></span>
             <button onclick="document.getElementById('cfsPdfInput').click()" style="background:none;border:none;cursor:pointer;font-size:11px;color:#6B7280;font-weight:600">Replace</button>
           </div>
@@ -772,7 +772,7 @@
 
         <!-- Date field required before publishing -->
         <div id="cfsDateRequiredRow" style="display:flex;align-items:center;gap:12px;background:#FFF7ED;border:1.5px solid #FED7AA;border-radius:10px;padding:12px 14px;margin-bottom:14px;flex-wrap:wrap">
-          <div style="font-size:13px;font-weight:700;color:#C2410C">📅 Publication Date <span style="color:#DC2626">*</span></div>
+          <div style="font-size:13px;font-weight:700;color:#C2410C"> Publication Date <span style="color:#DC2626">*</span></div>
           <div style="font-size:11px;color:#9A3412;flex:1">Required before publishing to Webflow</div>
           <input type="date" id="cfsDateRequired" style="border:1.5px solid #FED7AA;border-radius:7px;padding:7px 10px;font-size:13px;font-family:Inter,sans-serif;background:#fff;color:#1F2937;cursor:pointer" oninput="cfsValidateDateField()"/>
           <span id="cfsDateRequiredMsg" style="font-size:11px;color:#DC2626;display:none">Please set the date first</span>
@@ -791,7 +791,7 @@
 
         <!-- Email Template Editor (Whitepapers only) -->
         <div id="cfsEmailTemplateWrap" style="display:none;margin-top:16px;border:1.5px solid #BFDBFE;border-radius:10px;background:#EFF6FF;padding:14px 16px">
-          <div style="font-size:13px;font-weight:700;color:#1D4ED8;margin-bottom:4px">📧 Whitepaper Email Template</div>
+          <div style="font-size:13px;font-weight:700;color:#1D4ED8;margin-bottom:4px"> Whitepaper Email Template</div>
           <div style="font-size:11px;color:#3B82F6;margin-bottom:10px">Customise the email sent to users who download this whitepaper. Variables: <code>{{full_name}}</code> <code>{{whitepaper_title}}</code> <code>{{pdf_url}}</code> <code>{{company}}</code></div>
           <div style="margin-bottom:8px">
             <div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:4px">SUBJECT</div>
@@ -809,14 +809,14 @@
 
         <!-- Restricted Email Domains -->
         <div id="cfsRestrictedDomainsSection" style="display:none;margin-top:12px;border:1.5px solid #FCA5A5;border-radius:10px;background:#FEF2F2;padding:12px 14px">
-          <div style="font-size:13px;font-weight:700;color:#DC2626;margin-bottom:4px">🚫 Restricted Email Domains</div>
+          <div style="font-size:13px;font-weight:700;color:#DC2626;margin-bottom:4px"> Restricted Email Domains</div>
           <div style="font-size:11px;color:#B91C1C;margin-bottom:8px">Forms from these domains will be blocked with a message.</div>
           <div id="cfsRestrictedDomainsWrap"></div>
         </div>
 
         <!-- Zoho Form status for Whitepapers -->
         <div id="cfsZohoFormStatus" style="display:none;margin-top:14px;padding:12px 14px;background:#EFF6FF;border:1.5px solid #BFDBFE;border-radius:10px">
-          <div style="font-size:12px;font-weight:700;color:#1D4ED8;margin-bottom:4px">📋 Zoho Download Form</div>
+          <div style="font-size:12px;font-weight:700;color:#1D4ED8;margin-bottom:4px"> Zoho Download Form</div>
           <div id="cfsZohoFormName" style="font-size:12px;color:#374151;margin-bottom:6px"></div>
           <a id="cfsZohoFormLink" href="#" target="_blank" style="font-size:12px;color:#2563EB;font-weight:600">View form in Zoho ↗</a>
         </div>
@@ -826,7 +826,7 @@
     <!-- Right: Comments Sidebar -->
     <div id="cfsCommentSidebar" style="display:none;flex-direction:column;width:320px;min-width:280px;border-left:2px solid var(--border);background:var(--surface2);overflow-y:auto">
       <div style="padding:14px 16px;border-bottom:1px solid var(--border);background:var(--surface)">
-        <div style="font-size:13px;font-weight:700;margin-bottom:4px">💬 Review Comments</div>
+        <div style="font-size:13px;font-weight:700;margin-bottom:4px"> Review Comments</div>
         <div style="font-size:11px;color:var(--muted)">Yellow = needs fixing · Green = corrected</div>
       </div>
       <div id="reviewCommentPanel" style="padding:12px;flex:1"></div>
@@ -850,7 +850,7 @@
 
     <!-- Restricted Domains -->
     <div class="card card-pad" style="margin-bottom:20px">
-      <div class="card-title" style="margin-bottom:4px">🚫 Restricted Email Domains</div>
+      <div class="card-title" style="margin-bottom:4px"> Restricted Email Domains</div>
       <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Email addresses from these domains will be blocked when submitting the whitepaper download form. Users will see: <em>"This email domain is not accepted. Please use your work email."</em></div>
       <div id="esRestrictedDomainsWrap" style="margin-bottom:8px"></div>
       <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
@@ -861,7 +861,7 @@
 
     <!-- User Thank You Email -->
     <div class="card card-pad" style="margin-bottom:20px">
-      <div class="card-title" style="margin-bottom:4px">📧 User Thank You Email</div>
+      <div class="card-title" style="margin-bottom:4px"> User Thank You Email</div>
       <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Sent to the person who downloads the whitepaper. Available variables: <code>{{full_name}}</code> <code>{{whitepaper_title}}</code> <code>{{pdf_url}}</code> <code>{{company}}</code> <code>{{designation}}</code></div>
       <div class="field-grid">
         <div class="field-group full">
@@ -875,13 +875,13 @@
       </div>
       <div style="display:flex;gap:8px;margin-top:12px">
         <button onclick="esSaveUserTemplate()" class="btn btn-primary btn-sm">Save User Template</button>
-        <button onclick="esPreviewTemplate('user')" class="btn btn-secondary btn-sm">👁 Preview Email</button>
+        <button onclick="esPreviewTemplate('user')" class="btn btn-secondary btn-sm">Preview Email</button>
       </div>
     </div>
 
     <!-- Internal Notification Email -->
     <div class="card card-pad">
-      <div class="card-title" style="margin-bottom:4px">📬 Internal Notification Email</div>
+      <div class="card-title" style="margin-bottom:4px"> Internal Notification Email</div>
       <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Sent to your team when someone downloads a whitepaper. Variables: <code>{{full_name}}</code> <code>{{email}}</code> <code>{{company}}</code> <code>{{whitepaper_title}}</code> <code>{{phone}}</code> <code>{{how_heard}}</code></div>
       <div class="field-grid">
         <div class="field-group full">
@@ -899,7 +899,7 @@
       </div>
       <div style="display:flex;gap:8px;margin-top:12px">
         <button onclick="esSaveInternalTemplate()" class="btn btn-primary btn-sm">Save Internal Template</button>
-        <button onclick="esPreviewTemplate('internal')" class="btn btn-secondary btn-sm">👁 Preview Email</button>
+        <button onclick="esPreviewTemplate('internal')" class="btn btn-secondary btn-sm">Preview Email</button>
       </div>
     </div>
 
@@ -1151,27 +1151,27 @@
   </div>
   <div class="fs-body" style="max-width:860px;margin:0 auto">
     <div class="card card-pad" style="margin-bottom:20px">
-      <div class="card-title" style="margin-bottom:4px">📬 Notification Recipients</div>
+      <div class="card-title" style="margin-bottom:4px"> Notification Recipients</div>
       <div style="font-size:12px;color:var(--muted);margin-bottom:12px">HR team members who receive new application emails. Comma separated. careers@qnulabs.com will be added when ready.</div>
       <input type="text" id="hrEsRecipients" class="field-input" placeholder="careers@qnulabs.com, hr@qnulabs.com"/>
     </div>
     <div class="card card-pad" style="margin-bottom:20px">
-      <div class="card-title" style="margin-bottom:4px">📧 Applicant Thank You Email</div>
+      <div class="card-title" style="margin-bottom:4px"> Applicant Thank You Email</div>
       <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Sent to the applicant. Variables: <code>{{job_title}}</code> <code>{{full_name}}</code> <code>{{email}}</code></div>
       <div class="field-grid">
         <div class="field-group full"><div class="field-label">Subject</div><input type="text" id="hrEsApplicantSubject" class="field-input"/></div>
         <div class="field-group full"><div class="field-label">HTML Body (leave blank for default)</div><textarea id="hrEsApplicantBody" style="width:100%;min-height:140px;border:1.5px solid var(--border);border-radius:8px;padding:10px;font-size:12px;font-family:monospace;resize:vertical;box-sizing:border-box"></textarea></div>
       </div>
-      <button onclick="hrPreviewEmailTemplate('applicant')" class="btn btn-secondary btn-sm" style="margin-top:10px">👁 Preview</button>
+      <button onclick="hrPreviewEmailTemplate('applicant')" class="btn btn-secondary btn-sm" style="margin-top:10px">Preview</button>
     </div>
     <div class="card card-pad">
-      <div class="card-title" style="margin-bottom:4px">📋 HR Notification Email</div>
+      <div class="card-title" style="margin-bottom:4px"> HR Notification Email</div>
       <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Sent to HR team on each application. Variables: <code>{{job_title}}</code> <code>{{full_name}}</code> <code>{{email}}</code> <code>{{phone}}</code> <code>{{notice_period}}</code> <code>{{current_ctc}}</code> <code>{{expected_ctc}}</code></div>
       <div class="field-grid">
         <div class="field-group full"><div class="field-label">Subject</div><input type="text" id="hrEsNotifSubject" class="field-input"/></div>
         <div class="field-group full"><div class="field-label">HTML Body (leave blank for default)</div><textarea id="hrEsNotifBody" style="width:100%;min-height:140px;border:1.5px solid var(--border);border-radius:8px;padding:10px;font-size:12px;font-family:monospace;resize:vertical;box-sizing:border-box"></textarea></div>
       </div>
-      <button onclick="hrPreviewEmailTemplate('notification')" class="btn btn-secondary btn-sm" style="margin-top:10px">👁 Preview</button>
+      <button onclick="hrPreviewEmailTemplate('notification')" class="btn btn-secondary btn-sm" style="margin-top:10px">Preview</button>
     </div>
   </div>
 </div>
@@ -1405,10 +1405,10 @@
         <div class="field-label" style="margin-bottom:6px">Or upload request details via Excel</div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <label class="btn btn-secondary btn-sm" style="cursor:pointer;margin:0">
-            📥 Upload Excel
+             Upload Excel
             <input type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="loadRequestFromExcel(this)"/>
           </label>
-          <a href="#" onclick="downloadRequestTemplate(event)" style="font-size:12px;color:var(--accent)">⬇ Download template</a>
+          <a href="#" onclick="downloadRequestTemplate(event)" style="font-size:12px;color:var(--accent)">Download template</a>
           <span id="reqExcelStatus" style="font-size:11px;color:var(--green)"></span>
         </div>
       </div>
@@ -1565,7 +1565,7 @@
         <textarea class="chat-input" id="chatMsgInput" placeholder="Type a message..." rows="1"
           oninput="onChatInput()" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChatMessage()}"></textarea>
         <div class="chat-input-btns">
-          <button class="chat-emoji-btn" onclick="toggleEmojiPicker()" title="Emoji">😊</button>
+          <button class="chat-emoji-btn" onclick="toggleEmojiPicker()" title="Emoji">Emoji</button>
           <label class="chat-attach-btn" title="Attach file (max 5MB)">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
             <input type="file" id="chatFileInput" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" style="display:none" onchange="onChatFileSelect(this)"/>
