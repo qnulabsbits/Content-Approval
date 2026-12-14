@@ -84,7 +84,7 @@ const CRM_T = {
 };
 Object.values(CRM_T).forEach(t => Object.assign(t, { sp: '', rows: [], q: '', cols: {}, from: '', to: '', page: 1, per: 50, loaded: false, loading: false, filtered: [] }));
 
-CRM_T.conv.sp = '__blank__';   // Converted tab starts on leads whose SP Source is blank
+CRM_T.conv.cols.SP_Source = '__blank__';   // Converted tab starts on leads whose SP Source is blank (shown in the SP Source column filter)
 function crmSpOf(r) {
   let v = r.SP_Source;
   if (v && typeof v === 'object') v = v.name || v.value || '';
@@ -159,32 +159,31 @@ function crmGetFilteredDeals() { return crmRowsFiltered('deals'); }
 function crmBuild(k) {
   const t = CRM_T[k], wrap = $(t.wrap); if (!wrap) return;
   const id = s => `crm_${k}_${s}`;
-  let spSel = '';
-  if (t.hasSp) {
-    const counts = {}; let blank = 0;
-    t.rows.forEach(r => { if (r._noLead) return; const v = crmSpOf(r); if (v) counts[v] = (counts[v] || 0) + 1; else blank++; });
-    spSel = `<select id="${id('sp')}" class="field-select" onchange="crmSetSP('${k}',this.value)" style="font-size:12px;width:auto;padding:6px 10px" title="SP Source">
-      <option value=""${t.sp === '' ? ' selected' : ''}>SP Source: All</option>
-      <option value="__blank__"${t.sp === '__blank__' ? ' selected' : ''}>SP Source: (Blank) · ${blank.toLocaleString('en-IN')}</option>
-      ${Object.keys(counts).sort((a, b) => a.localeCompare(b)).map(v => `<option value="${esc(v)}"${t.sp === v ? ' selected' : ''}>${esc(v)} · ${counts[v].toLocaleString('en-IN')}</option>`).join('')}
-    </select>`;
-  }
   const dfSel = t.dfs.length > 1
     ? `<select id="${id('df')}" class="field-select" onchange="crmSetDF('${k}',this.value)" style="font-size:12px;width:auto;padding:6px 10px">${t.dfs.map(([v, l]) => `<option value="${v}"${v === t.df ? ' selected' : ''}>${l}</option>`).join('')}</select>`
-    : `<span style="font-size:12px;color:var(--muted);font-weight:600">${t.dfs[0][1]}</span>`;
+    : '';
   wrap.innerHTML = `
   ${k === 'conv' ? '<div id="crm_conv_pipe"></div>' : ''}
   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
     <input id="${id('q')}" type="text" class="field-input" placeholder="Search all ${t.noun}…" value="${esc(t.q)}"
       oninput="crmSetQ('${k}',this.value)" style="font-size:13px;padding:7px 12px;width:240px;border-radius:8px"/>
     <span style="width:1px;height:22px;background:var(--border)"></span>
-    ${spSel}
-    ${dfSel}
-    <label style="font-size:12px;color:var(--muted)">From <input id="${id('from')}" type="date" class="field-input" value="${t.from}" onchange="crmSetDate('${k}','from',this.value)" style="font-size:12px;padding:5px 8px;width:auto"/></label>
-    <label style="font-size:12px;color:var(--muted)">To <input id="${id('to')}" type="date" class="field-input" value="${t.to}" onchange="crmSetDate('${k}','to',this.value)" style="font-size:12px;padding:5px 8px;width:auto"/></label>
-    <button class="btn btn-secondary btn-sm" onclick="crmPreset('${k}','month')">This month</button>
-    <button class="btn btn-secondary btn-sm" onclick="crmPreset('${k}','last')">Last month</button>
-    <button class="btn btn-secondary btn-sm" onclick="crmPreset('${k}','30')">Last 30 days</button>
+    <div style="position:relative">
+      <button id="${id('dbtn')}" class="btn btn-secondary btn-sm" onclick="crmDateToggle('${k}',event)"></button>
+      <div id="${id('dpop')}" onclick="event.stopPropagation()" style="display:none;position:absolute;top:36px;left:0;z-index:60;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px 14px;box-shadow:0 8px 28px rgba(0,0,0,.18);min-width:290px">
+        ${t.dfs.length > 1 ? `<div style="margin-bottom:10px">${dfSel}</div>` : ''}
+        <div style="display:flex;gap:10px;margin-bottom:10px">
+          <label style="font-size:12px;color:var(--muted);flex:1">From<input id="${id('from')}" type="date" class="field-input" value="${t.from}" onchange="crmSetDate('${k}','from',this.value)" style="font-size:12px;padding:5px 8px;width:100%;margin-top:3px;box-sizing:border-box"/></label>
+          <label style="font-size:12px;color:var(--muted);flex:1">To<input id="${id('to')}" type="date" class="field-input" value="${t.to}" onchange="crmSetDate('${k}','to',this.value)" style="font-size:12px;padding:5px 8px;width:100%;margin-top:3px;box-sizing:border-box"/></label>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-secondary btn-xs" onclick="crmPreset('${k}','month')">This month</button>
+          <button class="btn btn-secondary btn-xs" onclick="crmPreset('${k}','last')">Last month</button>
+          <button class="btn btn-secondary btn-xs" onclick="crmPreset('${k}','fy')" title="1 April to 31 March">This FY</button>
+          <button class="btn btn-secondary btn-xs" style="color:#DC2626" onclick="crmPreset('${k}','none')">Clear dates</button>
+        </div>
+      </div>
+    </div>
     <button id="${id('clear')}" class="btn btn-secondary btn-sm" style="color:#DC2626;display:none" onclick="crmClearAll('${k}')">✕ Clear filters</button>
     ${k === 'conv' ? '<button class="btn btn-primary btn-sm" onclick="crmPipeOpen()">Pipeline value</button>' : ''}
   </div>
@@ -227,6 +226,7 @@ function crmRefresh(k) {
   $(id('next')).disabled = t.page >= pages;
   const active = (t.hasSp && t.sp !== '' ? 1 : 0) + (t.q ? 1 : 0) + (t.from || t.to ? 1 : 0) + (t.tile ? 1 : 0) + Object.values(t.cols).filter(v => v && v.trim()).length;
   const clr = $(id('clear')); clr.style.display = active ? '' : 'none'; clr.textContent = `✕ Clear ${active} filter${active > 1 ? 's' : ''}`;
+  crmDateLabel(k);
   if (k === 'conv') crmPipeRender(crmRowsFiltered('conv', true));
 }
 
@@ -244,10 +244,27 @@ function crmPreset(k, p) {
   let a, b;
   if (p === 'month') { a = new Date(now.getFullYear(), now.getMonth(), 1); b = now; }
   else if (p === 'last') { a = new Date(now.getFullYear(), now.getMonth() - 1, 1); b = new Date(now.getFullYear(), now.getMonth(), 0); }
+  else if (p === 'fy') { const y = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1; a = new Date(y, 3, 1); b = new Date(y + 1, 2, 31); }   // Indian financial year: 1 April to 31 March
+  else if (p === 'none') { a = null; b = null; }
   else { a = new Date(now.getTime() - 29 * 86400e3); b = now; }
-  t.from = iso(a); t.to = iso(b); t.page = 1;
+  t.from = a ? iso(a) : ''; t.to = b ? iso(b) : ''; t.page = 1;
   $(`crm_${k}_from`).value = t.from; $(`crm_${k}_to`).value = t.to;
   crmRefresh(k);
+}
+function crmDateToggle(k, e) {
+  if (e) e.stopPropagation();
+  const pop = $(`crm_${k}_dpop`); if (!pop) return;
+  const show = pop.style.display === 'none';
+  document.querySelectorAll('[id^="crm_"][id$="_dpop"]').forEach(x => x.style.display = 'none');
+  pop.style.display = show ? '' : 'none';
+}
+document.addEventListener('click', () => document.querySelectorAll('[id^="crm_"][id$="_dpop"]').forEach(x => x.style.display = 'none'));
+function crmDateLabel(k) {
+  const t = CRM_T[k], b = $(`crm_${k}_dbtn`); if (!b) return;
+  const f = v => v ? new Date(v + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: '2-digit' }) : '…';
+  const base = (t.dfs.find(x => x[0] === t.df) || t.dfs[0])[1];
+  b.textContent = (t.from || t.to) ? `${base}: ${f(t.from)} – ${f(t.to)} ▾` : `${base} ▾`;
+  b.style.borderColor = (t.from || t.to) ? '#FF4801' : ''; b.style.fontWeight = (t.from || t.to) ? '700' : '';
 }
 function crmClearAll(k) {
   const t = CRM_T[k]; t.q = ''; t.cols = {}; t.from = ''; t.to = ''; t.page = 1; t.sp = ''; t.tile = null;
