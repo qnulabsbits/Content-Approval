@@ -88,6 +88,7 @@ async function sbFetch(path, opts) {
   const token = await getToken();
   const headers = { apikey:SUPA_KEY, Authorization:'Bearer '+token, 'Content-Type':'application/json' };
   if (isWrite) headers.Prefer = 'return=representation';
+  if (isWrite && opts.headers && /resolution=/.test(opts.headers.Prefer || '')) headers.Prefer = opts.headers.Prefer; // upserts (merge-duplicates)
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 15000);
   try {
