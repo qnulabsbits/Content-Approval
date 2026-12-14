@@ -319,7 +319,7 @@ function crmPipeGuess(r) {
   if (CRM_RE_BFSI.test(text)) return 'bfsi';
   return 'enterprise';
 }
-function crmPipeCanEdit() { return ['admin', 'cmo'].includes(String((window.SESSION && (SESSION.role || (SESSION.profile && SESSION.profile.role))) || '').toLowerCase()); }
+function crmPipeCanEdit() { return ['admin', 'cmo'].includes(String((typeof SESSION !== 'undefined' && SESSION && SESSION.role) || '').toLowerCase()); }
 const crmPipeIsLost = st => /lost|dropped|dead|disqualif/i.test(String(st || ''));
 function crmFmtLakh(v) { v = Number(v) || 0; return v >= 100 ? '₹' + (v / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 }) + ' Cr' : '₹' + v.toLocaleString('en-IN', { maximumFractionDigits: 2 }) + ' L'; }
 
@@ -355,7 +355,7 @@ function crmPipeCell(r, fl) {
 }
 async function crmPipeSaveOv(id, patch) {
   const cur = crmPipeOv[id] || { row_key: id };
-  const row = { row_key: id, segment: cur.segment || null, value_lakh: cur.value_lakh == null ? null : cur.value_lakh, ...patch, updated_by: (window.SESSION && SESSION.email) || '', updated_at: new Date().toISOString() };
+  const row = { row_key: id, segment: cur.segment || null, value_lakh: cur.value_lakh == null ? null : cur.value_lakh, ...patch, updated_by: (typeof SESSION !== 'undefined' && SESSION && SESSION.email) || '', updated_at: new Date().toISOString() };
   try {
     if (row.segment == null && row.value_lakh == null) { await sbFetch(`crm_deal_overrides?row_key=eq.${encodeURIComponent(id)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }); delete crmPipeOv[id]; }
     else { await sbFetch('crm_deal_overrides', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([row]) }); crmPipeOv[id] = row; }
@@ -390,7 +390,7 @@ function crmPipeOpen() {
       <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin:12px 0 4px"><input id="crmPvZoho" type="checkbox" ${crmPipeUseZoho ? 'checked' : ''} ${can ? '' : 'disabled'}> Use the Zoho deal amount where a deal already has one</label>
       <div style="font-size:11px;color:var(--muted);line-height:1.6;margin-top:10px;border-top:1px solid var(--border);padding-top:10px">
         <b>How accounts are sorted:</b> names with University, Institute, College, School, Academy and similar (or a .edu / .ac.in e-mail) are education accounts. Known Tier 1 names (IIT, IISc, IIM, NIT, BITS, AIIMS, JNU, Delhi University and similar) become <b>Tier 1 University</b>; all other education accounts become <b>Academy</b> (Tier 2 and Tier 3). Army, Navy, Air Force, DRDO, HAL, BEL, ordnance and similar become <b>Defence</b>. Government companies (PSU, ONGC, NTPC, BHEL, SAIL, Indian Oil, BSNL, Railways and similar) become <b>Govt PSU</b>. Bank, Finance, Insurance, NBFC and similar become <b>Banks / BFSI</b>. Everything else is <b>Enterprise</b>.<br>
-        Wrong guess? Change the Segment or the value on any row in the table. Deals with a lost stage are not counted.</div>
+        These figures are only a rough estimate for viewing in One View. Nothing here is sent to or changes Zoho CRM. Wrong guess? Change the Segment or the value on any row in the table. Deals with a lost stage are not counted.</div>
       ${can ? '' : '<div style="font-size:12px;color:#c0392b;margin-top:8px">Only Admin and CMO can change these values.</div>'}
       <div id="crmPvMsg" style="font-size:12px;margin-top:8px"></div>
     </div>
@@ -398,7 +398,7 @@ function crmPipeOpen() {
   document.body.appendChild(ov);
 }
 async function crmPipeSave(btn) {
-  const by = (window.SESSION && SESSION.email) || '', now = new Date().toISOString(), msg = $('crmPvMsg');
+  const by = (typeof SESSION !== 'undefined' && SESSION && SESSION.email) || '', now = new Date().toISOString(), msg = $('crmPvMsg');
   const rows = CRM_PIPE_SEGS.map(([k]) => ({ segment: k, value_lakh: Math.max(0, parseFloat($('crmPv_' + k).value) || 0), updated_by: by, updated_at: now }));
   rows.push({ segment: '_use_zoho_amount', value_lakh: $('crmPvZoho').checked ? 1 : 0, updated_by: by, updated_at: now });
   btn.disabled = true; msg.style.color = 'var(--muted)'; msg.textContent = 'Saving…';
