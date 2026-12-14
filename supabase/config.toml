@@ -4,3 +4,7 @@ project_id = "imtoahbuliuywiljxvpg"
 # so the gateway JWT check is off. Without this, the pg_cron call and the public unsubscribe page could be refused.
 [functions.daily-brief-mail]
 verify_jwt = false
+
+# analytics-sync checks the caller itself (service key for the daily job, or a signed-in admin / CMO).
+[functions.analytics-sync]
+verify_jwt = false
