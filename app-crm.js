@@ -69,7 +69,7 @@ const CRM_CONV_FIELDS = [
   { key: 'Stage',                label: 'Stage' },
   { key: 'Amount_In_Crores',     label: 'Amount (Cr)' },
   { key: 'Segment',              label: 'Segment', dd: 1, edit: 'seg' },
-  { key: 'Approx_Value',         label: 'Approx value (₹ Lakh)', edit: 'val', render: v => (v === '' || v == null) ? '-' : Number(v).toFixed(2) },
+  { key: 'Approx_Value',         label: 'Approx value', edit: 'val', render: v => (v === '' || v == null || !Number(v)) ? '-' : crmFmtLakh(v) },
   { key: 'Deal_Owner',           label: 'Deal Owner' },
   { key: 'Lead_Conversion_Time', label: 'Lead Conversion Time', dd: 1 },
 ];
@@ -299,10 +299,10 @@ function crmBuildConvRows() {
 /* ═══ Pipeline value (Converted tab): segment guess, editable approximate values, totals ═══
    Tables: crm_segment_values (value per segment, in ₹ Lakh) and crm_deal_overrides (per-deal segment / value).
    Run crm_pipeline.sql first. */
-const CRM_PIPE_SEGS = [['academy', 'Academy'], ['tier1', 'Tier 1 University'], ['enterprise', 'Enterprise'], ['bfsi', 'Banks / BFSI'], ['defence', 'Defence'], ['psu', 'Govt PSU']];
+const CRM_PIPE_SEGS = [['tier1', 'Academy - Tier 1'], ['academy', 'Academy - Tier 2/3'], ['enterprise', 'Enterprise'], ['bfsi', 'Banks / BFSI'], ['defence', 'Defence'], ['psu', 'Govt PSU']];
 const CRM_PIPE_LABEL = Object.fromEntries(CRM_PIPE_SEGS);
-const CRM_RE_EDU = /\b(universit(?:y|ies)|univ|vishwavidyalaya|vidyapeeth|vidyalaya|institutes?|institution|colleges?|schools?|academy|academies|polytechnic|campus|education(?:al)?|edu|iit[a-z]{0,2}|iiit[a-z]{0,2}|iim[a-z]{0,2}|iiser|iisc|nit|nits)\b/i;
-const CRM_RE_T1 = /\b(iit[a-z]{0,2}|iisc|iim[a-z]{0,2}|iiser|nit|nits|aiims|jnu|bhu|bits(?:[- ]pilani)?|jadavpur|tifr|iiit[- ]?(?:h|hyderabad|delhi|bangalore|allahabad)|indian institute of (?:science|technology|management)|national institute of technology|birla institute of technology and science|jawaharlal nehru university|(?:university of delhi|delhi university)|banaras hindu|indian statistical institute|tata institute of fundamental research)\b/i;
+const CRM_RE_EDU = /\b(vit|srm|manipal|amity|amrita|thapar|symbiosis|nmims|bits|aiims|jnu|bhu|universit(?:y|ies)|univ|vishwavidyalaya|vidyapeeth|vidyalaya|institutes?|institution|colleges?|schools?|academy|academies|polytechnic|campus|education(?:al)?|edu|iit[a-z]{0,2}|iiit[a-z]{0,2}|iim[a-z]{0,2}|iiser|iisc|nit|nits)\b/i;
+const CRM_RE_T1 = /\b(state university|central university|deemed university|technological university|national law|anna university|osmania|jntu[a-z]*|jamia millia|aligarh muslim|savitribai phule|mumbai university|university of mumbai|university of madras|university of calcutta|calcutta university|university of hyderabad|manipal|vit|srm|amity|ashoka|shiv nadar|symbiosis|christ university|thapar|amrita|jindal|plaksha|nmims|pec|dtu|nsut|iiit[a-z]*|iit[a-z]{0,2}|iisc|iim[a-z]{0,2}|iiser|nit|nits|aiims|jnu|bhu|bits(?:[- ]pilani)?|jadavpur|tifr|iiit[- ]?(?:h|hyderabad|delhi|bangalore|allahabad)|indian institute of (?:science|technology|management)|national institute of technology|birla institute of technology and science|jawaharlal nehru university|(?:university of delhi|delhi university)|banaras hindu|indian statistical institute|tata institute of fundamental research)\b/i;
 const CRM_RE_DEF = /\b(defen[cs]e|army|navy|naval|air ?force|armed forces|military|drdo|hal|bel|beml|bdl|midhani|ordnance|mazagon|grse|garden reach|cochin shipyard|goa shipyard|hindustan aeronautics|bharat electronics|bharat dynamics|crpf|bsf|cisf|itbp|ssb|nsg|paramilitary|cantonment|coast guard|isro|dgqa|dgaqa)\b/i;
 const CRM_RE_PSU = /\b(psu|psus|public sector|govt enterprise|government enterprise|navratna|maharatna|miniratna|ongc|ntpc|bhel|sail|gail|iocl|indian oil|bpcl|hpcl|coal india|nhpc|sjvn|power grid|powergrid|bsnl|mtnl|railtel|irctc|ircon|rites|concor|railways?|nmdc|nalco|mecon|ecil|electronics corporation of india|iti limited|hmt|bharat sanchar|nic|c-?dac|power finance|rural electrification|repco|nbcc|hudco|airports authority|port trust|oil india|engineers india|balmer lawrie|national fertili[sz]ers|rcf|nfl|mmtc|stc|pawan hans|air india)\b/i;
 const CRM_RE_BFSI = /\b(banks?|banking|bfsi|finance|financial|finserv|nbfc|insurance|assurance|securities|mutual fund|microfinance|credit|co-?operative|sahakari|nabard|sidbi|npci|rbi|idrbt|hdfc|icici|sbi|kotak|idfc|indusind|pnb|canara|bandhan|rbl)\b/i;
@@ -322,6 +322,11 @@ function crmPipeGuess(r) {
 function crmPipeCanEdit() { return ['admin', 'cmo'].includes(String((typeof SESSION !== 'undefined' && SESSION && SESSION.role) || '').toLowerCase()); }
 const crmPipeIsLost = st => /lost|dropped|dead|disqualif/i.test(String(st || ''));
 function crmFmtLakh(v) { v = Number(v) || 0; return v >= 100 ? '₹' + (v / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 }) + ' Cr' : '₹' + v.toLocaleString('en-IN', { maximumFractionDigits: 2 }) + ' L'; }
+// Show an amount in Lakh, or in Crore from 100 Lakh upwards; and read "50", "50 L", "1.5 Cr" back into Lakh
+function crmAmtStr(v) { v = Number(v) || 0; if (!v) return ''; return v >= 100 ? (+(v / 100).toFixed(2)) + ' Cr' : (+v.toFixed(2)) + ' L'; }
+function crmParseAmt(t) { t = String(t || '').trim().toLowerCase().replace(/[₹,\s]/g, ''); if (!t) return null; const m = t.match(/^([0-9]*\.?[0-9]+)(cr|crore|crores|l|lakh|lakhs|lac|lacs)?$/); if (!m) return NaN; const n = parseFloat(m[1]); return /^c/.test(m[2] || '') ? n * 100 : n; }
+// Dashboard tiles: Academy is one tile (Tier 1 + Tier 2/3 together); other segments have their own
+const CRM_PIPE_TILES = [['Academy', ['tier1', 'academy']], ['Enterprise', ['enterprise']], ['Banks / BFSI', ['bfsi']], ['Defence', ['defence']], ['Govt PSU', ['psu']]];
 
 async function crmPipeLoad() {
   try {
@@ -351,7 +356,7 @@ function crmPipeCell(r, fl) {
     return `<td ${stop} style="white-space:nowrap"><select class="field-select" style="font-size:12px;padding:3px 4px;width:auto${r._segOv ? ';font-weight:700' : ''}" onchange="crmPipeSetSeg('${esc(String(r.id))}',this.value)">${opts}</select></td>`;
   }
   const tag = r._valSrc === 'zoho' ? 'Zoho amount' : r._valSrc === 'set' ? 'set by you' : 'estimate';
-  return `<td ${stop} style="white-space:nowrap"><input type="number" min="0" step="0.01" class="field-input" style="font-size:12px;padding:3px 6px;width:92px${r._valSrc === 'set' ? ';font-weight:700' : ''}" value="${r.Approx_Value ? Number(r.Approx_Value).toFixed(2) : ''}" placeholder="0" title="${tag}" onchange="crmPipeSetVal('${esc(String(r.id))}',this.value)"> <span style="font-size:10px;color:var(--muted)">${tag}</span></td>`;
+  return `<td ${stop} style="white-space:nowrap"><input type="text" class="field-input" style="font-size:12px;padding:3px 6px;width:84px${r._valSrc === 'set' ? ';font-weight:700' : ''}" value="${crmAmtStr(r.Approx_Value)}" placeholder="0" title="${tag}. Type e.g. 50 L or 1.5 Cr" onchange="crmPipeSetVal('${esc(String(r.id))}',this.value)"> <span style="font-size:10px;color:var(--muted)">${tag}</span></td>`;
 }
 async function crmPipeSaveOv(id, patch) {
   const cur = crmPipeOv[id] || { row_key: id };
@@ -363,7 +368,7 @@ async function crmPipeSaveOv(id, patch) {
   crmPipeApply(CRM_T.conv.rows); crmRefresh('conv'); return true;
 }
 function crmPipeSetSeg(id, v) { crmPipeSaveOv(id, { segment: v || null }); }
-function crmPipeSetVal(id, v) { const n = String(v).trim() === '' ? null : Math.max(0, parseFloat(v)); crmPipeSaveOv(id, { value_lakh: isNaN(n) ? null : n }); }
+function crmPipeSetVal(id, v) { const n = crmParseAmt(v); if (Number.isNaN(n)) { toast('Type an amount like 50 L or 1.5 Cr', 'error'); crmRefresh('conv'); return; } crmPipeSaveOv(id, { value_lakh: n }); }
 
 // Totals for the rows currently shown (all filters applied): by segment and overall. Lost deals are left out.
 function crmPipeRender(rows) {
@@ -372,11 +377,11 @@ function crmPipeRender(rows) {
   let lost = 0;
   (rows || []).forEach(r => { if (r._lost) { lost++; return; } const a = agg[r._seg]; if (a) { a.n++; a.v += Number(r.Approx_Value) || 0; } });
   const totN = Object.values(agg).reduce((s, a) => s + a.n, 0), totV = Object.values(agg).reduce((s, a) => s + a.v, 0);
-  const card = (l, n, v, hl) => `<div style="flex:1;min-width:150px;background:${hl ? 'rgba(255,72,1,.08)' : 'var(--surface2)'};border:1px solid ${hl ? '#FF4801' : 'var(--border)'};border-radius:10px;padding:10px 14px">
+  const card = (l, n, v, hl, sub) => `<div style="flex:1;min-width:150px;background:${hl ? 'rgba(255,72,1,.08)' : 'var(--surface2)'};border:1px solid ${hl ? '#FF4801' : 'var(--border)'};border-radius:10px;padding:10px 14px">
     <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em">${l}</div>
-    <div style="font-size:20px;font-weight:800;margin:2px 0">${crmFmtLakh(v)}</div><div style="font-size:11px;color:var(--muted)">${n} deal${n === 1 ? '' : 's'}</div></div>`;
+    <div style="font-size:20px;font-weight:800;margin:2px 0">${crmFmtLakh(v)}</div><div style="font-size:11px;color:var(--muted)">${n} deal${n === 1 ? '' : 's'}${sub ? ' &nbsp;(' + sub + ')' : ''}</div></div>`;
   const unset = CRM_PIPE_SEGS.some(([k]) => !crmPipeVals[k]);
-  box.innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px">${CRM_PIPE_SEGS.map(([k, l]) => card(l, agg[k].n, agg[k].v)).join('')}${card('Approx. pipeline', totN, totV, true)}</div>
+  box.innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px">${CRM_PIPE_TILES.map(([l, ks]) => card(l, ks.reduce((a, k) => a + agg[k].n, 0), ks.reduce((a, k) => a + agg[k].v, 0), false, ks.length > 1 ? 'Tier 1: ' + agg[ks[0]].n + ' | Tier 2/3: ' + agg[ks[1]].n : '')).join('')}${card('Approx. pipeline', totN, totV, true)}</div>
     <div style="font-size:11px;color:var(--muted);margin-bottom:12px">Totals follow the filters below. ${lost ? lost + ' lost deal' + (lost === 1 ? '' : 's') + ' left out. ' : ''}${unset ? '<b style="color:#c0392b">Some segment values are 0: click “Pipeline value” to set them.</b>' : ''}</div>`;
 }
 function crmPipeOpen() {
@@ -384,12 +389,12 @@ function crmPipeOpen() {
   const ov = document.createElement('div'); ov.id = 'crmPipeOv';
   ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:flex-start;justify-content:center;padding:50px 16px;overflow:auto';
   ov.innerHTML = `<div style="background:var(--surface);border-radius:12px;max-width:520px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,.25)">
-    <div style="padding:16px 22px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center"><div><div style="font-weight:800;font-size:16px">Approximate sale value per deal</div><div style="font-size:12px;color:var(--muted)">In ₹ Lakh (100 Lakh = 1 Crore). Used to estimate the sales pipeline.</div></div><button class="btn btn-secondary btn-xs" onclick="document.getElementById('crmPipeOv').remove()">✕</button></div>
+    <div style="padding:16px 22px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center"><div><div style="font-weight:800;font-size:16px">Approximate sale value per deal</div><div style="font-size:12px;color:var(--muted)">Type an amount as 50 L or 1.5 Cr (a plain number means Lakh; 100 Lakh = 1 Crore). Shown in Crore automatically from 100 Lakh.</div></div><button class="btn btn-secondary btn-xs" onclick="document.getElementById('crmPipeOv').remove()">✕</button></div>
     <div style="padding:16px 22px">
-      ${CRM_PIPE_SEGS.map(([k, l]) => `<label style="display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px;font-weight:600;margin-bottom:10px">${l}<span><input id="crmPv_${k}" type="number" min="0" step="0.01" class="field-input" style="width:130px;text-align:right" value="${crmPipeVals[k] || ''}" placeholder="0" ${can ? '' : 'disabled'}> <span style="font-size:11px;color:var(--muted)">₹ Lakh</span></span></label>`).join('')}
+      ${[['Academy', 'Value per deal. Tier 1 = well-established government universities, top private universities and state universities. Tier 2 / Tier 3 = smaller universities and institutes.', [['tier1', 'Tier 1'], ['academy', 'Tier 2 / Tier 3']]], ['Enterprise', '', [['enterprise', 'Enterprise']]], ['Banks / BFSI', '', [['bfsi', 'Banks / BFSI']]], ['Defence', '', [['defence', 'Defence']]], ['Govt PSU', '', [['psu', 'Govt PSU']]]].map(([g, note, items]) => `<div style="margin-bottom:12px">${items.length > 1 ? `<div style="font-size:13px;font-weight:800">${g}</div><div style="font-size:11px;color:var(--muted);margin:2px 0 6px;line-height:1.5">${note}</div>` : ''}${items.map(([k, l]) => `<label style="display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px;font-weight:600;margin-bottom:8px">${l}<span><input id="crmPv_${k}" type="text" class="field-input" style="width:130px;text-align:right" value="${crmAmtStr(crmPipeVals[k])}" placeholder="0" ${can ? '' : 'disabled'}></span></label>`).join('')}</div>`).join('')}
       <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin:12px 0 4px"><input id="crmPvZoho" type="checkbox" ${crmPipeUseZoho ? 'checked' : ''} ${can ? '' : 'disabled'}> Use the Zoho deal amount where a deal already has one</label>
       <div style="font-size:11px;color:var(--muted);line-height:1.6;margin-top:10px;border-top:1px solid var(--border);padding-top:10px">
-        <b>How accounts are sorted:</b> names with University, Institute, College, School, Academy and similar (or a .edu / .ac.in e-mail) are education accounts. Known Tier 1 names (IIT, IISc, IIM, NIT, BITS, AIIMS, JNU, Delhi University and similar) become <b>Tier 1 University</b>; all other education accounts become <b>Academy</b> (Tier 2 and Tier 3). Army, Navy, Air Force, DRDO, HAL, BEL, ordnance and similar become <b>Defence</b>. Government companies (PSU, ONGC, NTPC, BHEL, SAIL, Indian Oil, BSNL, Railways and similar) become <b>Govt PSU</b>. Bank, Finance, Insurance, NBFC and similar become <b>Banks / BFSI</b>. Everything else is <b>Enterprise</b>.<br>
+        <b>How accounts are sorted:</b> names with University, Institute, College, School, Academy and similar (or a .edu / .ac.in e-mail) are education accounts. All of these are <b>Academy</b> accounts. Well-known names (IIT, IISc, IIM, NIT, AIIMS, JNU, Delhi University, state and central universities, top private universities and similar) are marked <b>Tier 1</b>; the rest are <b>Tier 2/3</b>. Army, Navy, Air Force, DRDO, HAL, BEL, ordnance and similar become <b>Defence</b>. Government companies (PSU, ONGC, NTPC, BHEL, SAIL, Indian Oil, BSNL, Railways and similar) become <b>Govt PSU</b>. Bank, Finance, Insurance, NBFC and similar become <b>Banks / BFSI</b>. Everything else is <b>Enterprise</b>.<br>
         These figures are only a rough estimate for viewing in One View. Nothing here is sent to or changes Zoho CRM. Wrong guess? Change the Segment or the value on any row in the table. Deals with a lost stage are not counted.</div>
       ${can ? '' : '<div style="font-size:12px;color:#c0392b;margin-top:8px">Only Admin and CMO can change these values.</div>'}
       <div id="crmPvMsg" style="font-size:12px;margin-top:8px"></div>
@@ -399,8 +404,9 @@ function crmPipeOpen() {
 }
 async function crmPipeSave(btn) {
   const by = (typeof SESSION !== 'undefined' && SESSION && SESSION.email) || '', now = new Date().toISOString(), msg = $('crmPvMsg');
-  const rows = CRM_PIPE_SEGS.map(([k]) => ({ segment: k, value_lakh: Math.max(0, parseFloat($('crmPv_' + k).value) || 0), updated_by: by, updated_at: now }));
+  const rows = CRM_PIPE_SEGS.map(([k]) => ({ segment: k, value_lakh: Math.max(0, crmParseAmt($('crmPv_' + k).value) || 0), updated_by: by, updated_at: now }));
   rows.push({ segment: '_use_zoho_amount', value_lakh: $('crmPvZoho').checked ? 1 : 0, updated_by: by, updated_at: now });
+  if (CRM_PIPE_SEGS.some(([k]) => Number.isNaN(crmParseAmt($('crmPv_' + k).value)))) { msg.style.color = '#c0392b'; msg.textContent = 'Type amounts like 50 L or 1.5 Cr.'; return; }
   btn.disabled = true; msg.style.color = 'var(--muted)'; msg.textContent = 'Saving…';
   try {
     await sbFetch('crm_segment_values', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(rows) });
