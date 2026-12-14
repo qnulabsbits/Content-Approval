@@ -40,7 +40,7 @@ body{background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;font-
 
 /* ── TOPBAR ── */
 .topbar-brand{display:flex;align-items:center;gap:12px;cursor:pointer;}
-.topbar-logo{height:32px;width:auto;}
+.topbar-logo{height:26px;width:auto;}
 .brand-divider{width:1px;height:24px;background:var(--border2);}
 .brand-name{font-size:15px;font-weight:700;letter-spacing:-0.3px;}
 .brand-sub{font-size:11px;color:var(--muted);}
