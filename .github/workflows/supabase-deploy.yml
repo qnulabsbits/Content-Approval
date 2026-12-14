@@ -68,5 +68,5 @@ jobs:
           for d in supabase/functions/*/; do
             n=$(basename "$d")
             echo "== Deploying $n"
-            supabase functions deploy "$n" --project-ref "$PROJECT_REF" --use-api
+            supabase functions deploy "$n" --project-ref "$PROJECT_REF" --use-api --yes
           done
