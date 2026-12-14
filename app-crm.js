@@ -186,6 +186,7 @@ function crmBuild(k) {
     </div>
     <button id="${id('clear')}" class="btn btn-secondary btn-sm" style="color:#DC2626;display:none" onclick="crmClearAll('${k}')">✕ Clear filters</button>
     ${k === 'conv' ? '<button class="btn btn-primary btn-sm" onclick="crmPipeOpen()">Pipeline value</button>' : ''}
+    ${k === 'leads' ? '<button class="btn btn-primary btn-sm" onclick="crmLeadPipeOpen()">Pipeline value</button>' : ''}
   </div>
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px">
     <div id="${id('count')}" style="font-size:12px;color:var(--muted)"></div>
@@ -444,6 +445,52 @@ function crmPipeTile(i) {
   t.tile = (ks && !(t.tile && t.tile.join() === ks.join())) ? ks : null;
   t.page = 1; crmRefresh('conv');
 }
+/* ═══ Leads tab: full-screen estimate of the leads pipeline ═══
+   Uses the same segment guess and the same per-segment values as the Converted tab. Read-only: nothing is written to Zoho or to any lead. */
+let crmLpSel = -1;
+async function crmLeadPipeOpen() {
+  if (!crmPipeReady) await crmPipeLoad();
+  let ov = $('crmLeadPipe'); if (ov) ov.remove();
+  ov = document.createElement('div'); ov.id = 'crmLeadPipe';
+  ov.style.cssText = 'position:fixed;inset:0;background:var(--bg,#fff);z-index:99990;overflow:auto';
+  document.body.appendChild(ov); crmLpSel = -1; crmLeadPipeRender();
+}
+function crmLeadPipeRows() {
+  // The leads currently shown (search, date and column filters applied), each given a segment and the segment's value
+  return crmRowsFiltered('leads').map(l => {
+    const r = { Company: l.Company || '', Email: l.Email || '', Deal_Name: '', _lead: l, _deal: null };
+    r._seg = crmPipeGuess(r); r._val = crmPipeVals[r._seg] || 0; return r;
+  });
+}
+function crmLeadPipeRender() {
+  const ov = $('crmLeadPipe'); if (!ov) return;
+  const rows = crmLeadPipeRows(), agg = {}; CRM_PIPE_SEGS.forEach(([k]) => agg[k] = { n: 0, v: 0 });
+  rows.forEach(r => { agg[r._seg].n++; agg[r._seg].v += r._val; });
+  const totN = rows.length, totV = Object.values(agg).reduce((a, x) => a + x.v, 0);
+  const unset = CRM_PIPE_SEGS.some(([k]) => !crmPipeVals[k]);
+  const card = (l, n, v, hl, sub, i) => `<div onclick="crmLeadPipeSel(${i})" title="Click to list these leads" style="cursor:pointer;${i === crmLpSel ? 'outline:2px solid #FF4801;' : ''}flex:1;min-width:190px;background:${hl ? 'rgba(255,72,1,.08)' : 'var(--surface2)'};border:1px solid ${hl ? '#FF4801' : 'var(--border)'};border-radius:12px;padding:16px 20px">
+    <div style="font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em">${l}</div>
+    <div style="font-size:28px;font-weight:800;margin:4px 0">${crmFmtLakh(v)}</div><div style="font-size:12px;color:var(--muted)">${n.toLocaleString('en-IN')} lead${n === 1 ? '' : 's'}${sub ? ' &nbsp;(' + sub + ')' : ''}</div></div>`;
+  const tiles = CRM_PIPE_TILES.map(([l, ks], i) => card(l, ks.reduce((a, k) => a + agg[k].n, 0), ks.reduce((a, k) => a + agg[k].v, 0), false, ks.length > 1 ? 'Tier 1: ' + agg[ks[0]].n + ' | Tier 2/3: ' + agg[ks[1]].n : '', i)).join('');
+  const sel = crmLpSel >= 0 ? CRM_PIPE_TILES[crmLpSel] : null;
+  const list = sel ? rows.filter(r => sel[1].includes(r._seg)) : [];
+  const t = CRM_T.leads, filt = (t.q || t.from || t.to || Object.values(t.cols).some(v => v && v.trim())) ? 'The leads table filters are applied.' : 'All leads in the table are included.';
+  ov.innerHTML = `<div style="max-width:1300px;margin:0 auto;padding:28px 32px">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:22px">
+      <div><div style="font-size:24px;font-weight:800">Leads pipeline: estimated value</div>
+        <div style="font-size:13px;color:var(--muted);margin-top:4px">A rough estimate for One View users, from the approximate value set for each account type. ${filt} Nothing here is written to Zoho CRM.</div></div>
+      <div style="display:flex;gap:8px">${crmPipeCanEdit() ? '<button class="btn btn-secondary btn-sm" onclick="crmPipeOpen()">Edit values</button>' : ''}<button class="btn btn-primary btn-sm" onclick="document.getElementById(\'crmLeadPipe\').remove()">Close</button></div>
+    </div>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:10px">${tiles}${card('Estimated pipeline', totN, totV, true, '', -1)}</div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:20px">Each lead is counted at its account type's value. ${unset ? '<b style="color:#c0392b">Some values are 0: use Edit values (Admin / CMO) or Pipeline value on the Converted tab.</b>' : ''}</div>
+    ${sel ? `<div style="font-weight:800;font-size:15px;margin-bottom:8px">${sel[0]}: ${list.length.toLocaleString('en-IN')} lead${list.length === 1 ? '' : 's'}</div>
+    <div style="overflow-x:auto;border:1px solid var(--border);border-radius:10px"><table style="width:100%"><thead><tr><th>Lead</th><th>Company</th><th>Segment</th><th style="text-align:right">Est. value</th></tr></thead><tbody>
+      ${list.slice(0, 500).map(r => `<tr><td>${esc(r._lead.Full_Name || [r._lead.First_Name, r._lead.Last_Name].filter(Boolean).join(' ') || '-')}</td><td>${esc(r.Company || '-')}</td><td>${esc(CRM_PIPE_LABEL[r._seg])}</td><td style="text-align:right">${crmFmtLakh(r._val)}</td></tr>`).join('')}
+    </tbody></table></div>${list.length > 500 ? '<div style="font-size:12px;color:var(--muted);margin-top:6px">Showing the first 500.</div>' : ''}` : '<div style="font-size:13px;color:var(--muted)">Click a tile to list the leads in it.</div>'}
+  </div>`;
+}
+function crmLeadPipeSel(i) { crmLpSel = (i < 0 || i === crmLpSel) ? -1 : i; crmLeadPipeRender(); }
+
 function crmPipeOpen() {
   const can = crmPipeCanEdit();
   const ov = document.createElement('div'); ov.id = 'crmPipeOv';
@@ -471,7 +518,7 @@ async function crmPipeSave(btn) {
   try {
     for (const row of rows) await crmPipeUpsert('crm_segment_values', 'segment', row);
     rows.forEach(x => { if (x.segment === '_use_zoho_amount') crmPipeUseZoho = x.value_lakh !== 0; else crmPipeVals[x.segment] = x.value_lakh; });
-    crmPipeApply(CRM_T.conv.rows); crmRefresh('conv'); $('crmPipeOv').remove(); toast('Pipeline values saved', 'success');
+    crmPipeApply(CRM_T.conv.rows); crmRefresh('conv'); if ($('crmLeadPipe')) crmLeadPipeRender(); $('crmPipeOv').remove(); toast('Pipeline values saved', 'success');
   } catch (e) { msg.style.color = '#c0392b'; msg.textContent = 'Could not save: ' + e.message; btn.disabled = false; }
 }
 
