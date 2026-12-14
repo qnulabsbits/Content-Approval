@@ -2382,11 +2382,13 @@ async function loadDailyBriefs() {
       </div>
       <div class="page-actions">
         <input id="dbSearch" class="input" placeholder="Search briefs…" oninput="dbRender()" style="width:200px"/>
-        ${dbCanEdit() ? `<button onclick="dbRecipients()" class="btn btn-secondary btn-sm">✉ Recipients</button><button onclick="dbSendNow()" class="btn btn-secondary btn-sm">Send now</button>` : ''}
+        ${dbCanEdit() ? `<button onclick="dbRecipients()" class="btn btn-secondary btn-sm">✉ Recipients</button><button onclick="dbLogOpen()" class="btn btn-secondary btn-sm">Activity log</button><button onclick="dbSendNow()" class="btn btn-secondary btn-sm">Send now</button>` : ''}
         <button onclick="dbOpenForm()" class="btn btn-primary btn-sm">＋ Add brief</button>
       </div>
     </div>
+    <div id="dbUnsubBox"></div>
     <div id="dbBody"><div class="loading-row"><span class="spinner"></span> Loading briefs…</div></div>`;
+  dbuBanner();
   try {
     _dbList = await sbFetch('daily_briefs?order=brief_date.desc&select=*') || [];
     dbRender();
@@ -2489,7 +2491,7 @@ async function dbRecipients() {
         <input id="dbRecEmail" class="input" placeholder="name@qnulabs.com" style="flex:1"/>
         <input id="dbRecName" class="input" placeholder="Name (optional)" style="width:160px"/>
         <button class="btn btn-primary btn-sm" onclick="dbRecAdd()">Add</button></div>
-      <div style="font-size:11px;color:var(--muted);margin-top:8px">Only qnulabs.com addresses are accepted. “Alert” people also get a note if the brief did not generate.</div>
+      <div style="font-size:11px;color:var(--muted);margin-top:8px">Only qnulabs.com addresses are accepted. “Alert” people also get a note if the brief did not generate. CC: addresses copied on that person's email (separate several with commas). Someone who clicks Unsubscribe in the email stops getting the brief at once and stays off until an admin or the CMO clicks Approve.</div>
     </div></div>`;
   document.body.appendChild(ov);
   dbRecLoad();
@@ -2498,14 +2500,54 @@ async function dbRecLoad() {
   const box = $('dbRecList'); if (!box) return;
   try {
     const rows = await sbFetch('brief_recipients?order=created_at.asc&select=*') || [];
-    box.innerHTML = rows.length ? `<table class="table"><thead><tr><th>Email</th><th>Name</th><th>Active</th><th>Alert</th><th></th></tr></thead><tbody>${rows.map(r => `<tr>
-      <td>${rptEsc(r.email)}</td><td>${rptEsc(r.name || '')}</td>
-      <td><input type="checkbox" ${r.active ? 'checked' : ''} onchange="dbRecSet('${r.id}','active',this.checked)"></td>
+    _dbuRows = rows;
+    box.innerHTML = rows.length ? `<table class="table"><thead><tr><th>Email</th><th>Name</th><th title="Also copied on this person's brief">CC</th><th>Active</th><th>Alert</th><th></th></tr></thead><tbody>${rows.map(r => { const un = r.unsub_status === 'unsubscribed'; return `<tr>
+      <td>${rptEsc(r.email)}${un ? `<div style="font-size:11px;font-weight:700;color:#c0392b;margin-top:2px">Unsubscribed ${r.unsub_at ? dbuWhen(r.unsub_at) : ''}</div>` : ''}</td><td>${rptEsc(r.name || '')}</td>
+      <td><input class="input" style="min-width:150px;font-size:12px;padding:4px 6px" placeholder="cc1@qnulabs.com, cc2@…" value="${rptEsc(r.cc_emails || '')}" onchange="dbRecSetCc('${r.id}',this)"></td>
+      <td><input type="checkbox" ${r.active ? 'checked' : ''} ${un ? 'disabled title="Unsubscribed: approve first"' : ''} onchange="dbRecSet('${r.id}','active',this.checked)"></td>
       <td><input type="checkbox" ${r.alert ? 'checked' : ''} onchange="dbRecSet('${r.id}','alert',this.checked)"></td>
-      <td><button class="btn btn-secondary btn-xs" onclick="dbRecDel('${r.id}')">Remove</button></td></tr>`).join('')}</tbody></table>`
+      <td style="white-space:nowrap">${un ? `<button class="btn btn-primary btn-xs" onclick="dbuApprove('${r.id}')">Approve</button> ` : ''}<button class="btn btn-secondary btn-xs" onclick="dbRecDel('${r.id}')">Remove</button></td></tr>`; }).join('')}</tbody></table>`
       : '<div style="color:var(--muted);font-size:13px">No recipients yet. Add one below.</div>';
   } catch (e) { box.innerHTML = `<div style="color:#c0392b;font-size:13px">${rptEsc(e.message)}<br>Run daily_brief_mail.sql in Supabase first.</div>`; }
 }
+let _dbuRows = [];
+function dbuWhen(iso) { return new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true }); }
+async function dbRecSetCc(id, el) {
+  const list = (el.value || '').split(/[,;\s]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
+  const bad = list.find(x => !/^[^@\s]+@qnulabs\.com$/.test(x));
+  if (bad) { toast('CC must be qnulabs.com addresses: ' + bad, 'error'); dbRecLoad(); return; }
+  await dbRecSet(id, 'cc_emails', [...new Set(list)].join(', '));
+  toast('CC saved', 'success');
+}
+// Admin or CMO approves a person who unsubscribed: they receive the brief again from the next send.
+async function dbuApprove(id) {
+  let r = _dbuRows.find(x => x.id === id);
+  if (!r) { try { r = (await sbFetch(`brief_recipients?id=eq.${id}&select=*`) || [])[0]; } catch (_) {} }
+  if (!r) return;
+  if (!confirm(`Approve ${r.email} to receive the daily brief again?`)) return;
+  const now = new Date().toISOString(), by = SESSION?.email || '';
+  try {
+    await sbFetch(`brief_recipients?id=eq.${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify({ active: true, unsub_status: 'none', approved_by: by, approved_at: now }) });
+    sbFetch('email_log', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify({ module: 'reports', event: 'daily_brief_unsub', to_email: r.email, subject: 'Approved again by ' + by, status: 'approved', dedupe_key: `unsub-approve:${id}:${Date.now()}`, sent_by: by, sent_at: now }) }).catch(() => {});
+    toast('Approved. They will get the next brief.', 'success');
+    if ($('dbRecList')) dbRecLoad();
+    dbuBanner();
+  } catch (e) { toast('Could not approve: ' + e.message, 'error'); }
+}
+// Banner on the briefs page: who has unsubscribed and is waiting for approval
+async function dbuBanner() {
+  const box = $('dbUnsubBox'); if (!box || !dbCanEdit()) return;
+  try {
+    const rows = await sbFetch('brief_recipients?unsub_status=eq.unsubscribed&select=id,email,name,unsub_at&order=unsub_at.desc') || [];
+    _dbuRows = rows.length ? rows : _dbuRows;
+    box.innerHTML = rows.length ? `<div style="background:#FFF4EC;border:1px solid #F5C9A8;border-left:4px solid #F26522;border-radius:8px;padding:12px 16px;margin-bottom:14px">
+      <div style="font-weight:800;font-size:14px;margin-bottom:6px">${rows.length} unsubscribe request${rows.length > 1 ? 's' : ''} waiting for approval</div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:8px">These people clicked Unsubscribe in the daily brief email. They get no brief until an admin or the CMO approves.</div>
+      ${rows.map(r => `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:5px 0;border-top:1px solid #F5C9A8;font-size:13px"><span><b>${rptEsc(r.name || r.email)}</b>${r.name ? ` (${rptEsc(r.email)})` : ''} <span style="color:var(--muted);font-size:12px">· ${r.unsub_at ? dbuWhen(r.unsub_at) + ' IST' : ''}</span></span><button class="btn btn-primary btn-xs" onclick="dbuApprove('${r.id}')">Approve again</button></div>`).join('')}
+    </div>` : '';
+  } catch (_) { box.innerHTML = ''; }
+}
+
 async function dbRecAdd() {
   const email = ($('dbRecEmail').value || '').trim().toLowerCase();
   if (!/^[^@\s]+@qnulabs\.com$/.test(email)) { toast('Enter a valid qnulabs.com address', 'error'); return; }
@@ -2524,6 +2566,64 @@ async function dbRecDel(id) {
   catch (e) { toast('Could not remove: ' + e.message, 'error'); }
 }
 
+/* ── Activity log: every daily-brief email (who, when, status), filtered by date ── */
+let _dblRows = [];
+const DBL_TYPES = [['brief:', 'Daily brief'], ['nonews:', 'No-news notice'], ['brief-missing:', 'Not-ready alert'], ['unsub-notice:', 'Unsubscribe notice to admins'], ['unsub-approve:', 'Approved again'], ['unsub:', 'Unsubscribed']];
+function dblType(r) { const k = String(r.dedupe_key || ''); const t = DBL_TYPES.find(x => k.startsWith(x[0])); return t ? t[1] : (r.event === 'daily_brief_unsub' ? 'Unsubscribe' : 'Daily brief'); }
+function dblDay(d) { return new Date(d + 'T00:00:00+05:30').toISOString(); }
+function dblWhen(r) { return new Date(r.sent_at || r.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true }); }
+function dbLogOpen() {
+  const istToday = new Date(Date.now() + 5.5 * 3600e3), iso = d => d.toISOString().slice(0, 10);
+  const ov = document.createElement('div');
+  ov.id = 'dbLogOv';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:flex-start;justify-content:center;padding:30px 16px;overflow:auto';
+  ov.innerHTML = `<div style="background:var(--surface);border-radius:12px;max-width:1080px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,.25)">
+    <div style="padding:16px 22px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px">
+      <div><div style="font-weight:800;font-size:16px">Daily brief activity log</div><div style="font-size:12px;color:var(--muted)">Every daily CI brief email: who it went to, who was copied, when, and whether it was delivered. Times are IST.</div></div>
+      <div style="display:flex;gap:6px"><button class="btn btn-secondary btn-xs" onclick="dblCsv()">Download CSV</button><button class="btn btn-secondary btn-xs" onclick="document.getElementById('dbLogOv').remove()">✕</button></div></div>
+    <div style="padding:14px 22px;display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;border-bottom:1px solid var(--border)">
+      <label style="font-size:11px;font-weight:600;color:var(--muted)">From<br><input id="dblFrom" type="date" class="input" value="${iso(new Date(istToday.getTime() - 6 * 864e5))}"></label>
+      <label style="font-size:11px;font-weight:600;color:var(--muted)">To<br><input id="dblTo" type="date" class="input" value="${iso(istToday)}"></label>
+      <label style="font-size:11px;font-weight:600;color:var(--muted)">Type<br><select id="dblType" class="input" onchange="dblRender()"><option value="">All</option>${DBL_TYPES.map(t => `<option>${t[1]}</option>`).join('')}</select></label>
+      <label style="font-size:11px;font-weight:600;color:var(--muted)">Status<br><select id="dblStatus" class="input" onchange="dblRender()"><option value="">All</option><option>sent</option><option>failed</option><option>unsubscribed</option><option>approved</option><option>pending</option></select></label>
+      <label style="font-size:11px;font-weight:600;color:var(--muted);flex:1;min-width:160px">Search<br><input id="dblQ" class="input" placeholder="Email address…" oninput="dblRender()" style="width:100%"></label>
+      <button class="btn btn-primary btn-sm" onclick="dblLoad()">Show</button>
+    </div>
+    <div style="padding:10px 22px 4px;font-size:12px;color:var(--muted)" id="dblSum"></div>
+    <div style="padding:0 22px 20px;overflow:auto" id="dblBody"><div class="loading-row"><span class="spinner"></span> Loading…</div></div></div>`;
+  document.body.appendChild(ov);
+  dblLoad();
+}
+async function dblLoad() {
+  const f = $('dblFrom').value, t = $('dblTo').value; if (!f || !t) return;
+  const next = new Date(new Date(t + 'T00:00:00+05:30').getTime() + 864e5).toISOString();
+  $('dblBody').innerHTML = '<div class="loading-row"><span class="spinner"></span> Loading…</div>';
+  try {
+    _dblRows = await sbFetch(`email_log?event=in.(daily_brief,daily_brief_unsub)&created_at=gte.${encodeURIComponent(dblDay(f))}&created_at=lt.${encodeURIComponent(next)}&order=created_at.desc&limit=3000&select=id,created_at,sent_at,to_email,cc_emails,subject,status,error,sent_by,dedupe_key,event`) || [];
+    dblRender();
+  } catch (e) { $('dblBody').innerHTML = `<div style="color:#c0392b;font-size:13px">${rptEsc(e.message)}<br>Run daily_brief_v2.sql in Supabase first.</div>`; }
+}
+function dblFiltered() {
+  const ty = ($('dblType') || {}).value || '', st = ($('dblStatus') || {}).value || '', q = ((($('dblQ') || {}).value) || '').toLowerCase();
+  return _dblRows.filter(r => (!ty || dblType(r) === ty) && (!st || r.status === st) && (!q || (r.to_email + ' ' + (r.cc_emails || '')).toLowerCase().includes(q)));
+}
+function dblRender() {
+  const rows = dblFiltered(), n = s => rows.filter(r => r.status === s).length;
+  $('dblSum').textContent = `${rows.length} entr${rows.length === 1 ? 'y' : 'ies'} · ${n('sent')} sent · ${n('failed')} failed${n('unsubscribed') ? ' · ' + n('unsubscribed') + ' unsubscribed' : ''}`;
+  const col = s => s === 'sent' || s === 'approved' ? '#1a7f37' : s === 'failed' ? '#c0392b' : s === 'unsubscribed' ? '#b45309' : 'var(--muted)';
+  $('dblBody').innerHTML = rows.length ? `<table class="table" style="font-size:12.5px"><thead><tr><th>Date and time (IST)</th><th>Type</th><th>Sent to</th><th>CC</th><th>Status</th><th>By</th><th>Details</th></tr></thead><tbody>${rows.map(r => `<tr>
+    <td style="white-space:nowrap">${dblWhen(r)}</td><td>${rptEsc(dblType(r))}</td><td>${rptEsc(r.to_email)}</td><td>${rptEsc(r.cc_emails || '')}</td>
+    <td style="font-weight:700;color:${col(r.status)}">${rptEsc(r.status)}</td><td>${rptEsc(r.sent_by || '')}</td>
+    <td style="max-width:260px;color:var(--muted)">${rptEsc(r.error || r.subject || '')}</td></tr>`).join('')}</tbody></table>` : '<div style="padding:24px 0;color:var(--muted);font-size:13px">Nothing logged for these filters.</div>';
+}
+function dblCsv() {
+  const rows = dblFiltered(); if (!rows.length) { toast('Nothing to download', 'error'); return; }
+  const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const csv = ['Date and time (IST)', 'Type', 'Sent to', 'CC', 'Status', 'By', 'Details'].map(q).join(',') + '\n' + rows.map(r => [dblWhen(r), dblType(r), r.to_email, r.cc_emails || '', r.status, r.sent_by || '', r.error || r.subject || ''].map(q).join(',')).join('\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' }));
+  a.download = `daily-brief-activity-${$('dblFrom').value}-to-${$('dblTo').value}.csv`; a.click();
+}
+
 function dbSendNow() {
   const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
   const ov = document.createElement('div');
@@ -2534,6 +2634,7 @@ function dbSendNow() {
     <div style="font-size:12px;color:var(--muted);margin-bottom:14px">Uses the brief already saved for that date (committed by the morning task).</div>
     <label style="display:block;font-size:11px;font-weight:600;color:var(--muted);margin-bottom:10px">Date<input id="dbsDate" type="date" class="input" value="${today}" style="width:100%"/></label>
     <label style="display:block;font-size:11px;font-weight:600;color:var(--muted);margin-bottom:10px">Test: send only to these addresses, separated by commas (leave empty to send to everyone)<input id="dbsTo" class="input" placeholder="name@qnulabs.com" style="width:100%"/></label>
+    <label style="display:block;font-size:11px;font-weight:600;color:var(--muted);margin-bottom:10px">CC (optional): copied on every email in this send, separated by commas<input id="dbsCc" class="input" placeholder="name@qnulabs.com" style="width:100%"/></label>
     <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin-bottom:14px"><input id="dbsResend" type="checkbox"> Send again even if already sent today</label>
     <div id="dbsMsg" style="font-size:12px;margin-bottom:10px"></div>
     <div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn btn-secondary btn-sm" onclick="document.getElementById('dbSendOv').remove()">Close</button><button id="dbsGo" class="btn btn-primary btn-sm" onclick="dbSendNowGo()">Send</button></div></div>`;
@@ -2545,7 +2646,7 @@ async function dbSendNowGo() {
     const token = await getToken();
     const r = await fetch(SUPA_URL + '/functions/v1/daily-brief-mail', {
       method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPA_KEY, Authorization: 'Bearer ' + token },
-      body: JSON.stringify({ action: 'send_now', date: $('dbsDate').value, test_to: ($('dbsTo').value || '').trim() || undefined, resend: $('dbsResend').checked })
+      body: JSON.stringify({ action: 'send_now', date: $('dbsDate').value, test_to: ($('dbsTo').value || '').trim() || undefined, cc: ($('dbsCc').value || '').trim() || undefined, resend: $('dbsResend').checked })
     });
     const j = await r.json();
     if (j.error) throw new Error(j.error);

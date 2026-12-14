@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<meta name="robots" content="noindex,nofollow"/>
+<title>Unsubscribe | QNu Daily Brief</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet"/>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Inter',Arial,sans-serif;background:#F4F4F4;color:#1A1C20;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+.card{background:#fff;border:1px solid #E8E8E8;border-radius:8px;max-width:480px;width:100%;overflow:hidden}
+.top{background:#0A0A0A;padding:14px 22px;color:#ccc;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.bar{height:4px;background:#FF4801}
+.body{padding:26px 24px}
+h1{font-size:18px;font-weight:800;color:#F26522;margin-bottom:10px}
+p{font-size:14px;line-height:1.6;margin-bottom:12px}
+.muted{color:#6E7178;font-size:12px}
+button{background:#FF4801;color:#fff;border:0;border-radius:6px;font:700 14px 'Inter',Arial,sans-serif;padding:12px 22px;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}
+.ok{color:#1a7f37}.err{color:#c0392b}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="top">QNu Labs &middot; One View &middot; Daily Brief</div>
+  <div class="body" id="box"><p class="muted">Checking your link&hellip;</p></div>
+  <div class="bar"></div>
+</div>
+<script>
+const SUPA_URL = 'https://imtoahbuliuywiljxvpg.supabase.co';
+const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImltdG9haGJ1bGl1eXdpbGp4dnBnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAyMjU5NjIsImV4cCI6MjEwNTgwMTk2Mn0.xQAsTj5JWRScHpAflWc42X7LzU6LiZZVD6nu47u9Bxo';
+const TOKEN = new URLSearchParams(location.search).get('t') || '';
+const box = document.getElementById('box');
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+async function call(action){
+  const r = await fetch(SUPA_URL + '/functions/v1/daily-brief-mail', {
+    method:'POST', headers:{'Content-Type':'application/json', apikey:SUPA_KEY, Authorization:'Bearer ' + SUPA_KEY},
+    body: JSON.stringify({action, token:TOKEN})
+  });
+  return await r.json();
+}
+function done(already){
+  box.innerHTML = '<h1>You have been unsubscribed</h1><p class="ok">You will not receive the daily QNu Quantum Security CI Brief any more.</p>'
+    + '<p class="muted">' + (already ? 'This address was already unsubscribed. ' : '') + 'The One View admins and the CMO have been told. If this was a mistake, ask them to add you back.</p>';
+}
+async function init(){
+  if(!TOKEN){ box.innerHTML = '<h1>Link not valid</h1><p class="err">This unsubscribe link is incomplete. Please use the link from the email.</p>'; return; }
+  try{
+    const j = await call('unsub_info');
+    if(!j.ok){ box.innerHTML = '<h1>Link not valid</h1><p class="err">' + esc(j.error || 'This link is not valid.') + '</p>'; return; }
+    if(j.already){ done(true); return; }
+    box.innerHTML = '<h1>Unsubscribe from the daily brief?</h1>'
+      + '<p>Stop sending the QNu Quantum Security CI Brief to <strong>' + esc(j.email_masked) + '</strong>.</p>'
+      + '<p class="muted">The admins and the CMO will be told, and you will not get the brief again until one of them approves it.</p>'
+      + '<button id="go">Yes, unsubscribe me</button><p id="msg" class="muted" style="margin-top:12px"></p>';
+    document.getElementById('go').onclick = async function(){
+      this.disabled = true; document.getElementById('msg').textContent = 'Saving…';
+      try{ const k = await call('unsub_confirm'); if(!k.ok) throw new Error(k.error || 'Could not save'); done(k.already); }
+      catch(e){ this.disabled = false; document.getElementById('msg').innerHTML = '<span class="err">' + esc(e.message) + '</span>'; }
+    };
+  }catch(e){ box.innerHTML = '<h1>Something went wrong</h1><p class="err">Please try the link again in a minute.</p>'; }
+}
+init();
+</script>
+</body>
+</html>
