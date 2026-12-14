@@ -280,8 +280,11 @@ async function crmLoadAll(action, key, onProg) {
 function crmBuildConvRows() {
   const dealsById = {}, dealsByName = {};
   crmDeals.forEach(d => { dealsById[d.id] = d; if (d.Deal_Name) dealsByName[d.Deal_Name] = d; });
-  const used = new Set(), rows = [];
+  const used = new Set(), rows = [], seenLead = new Set();
+  // Zoho pages can overlap: keep each lead (and deal) once, by its id
+  crmDeals = crmDeals.filter((d, i, a) => !d.id || a.findIndex(x => x.id === d.id) === i);
   crmConvLeads.forEach(l => {
+    if (l.id && seenLead.has(l.id)) return; if (l.id) seenLead.add(l.id);
     const ref = l.Converted_Deal || {}, d = dealsById[ref.id] || dealsByName[ref.name] || null;
     if (d) used.add(d.id);
     rows.push({ id: 'L' + l.id, _lead: l, _deal: d,
@@ -407,7 +410,8 @@ function crmPipeRender(rows) {
   const box = $('crm_conv_pipe'); if (!box) return;
   const agg = {}; CRM_PIPE_SEGS.forEach(([k]) => agg[k] = { n: 0, v: 0 });
   let lost = 0;
-  (rows || []).forEach(r => { if (r._lost) { lost++; return; } const a = agg[r._seg]; if (a) { a.n++; a.v += Number(r.Approx_Value) || 0; } });
+  const seenDeal = new Set();   // several leads can point to one deal: count each deal once
+  (rows || []).forEach(r => { if (r._lost) { lost++; return; } const did = r._deal && r._deal.id; if (did) { if (seenDeal.has(did)) return; seenDeal.add(did); } const a = agg[r._seg]; if (a) { a.n++; a.v += Number(r.Approx_Value) || 0; } });
   const totN = Object.values(agg).reduce((s, a) => s + a.n, 0), totV = Object.values(agg).reduce((s, a) => s + a.v, 0);
   const sel = CRM_T.conv.tile ? CRM_PIPE_TILES.findIndex(x => x[1].join() === CRM_T.conv.tile.join()) : -1;
   const card = (l, n, v, hl, sub, ti) => `<div ${ti != null ? `onclick="crmPipeTile(${ti})" title="Click to show only these accounts"` : 'onclick="crmPipeTile(-1)" title="Click to show all"'} style="cursor:pointer;${ti != null && ti === sel ? 'outline:2px solid #FF4801;' : ''}flex:1;min-width:150px;background:${hl ? 'rgba(255,72,1,.08)' : 'var(--surface2)'};border:1px solid ${hl ? '#FF4801' : 'var(--border)'};border-radius:10px;padding:10px 14px">
