@@ -1165,7 +1165,7 @@ async function anxLoad(src) {
   }
 }
 
-function anxCanSync() { return ['admin', 'cmo'].includes(String((window.SESSION && (SESSION.role || (SESSION.profile && SESSION.profile.role))) || '').toLowerCase()); }
+function anxCanSync() { return ['admin', 'cmo'].includes(String((typeof SESSION !== "undefined" && SESSION && SESSION.role) || '').toLowerCase()); }
 
 function anxAgg(rows, metric, a, b, kind) {
   // rows within [a,b) for a metric; kind: sum | avg | last | ctr
