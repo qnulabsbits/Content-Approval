@@ -345,6 +345,14 @@ function crmParseAmt(t) { t = String(t || '').trim().toLowerCase().replace(/[₹
 // Dashboard tiles: Academy is one tile (Tier 1 + Tier 2/3 together); other segments have their own
 const CRM_PIPE_TILES = [['Academy', ['tier1', 'academy']], ['Enterprise', ['enterprise']], ['Banks / BFSI', ['bfsi']], ['Defence', ['defence']], ['Govt PSU', ['psu']], ['International', ['intl']]];
 
+// Save one row in One View's own tables: update it if it exists, otherwise add it. (Never touches Zoho.)
+async function crmPipeUpsert(table, keyCol, row) {
+  const H = { 'Content-Type': 'application/json' };
+  const upd = await sbFetch(`${table}?${keyCol}=eq.${encodeURIComponent(row[keyCol])}`, { method: 'PATCH', headers: H, body: JSON.stringify(row) });
+  if (Array.isArray(upd) && upd.length) return;
+  await sbFetch(table, { method: 'POST', headers: H, body: JSON.stringify(row) });
+}
+
 async function crmPipeLoad() {
   try {
     const [sv, ov] = await Promise.all([sbFetch('crm_segment_values?select=*'), sbFetch('crm_deal_overrides?select=*&limit=10000')]);
@@ -380,7 +388,7 @@ async function crmPipeSaveOv(id, patch) {
   const row = { row_key: id, segment: cur.segment || null, value_lakh: cur.value_lakh == null ? null : cur.value_lakh, ...patch, updated_by: (typeof SESSION !== 'undefined' && SESSION && SESSION.email) || '', updated_at: new Date().toISOString() };
   try {
     if (row.segment == null && row.value_lakh == null) { await sbFetch(`crm_deal_overrides?row_key=eq.${encodeURIComponent(id)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }); delete crmPipeOv[id]; }
-    else { await sbFetch('crm_deal_overrides', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([row]) }); crmPipeOv[id] = row; }
+    else { await crmPipeUpsert('crm_deal_overrides', 'row_key', row); crmPipeOv[id] = row; }
   } catch (e) { toast('Could not save: ' + e.message, 'error'); return false; }
   crmPipeApply(CRM_T.conv.rows); crmRefresh('conv'); return true;
 }
@@ -426,10 +434,10 @@ async function crmPipeSave(btn) {
   if (CRM_PIPE_SEGS.some(([k]) => Number.isNaN(crmParseAmt($('crmPv_' + k).value)))) { msg.style.color = '#c0392b'; msg.textContent = 'Type amounts like 50 L or 1.5 Cr.'; return; }
   btn.disabled = true; msg.style.color = 'var(--muted)'; msg.textContent = 'Saving…';
   try {
-    await sbFetch('crm_segment_values', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(rows) });
+    for (const row of rows) await crmPipeUpsert('crm_segment_values', 'segment', row);
     rows.forEach(x => { if (x.segment === '_use_zoho_amount') crmPipeUseZoho = x.value_lakh !== 0; else crmPipeVals[x.segment] = x.value_lakh; });
     crmPipeApply(CRM_T.conv.rows); crmRefresh('conv'); $('crmPipeOv').remove(); toast('Pipeline values saved', 'success');
-  } catch (e) { msg.style.color = '#c0392b'; msg.textContent = 'Could not save: ' + e.message + ' (run crm_pipeline.sql first)'; btn.disabled = false; }
+  } catch (e) { msg.style.color = '#c0392b'; msg.textContent = 'Could not save: ' + e.message; btn.disabled = false; }
 }
 
 async function crmEnsure(k, force) {
