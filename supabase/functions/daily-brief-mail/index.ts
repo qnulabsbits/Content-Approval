@@ -109,12 +109,13 @@ function emailHtml(date: string, data: any, utoken = "") {
 <tr><td style="background:#0A0A0A;padding:14px 24px;border-radius:6px 6px 0 0"><table role="presentation" width="100%"><tr>
 <td><img src="cid:qnulogo" width="120" alt="QNu Labs" style="display:block;border:0"></td>
 <td align="right" style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#CCCCCC">One View &middot; Daily Brief</td></tr></table></td></tr>
+<tr><td style="background:#FFF4EC;border-bottom:1px solid #F5D5BE;padding:9px 24px;font-size:12px;font-weight:700;color:#B8420A;text-align:center;letter-spacing:.02em">This is only for internal circulation.</td></tr>
 <tr><td style="padding:28px 24px 8px;font-size:14px;line-height:1.65"><p style="margin:0 0 4px;font-size:18px;font-weight:800;color:#F26522">QNu Quantum Security CI Brief</p>
 <p style="margin:0 0 14px;color:#6E7178">${esc(longDate(date))}</p>
 <p style="margin:0 0 6px;font-weight:700">Key takeaways</p><ul style="margin:0 0 14px;padding-left:20px">${tk}</ul>
 <p style="margin:0"><strong>The full brief is attached as a Word document.</strong></p></td></tr>
 <tr><td style="padding:8px 24px 28px"><a href="${APP_URL}/#reports" style="display:inline-block;background:#FF4801;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:12px 22px;border-radius:6px">Open in One View</a></td></tr>
-<tr><td style="padding:16px 24px 20px;border-top:1px solid #E8E8E8;font-size:11px;line-height:1.6;color:#6E7178">Automated message from One View. Please do not reply to this email.${unsubFoot(utoken)}</td></tr>
+<tr><td style="padding:16px 24px 20px;border-top:1px solid #E8E8E8;font-size:11px;line-height:1.6;color:#6E7178">Automated message from One View. This is only for internal circulation. Please do not reply to this email.${unsubFoot(utoken)}</td></tr>
 <tr><td style="height:4px;background:#FF4801;font-size:0;line-height:0;border-radius:0 0 6px 6px">&nbsp;</td></tr></table></td></tr></table></body></html>`;
 }
 
@@ -126,11 +127,12 @@ function noNewsHtml(date: string, data: any, utoken = "") {
 <tr><td style="background:#0A0A0A;padding:14px 24px;border-radius:6px 6px 0 0"><table role="presentation" width="100%"><tr>
 <td><img src="cid:qnulogo" width="120" alt="QNu Labs" style="display:block;border:0"></td>
 <td align="right" style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#CCCCCC">One View &middot; Daily Brief</td></tr></table></td></tr>
+<tr><td style="background:#FFF4EC;border-bottom:1px solid #F5D5BE;padding:9px 24px;font-size:12px;font-weight:700;color:#B8420A;text-align:center;letter-spacing:.02em">This is only for internal circulation.</td></tr>
 <tr><td style="padding:28px 24px 20px;font-size:14px;line-height:1.65"><p style="margin:0 0 4px;font-size:18px;font-weight:800;color:#F26522">QNu Quantum Security CI Brief</p>
 <p style="margin:0 0 14px;color:#6E7178">${esc(longDate(date))}</p>
 <p style="margin:0 0 8px"><strong>No new news today.</strong></p>
 <p style="margin:0">No new quantum-security developments were found since the last brief that were not already reported.${last} No Word document is attached today.</p></td></tr>
-<tr><td style="padding:16px 24px 20px;border-top:1px solid #E8E8E8;font-size:11px;line-height:1.6;color:#6E7178">Automated message from One View. Sent only to recipients who have the Alert option on. Please do not reply to this email.${unsubFoot(utoken)}</td></tr>
+<tr><td style="padding:16px 24px 20px;border-top:1px solid #E8E8E8;font-size:11px;line-height:1.6;color:#6E7178">Automated message from One View. This is only for internal circulation. Sent only to recipients who have the Alert option on. Please do not reply to this email.${unsubFoot(utoken)}</td></tr>
 <tr><td style="height:4px;background:#FF4801;font-size:0;line-height:0;border-radius:0 0 6px 6px">&nbsp;</td></tr></table></td></tr></table></body></html>`;
 }
 
