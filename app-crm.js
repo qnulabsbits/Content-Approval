@@ -1671,6 +1671,9 @@ async function luxLoadExisting() {
   const seen = (api) => { const set = new Set(); all.forEach(l => { let v = l[api]; if (v && typeof v === 'object') v = v.name; if (v) set.add(String(v).trim()); }); return [...set].sort((a, b) => a.localeCompare(b)); };
   Object.keys(LUX_DROPS).forEach(role => { if (!m.pick[role]) { const vals = seen(m.api[role]); m.pick[role] = vals.map(v => ({ l: v, v })); } });
   if (!m.pick.engagement.length) m.pick.engagement = [{ l: 'Partner', v: 'Partner' }, { l: 'Client', v: 'Client' }];
+  // Lead Source: only Website or Events are allowed for uploads (use Zoho's exact spelling when it has them)
+  const keep = (m.pick.source || []).filter(x => /^(website|events?)$/i.test(String(x.l).trim()));
+  m.pick.source = [/^website$/i, /^events?$/i].map((re, i) => keep.find(x => re.test(String(x.l).trim())) || [{ l: 'Website', v: 'Website' }, { l: 'Events', v: 'Events' }][i]);
 }
 
 async function luxTemplate(btn) {
@@ -1690,7 +1693,7 @@ async function luxTemplate(btn) {
     const ws3 = XLSX.utils.aoa_to_sheet([['How to fill this template'],
       ['1. Fill one lead per row on the "Leads" sheet. Delete the sample row first. Do not rename or reorder the column headings.'],
       ['2. Contact name is required (the last word is used as the Last Name). Company / Organisation is strongly recommended.'],
-      ['3. Lead Source, Customer Segment, Industry / Sector, Location / Region, Stage / Status and Client status (Pragati) must match the "Allowed values" sheet exactly, or be left blank.'],
+      ['3. Lead Source must be Website or Events (left blank, it is set to Events). Customer Segment, Industry / Sector, Location / Region, Stage / Status and Client status (Pragati) must match the "Allowed values" sheet exactly, or be left blank.'],
       ['4. Owner must be the name of an active Zoho user (see "Allowed values"), or be left blank.'],
       ['5. Email and Phone are used to detect duplicates, so fill them wherever you can.'],
       ['6. Where each column goes in Zoho: Event / Source = Lead Generator, Designation = Job Title, Stage / Status = Lead Status, Owner = Lead Owner, Client status (Pragati) = Engagement Type, Discussion / notes = Message, Email notes = Sales Feedback.'],
@@ -1760,7 +1763,7 @@ function luxParse(raw) {
     if (!any) return;
     if (/^example\b/i.test(cells.company || '') && /example\.com$/i.test(cells.email || '')) return;    // untouched sample row
     if (cells.contact && !last) { const p = cells.contact.split(/\s+/); last = p.length > 1 ? p.pop() : p[0]; first = first || p.join(' '); }
-    const rec = {}, notes = [], warn = [], disp = {};
+    const rec = {}, notes = [], warn = [], disp = {}; let badSrc = '';
     if (first) rec.First_Name = first; if (last) rec.Last_Name = last;
     disp.contact = [first, last].filter(Boolean).join(' ');
     if (cells.company) rec[m.api.company] = cells.company;
@@ -1771,10 +1774,12 @@ function luxParse(raw) {
     if (cells.gen) rec[m.api.gen] = cells.gen;
     if (cells.message) notes.push(cells.message);
     if (cells.feedback) rec[m.api.feedback] = cells.feedback;
+    if (!cells.source && cells.gen) cells.source = m.pick.source[1].l;          // event uploads default to Events
     Object.keys(LUX_DROPS).forEach(role => {
       const v = cells[role]; if (!v) return;
       const hd = LUX_DROPS[role];
       const mt = luxMatch(role, v);
+      if (!mt.ok && role === 'source') { badSrc = v; return; }
       if (mt.ok) rec[m.api[role]] = mt.v; else { warn.push(`${hd} "${v}" is not in the Zoho dropdown (saved in the note instead)`); notes.push(`${hd}: ${v}`); }
       disp[role] = v;
     });
@@ -1790,6 +1795,7 @@ function luxParse(raw) {
     const row = { n: n + 2, rec, disp, status: 'ok', note: '', selected: true };
     const email = (cells.email || '').toLowerCase(), ph = _luxIdx.ph(cells.phone);
     if (!rec.Last_Name) { row.status = 'bad'; row.note = 'Contact name is missing'; }
+    else if (badSrc) { row.status = 'bad'; row.note = `Lead Source "${badSrc}" is not allowed: use Website or Events`; }
     else if (cells.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cells.email)) { row.status = 'bad'; row.note = 'Email looks invalid'; }
     else if (email && _luxIdx.emails.has(email)) { row.status = 'dup'; row.note = 'Email already in Zoho' + (_luxIdx.emails.get(email) ? ' (' + _luxIdx.emails.get(email) + ')' : ''); }
     else if (ph && _luxIdx.phones.has(ph)) { row.status = 'dup'; row.note = 'Phone already in Zoho' + (_luxIdx.phones.get(ph) ? ' (' + _luxIdx.phones.get(ph) + ')' : ''); }
