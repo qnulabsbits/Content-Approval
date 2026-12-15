@@ -1569,8 +1569,31 @@ function luxLogOpen() {
       <input id="lxlQ" class="field-input" placeholder="Search name, company, email, file, uploader…" style="font-size:12px;padding:5px 8px;flex:1;min-width:200px" oninput="luxLogRender()">
       <button class="btn btn-secondary btn-sm" onclick="luxLogLoad()">Apply dates</button>
       <button class="btn btn-secondary btn-sm" onclick="luxLogCsv()">Download CSV</button></div>
+    <div id="lxlBack" style="padding:6px 22px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--border)"></div>
     <div id="lxlBody" style="padding:14px 22px;overflow:auto;flex:1"><div class="loading-row"><span class="spinner"></span> Loading…</div></div></div>`;
-  document.body.appendChild(o); luxLogLoad();
+  document.body.appendChild(o); luxLogLoad().then(luxLogBackfill);
+}
+// Imports done before the log existed: find them in Zoho by the note the old import wrote into Message
+// ("Met by (QNu): …", "Priority: …" and so on) and add them to the log once.
+const LUX_OLD_NOTE = /^(Date|ID|Lead type|LinkedIn|Met by \(QNu\)|Source at event|Interest area|Discussion \/ notes|Email notes \(to the point\)|Priority|Next step|Follow-up due|Follow-up status|Customer status|Card \/ contact captured|Verification status|Verification notes|Gifts given|Thank-you email sent|Pipeline value \(Rs Cr\)|Value basis): /m;
+let _luxBackDone = false;
+async function luxLogBackfill() {
+  const box = $('lxlBack'); if (!box || _luxBackDone) return;
+  box.innerHTML = '<span class="spinner"></span> Checking Zoho for leads imported before this log started…';
+  try {
+    if (!CRM_T.leads.loaded) await crmEnsure('leads');
+    const leads = (crmLeads || []).concat(crmConvLeads || []).filter(l => l.id && LUX_OLD_NOTE.test(String(l.Message || '')));
+    const have = new Set(((await sbFetch('crm_upload_log?select=zoho_id&zoho_id=neq.')) || []).map(r => r.zoho_id));
+    const nm = v => (v && typeof v === 'object' ? v.name : v) || '';
+    const add = leads.filter(l => !have.has(String(l.id))).map(l => ({
+      uploaded_at: l.Created_Time || new Date().toISOString(), uploaded_by: nm(l.Created_By) ? nm(l.Created_By) + ' (Zoho user)' : '', batch_id: 'earlier-' + String(l.Created_Time || '').slice(0, 10),
+      file_name: '(imported before the log started)', row_no: null, lead_name: l.Full_Name || [l.First_Name, l.Last_Name].filter(Boolean).join(' '), company: l.Company || '',
+      email: l.Email || '', phone: l.Phone || '', lead_generator: nm(l[crmGenKey || 'Lead_Generator']) || nm(l.Lead_Source), owner: nm(l.Owner), status: 'created', zoho_id: String(l.id), message: '' }));
+    for (let i = 0; i < add.length; i += 200) await sbFetch('crm_upload_log', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify(add.slice(i, i + 200)) });
+    _luxBackDone = true;
+    box.textContent = add.length ? `Added ${add.length} lead${add.length === 1 ? '' : 's'} imported before this log started (found in Zoho by their import note).` : 'Earlier imports are already in the log.';
+    if (add.length) { const f = $('lxlFrom'); const old = add.map(a => a.uploaded_at).sort()[0]; if (f && old && old.slice(0, 10) < f.value) f.value = old.slice(0, 10); await luxLogLoad(); }
+  } catch (e) { box.textContent = 'Could not check Zoho for earlier imports: ' + e.message; }
 }
 async function luxLogLoad() {
   const f = $('lxlFrom').value, t = $('lxlTo').value;
