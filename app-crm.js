@@ -21,7 +21,7 @@ const LEADS_FIELDS = [
   { key: 'SP_Source',                    label: 'SP Source', dd: 1 },
   { key: 'Customer_Segment',             label: 'Customer Segment', dd: 1 },
   { key: 'Owner',                        label: 'Lead Owner', render: v => v?.name||'-', dd: 1 },
-  { key: 'Created_By',                   label: 'Lead Generator', render: v => v?.name||'-', dd: 1 },
+  { key: 'Created_By',                   label: 'Lead Generator', render: v => (v && typeof v === 'object' ? v.name : v) || '-', dd: 1, gen: 1 },   // key is switched to the Zoho "Lead Generator" field once found (crmFixGenField)
   { key: 'Average_Time_Spent_Minutes',   label: 'Avg Time Spent (min)' },
   { key: 'Description',                  label: 'Description' },
   { key: 'Message',                      label: 'Message' },
@@ -522,6 +522,27 @@ async function crmPipeSave(btn) {
   } catch (e) { msg.style.color = '#c0392b'; msg.textContent = 'Could not save: ' + e.message; btn.disabled = false; }
 }
 
+// "Lead Generator" is a custom field in Zoho. Find its real API name (field list by label, else any key named like it)
+// so the column shows that field, not the user who created the record.
+let crmGenKey = null;
+async function crmFixGenField(rows) {
+  const col = LEADS_FIELDS.find(f => f.gen); if (!col) return;
+  if (!crmGenKey) {
+    try {
+      const token = await getToken();
+      const r = await fetch(ZOHO_CRM_EDGE, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, apikey: SUPA_KEY }, body: JSON.stringify({ action: 'get_lead_meta' }) });
+      const j = await r.json();
+      const f = j.success && (j.fields || []).find(x => /^lead\s*generator$/i.test(String(x.l || '').trim()));
+      if (f) crmGenKey = f.a;
+    } catch (_) { /* fall back below */ }
+    if (!crmGenKey) {
+      const keys = new Set(); (rows || []).slice(0, 300).forEach(r => Object.keys(r).forEach(x => keys.add(x)));
+      crmGenKey = [...keys].find(x => /lead_?generator/i.test(x)) || null;
+    }
+  }
+  if (crmGenKey && col.key !== crmGenKey) { col.key = crmGenKey; (rows || []).forEach(r => r.__q = null); }
+}
+
 async function crmEnsure(k, force) {
   const t = CRM_T[k], wrap = $(t.wrap); if (!wrap) return;
   if (t.loading) return;
@@ -531,7 +552,7 @@ async function crmEnsure(k, force) {
   msg(0);
   try {
     let partial = '';
-    if (k === 'leads') { const r = await crmLoadAll('get_leads', 'leads', msg); crmLeads = t.rows = r.rows; partial = r.partial; }
+    if (k === 'leads') { const r = await crmLoadAll('get_leads', 'leads', msg); crmLeads = t.rows = r.rows; partial = r.partial; await crmFixGenField(r.rows); }
     else if (k === 'deals') { const r = await crmLoadAll('get_deals', 'deals', msg); crmDeals = t.rows = r.rows; partial = r.partial; }
     else {
       const d = await crmLoadAll('get_deals', 'deals', msg); crmDeals = CRM_T.deals.rows = d.rows; CRM_T.deals.loaded = true;
