@@ -447,47 +447,139 @@ function crmPipeTile(i) {
 }
 /* ═══ Leads tab: full-screen estimate of the leads pipeline ═══
    Uses the same segment guess and the same per-segment values as the Converted tab. Read-only: nothing is written to Zoho or to any lead. */
-let crmLpSel = -1;
+let crmLpSel = -1, crmLp = { gen: '', segs: [], temp: '' }, crmLpTempKey = null;
+const CRM_LP_COLORS = ['#FF4801', '#2563EB', '#16A34A', '#9333EA', '#CA8A04', '#0891B2'];
 async function crmLeadPipeOpen() {
   if (!crmPipeReady) await crmPipeLoad();
   let ov = $('crmLeadPipe'); if (ov) ov.remove();
   ov = document.createElement('div'); ov.id = 'crmLeadPipe';
   ov.style.cssText = 'position:fixed;inset:0;background:var(--bg,#fff);z-index:99990;overflow:auto';
-  document.body.appendChild(ov); crmLpSel = -1; crmLeadPipeRender();
+  document.body.appendChild(ov); crmLpSel = -1; crmLp = { gen: '', segs: [], temp: '' }; crmLeadPipeRender();
 }
+// Hot / warm: read from whichever lead field holds those words (Rating, Lead Status, Lead Temperature...)
+function crmLpTemp(l) {
+  const pick = v => { const m = /\b(hot|warm|cold)\b/i.exec(typeof v === 'object' && v ? v.name || '' : String(v || '')); return m ? m[1][0].toUpperCase() + m[1].slice(1).toLowerCase() : ''; };
+  if (crmLpTempKey) return pick(l[crmLpTempKey]);
+  return '';
+}
+function crmLpFindTempKey(leads) {
+  if (crmLpTempKey !== null) return;
+  const score = {};
+  leads.slice(0, 2000).forEach(l => Object.keys(l).forEach(k => {
+    if (/^(Full_Name|First_Name|Last_Name|Company|Description|Message|Email|Designation)$/.test(k)) return;
+    const v = l[k]; if (typeof v !== 'string') return;
+    if (/^\s*(hot|warm|cold)\b/i.test(v)) score[k] = (score[k] || 0) + 1;
+  }));
+  const best = Object.entries(score).sort((a, b) => b[1] - a[1])[0];
+  crmLpTempKey = best ? best[0] : '';
+}
+function crmLpGen(l) { const k = crmGenKey || 'Created_By', v = l[k]; return (v && typeof v === 'object' ? v.name : v) || '(Blank)'; }
 function crmLeadPipeRows() {
-  // The leads currently shown (search, date and column filters applied), each given a segment and the segment's value
+  // The leads currently shown in the table (its filters applied), each given a segment, value, temperature, age
+  const now = Date.now();
   return crmRowsFiltered('leads').map(l => {
     const r = { Company: l.Company || '', Email: l.Email || '', Deal_Name: '', _lead: l, _deal: null };
-    r._seg = crmPipeGuess(r); r._val = crmPipeVals[r._seg] || 0; return r;
+    r._seg = crmPipeGuess(r); r._val = crmPipeVals[r._seg] || 0;
+    r._tile = CRM_PIPE_TILES.findIndex(t => t[1].includes(r._seg));
+    r._temp = crmLpTemp(l); r._gen = crmLpGen(l);
+    const ct = Date.parse(l.Created_Time || ''); r._age = isNaN(ct) ? null : Math.max(0, Math.floor((now - ct) / 86400e3));
+    return r;
   });
+}
+function crmLpPie(title, data, sub) {
+  const tot = data.reduce((a, d) => a + d[1], 0);
+  if (!tot) return `<div style="flex:1;min-width:280px;border:1px solid var(--border);border-radius:12px;padding:16px"><div style="font-weight:800;margin-bottom:6px">${title}</div><div style="font-size:12px;color:var(--muted)">No leads.</div></div>`;
+  let a0 = -Math.PI / 2, paths = '';
+  data.forEach(([l, v, c]) => {
+    if (!v) return;
+    const a1 = a0 + v / tot * Math.PI * 2;
+    if (v === tot) paths += `<circle cx="80" cy="80" r="70" fill="${c}"><title>${esc(l)}: ${v}</title></circle>`;
+    else {
+      const x0 = 80 + 70 * Math.cos(a0), y0 = 80 + 70 * Math.sin(a0), x1 = 80 + 70 * Math.cos(a1), y1 = 80 + 70 * Math.sin(a1);
+      paths += `<path d="M80 80 L${x0.toFixed(2)} ${y0.toFixed(2)} A70 70 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)} Z" fill="${c}" stroke="#fff" stroke-width="1.5"><title>${esc(l)}: ${v}</title></path>`;
+    }
+    a0 = a1;
+  });
+  const legend = data.filter(d => d[1]).map(([l, v, c]) => `<div style="display:flex;align-items:center;gap:8px;font-size:12px;margin:3px 0"><span style="width:10px;height:10px;border-radius:2px;background:${c};flex:none"></span><span style="flex:1">${esc(l)}</span><b>${v.toLocaleString('en-IN')}</b><span style="color:var(--muted);width:42px;text-align:right">${Math.round(v / tot * 100)}%</span></div>`).join('');
+  return `<div style="flex:1;min-width:280px;border:1px solid var(--border);border-radius:12px;padding:16px">
+    <div style="font-weight:800">${title}</div>${sub ? `<div style="font-size:11px;color:var(--muted);margin-top:2px">${sub}</div>` : ''}
+    <div style="display:flex;gap:16px;align-items:center;margin-top:10px"><svg viewBox="0 0 160 160" width="150" height="150" style="flex:none">${paths}</svg><div style="flex:1">${legend}</div></div></div>`;
 }
 function crmLeadPipeRender() {
   const ov = $('crmLeadPipe'); if (!ov) return;
-  const rows = crmLeadPipeRows(), agg = {}; CRM_PIPE_SEGS.forEach(([k]) => agg[k] = { n: 0, v: 0 });
+  crmLpFindTempKey(crmRowsFiltered('leads'));
+  const base = crmLeadPipeRows();
+  const gens = [...new Set(base.map(r => r._gen))].sort((a, b) => a === '(Blank)' ? 1 : b === '(Blank)' ? -1 : a.localeCompare(b));
+  // overlay filters: lead generator, segments, hot / warm
+  const rows = base.filter(r => (!crmLp.gen || r._gen === crmLp.gen) && (!crmLp.segs.length || crmLp.segs.includes(r._tile)) && (!crmLp.temp || (crmLp.temp === 'none' ? (!r._temp || r._temp === 'Cold') : r._temp === crmLp.temp)));
+  const agg = {}; CRM_PIPE_SEGS.forEach(([k]) => agg[k] = { n: 0, v: 0 });
   rows.forEach(r => { agg[r._seg].n++; agg[r._seg].v += r._val; });
   const totN = rows.length, totV = Object.values(agg).reduce((a, x) => a + x.v, 0);
   const unset = CRM_PIPE_SEGS.some(([k]) => !crmPipeVals[k]);
-  const card = (l, n, v, hl, sub, i) => `<div onclick="crmLeadPipeSel(${i})" title="Click to list these leads" style="cursor:pointer;${i === crmLpSel ? 'outline:2px solid #FF4801;' : ''}flex:1;min-width:190px;background:${hl ? 'rgba(255,72,1,.08)' : 'var(--surface2)'};border:1px solid ${hl ? '#FF4801' : 'var(--border)'};border-radius:12px;padding:16px 20px">
+  const card = (l, n, v, hl, sub, i) => `<div onclick="crmLeadPipeSel(${i})" title="Click to list these leads" style="cursor:pointer;${i === crmLpSel ? 'outline:2px solid #FF4801;' : ''}flex:1;min-width:170px;background:${hl ? 'rgba(255,72,1,.08)' : 'var(--surface2)'};border:1px solid ${hl ? '#FF4801' : 'var(--border)'};border-radius:12px;padding:14px 18px">
     <div style="font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em">${l}</div>
-    <div style="font-size:28px;font-weight:800;margin:4px 0">${crmFmtLakh(v)}</div><div style="font-size:12px;color:var(--muted)">${n.toLocaleString('en-IN')} lead${n === 1 ? '' : 's'}${sub ? ' &nbsp;(' + sub + ')' : ''}</div></div>`;
+    <div style="font-size:26px;font-weight:800;margin:4px 0">${crmFmtLakh(v)}</div><div style="font-size:12px;color:var(--muted)">${n.toLocaleString('en-IN')} lead${n === 1 ? '' : 's'}${sub ? ' &nbsp;(' + sub + ')' : ''}</div></div>`;
   const tiles = CRM_PIPE_TILES.map(([l, ks], i) => card(l, ks.reduce((a, k) => a + agg[k].n, 0), ks.reduce((a, k) => a + agg[k].v, 0), false, ks.length > 1 ? 'Tier 1: ' + agg[ks[0]].n + ' | Tier 2/3: ' + agg[ks[1]].n : '', i)).join('');
+  // temperature
+  const hot = rows.filter(r => r._temp === 'Hot'), warm = rows.filter(r => r._temp === 'Warm');
+  const tcard = (l, list, c, key) => `<div onclick="crmLpSet('temp','${key}')" style="cursor:pointer;flex:1;min-width:170px;border:1px solid ${crmLp.temp === key ? c : 'var(--border)'};${crmLp.temp === key ? 'outline:2px solid ' + c + ';' : ''}border-radius:12px;padding:14px 18px;background:var(--surface2)">
+    <div style="font-size:12px;font-weight:700;color:${c};text-transform:uppercase;letter-spacing:.04em">${l}</div>
+    <div style="font-size:26px;font-weight:800;margin:4px 0">${list.length.toLocaleString('en-IN')}</div><div style="font-size:12px;color:var(--muted)">${crmFmtLakh(list.reduce((a, r) => a + r._val, 0))} estimated</div></div>`;
+  // pies
+  const intl = rows.filter(r => r._seg === 'intl').length;
+  const pieDom = crmLpPie('Domestic vs International', [['Domestic (India)', totN - intl, '#2563EB'], ['International', intl, '#FF4801']], 'Number of leads');
+  const pieSeg = crmLpPie('Leads by segment', CRM_PIPE_TILES.map(([l, ks], i) => [l, rows.filter(r => ks.includes(r._seg)).length, CRM_LP_COLORS[i]]), 'Number of leads');
+  const buckets = [['0 to 30 days', 0, 30, '#16A34A'], ['31 to 90 days', 31, 90, '#CA8A04'], ['91 to 180 days', 91, 180, '#FF4801'], ['Over 180 days', 181, 1e9, '#B91C1C']];
+  const pieAge = crmLpPie('Lead aging', buckets.map(([l, a, b, c]) => [l, rows.filter(r => r._age != null && r._age >= a && r._age <= b).length, c]), 'Days since the lead was created');
+  const med = a => { if (!a.length) return null; a = a.slice().sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
+  const ageRows = CRM_PIPE_TILES.map(([l, ks], i) => {
+    const ages = rows.filter(r => ks.includes(r._seg) && r._age != null).map(r => r._age);
+    if (!ages.length) return '';
+    const avg = Math.round(ages.reduce((a, x) => a + x, 0) / ages.length);
+    return `<tr><td><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${CRM_LP_COLORS[i]};margin-right:6px"></span>${l}</td><td style="text-align:right">${ages.length}</td><td style="text-align:right">${avg}</td><td style="text-align:right">${med(ages)}</td>${buckets.map(([, a, b]) => `<td style="text-align:right">${ages.filter(x => x >= a && x <= b).length}</td>`).join('')}</tr>`;
+  }).join('');
   const sel = crmLpSel >= 0 ? CRM_PIPE_TILES[crmLpSel] : null;
   const list = sel ? rows.filter(r => sel[1].includes(r._seg)) : [];
   const t = CRM_T.leads, filt = (t.q || t.from || t.to || Object.values(t.cols).some(v => v && v.trim())) ? 'The leads table filters are applied.' : 'All leads in the table are included.';
+  const chip = (on, label, js) => `<button class="btn btn-sm ${on ? 'btn-primary' : 'btn-secondary'}" onclick="${js}">${label}</button>`;
   ov.innerHTML = `<div style="max-width:1300px;margin:0 auto;padding:28px 32px">
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:22px">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:18px">
       <div><div style="font-size:24px;font-weight:800">Leads pipeline: estimated value</div>
         <div style="font-size:13px;color:var(--muted);margin-top:4px">A rough estimate for One View users, from the approximate value set for each account type. ${filt} Nothing here is written to Zoho CRM.</div></div>
       <div style="display:flex;gap:8px">${crmPipeCanEdit() ? '<button class="btn btn-secondary btn-sm" onclick="crmPipeOpen()">Edit values</button>' : ''}<button class="btn btn-primary btn-sm" onclick="document.getElementById(\'crmLeadPipe\').remove()">Close</button></div>
     </div>
-    <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:10px">${tiles}${card('Estimated pipeline', totN, totV, true, '', -1)}</div>
-    <div style="font-size:12px;color:var(--muted);margin-bottom:20px">Each lead is counted at its account type's value. ${unset ? '<b style="color:#c0392b">Some values are 0: use Edit values (Admin / CMO) or Pipeline value on the Converted tab.</b>' : ''}</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:12px 14px;border:1px solid var(--border);border-radius:12px;margin-bottom:18px">
+      <label style="font-size:12px;font-weight:700;color:var(--muted)">Lead Generator
+        <select class="field-select" style="margin-left:6px;font-size:13px;padding:5px 8px;width:auto;max-width:260px" onchange="crmLpSet('gen',this.value)">
+          <option value="">All</option>${gens.map(g => `<option value="${esc(g)}"${g === crmLp.gen ? ' selected' : ''}>${esc(g)}</option>`).join('')}</select></label>
+      <span style="width:1px;height:24px;background:var(--border)"></span>
+      <span style="font-size:12px;font-weight:700;color:var(--muted)">Segment</span>
+      ${chip(!crmLp.segs.length, 'All', "crmLpSet('segs',-1)")}${CRM_PIPE_TILES.map(([l], i) => chip(crmLp.segs.includes(i), l, `crmLpSet('segs',${i})`)).join('')}
+      ${(crmLp.gen || crmLp.segs.length || crmLp.temp) ? `<button class="btn btn-secondary btn-sm" style="color:#DC2626" onclick="crmLpSet('clear')">Clear filters</button>` : ''}
+    </div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:10px">${tiles}${card('Estimated pipeline', totN, totV, true, '', -1)}</div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:18px">Each lead is counted at its account type's value. Click a tile to list its leads. ${unset ? '<b style="color:#c0392b">Some values are 0: use Edit values (Admin / CMO).</b>' : ''}</div>
+    <div style="font-weight:800;font-size:15px;margin-bottom:8px">Hot and warm leads</div>
+    ${crmLpTempKey ? `<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:6px">${tcard('Hot', hot, '#DC2626', 'Hot')}${tcard('Warm', warm, '#CA8A04', 'Warm')}${tcard('Not marked', rows.filter(r => !r._temp || r._temp === 'Cold'), '#64748B', 'none')}</div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:20px">Read from the Zoho field “${esc(crmLpTempKey.replace(/_/g, ' '))}”. Click a card to filter everything on this page.</div>`
+      : `<div style="font-size:12px;color:#c0392b;margin-bottom:20px">No lead field with Hot / Warm values was found. Tell us which Zoho field holds it.</div>`}
+    <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:14px">${pieDom}${pieSeg}</div>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:20px">${pieAge}
+      <div style="flex:1.4;min-width:340px;border:1px solid var(--border);border-radius:12px;padding:16px;overflow-x:auto"><div style="font-weight:800">Aging by segment</div><div style="font-size:11px;color:var(--muted);margin:2px 0 8px">Days since the lead was created</div>
+        <table style="width:100%;font-size:12px"><thead><tr><th>Segment</th><th style="text-align:right">Leads</th><th style="text-align:right">Avg days</th><th style="text-align:right">Median</th>${buckets.map(b => `<th style="text-align:right">${b[0].replace(' days', 'd').replace('Over ', '>')}</th>`).join('')}</tr></thead><tbody>${ageRows || '<tr><td colspan="8">No leads.</td></tr>'}</tbody></table></div>
+    </div>
     ${sel ? `<div style="font-weight:800;font-size:15px;margin-bottom:8px">${sel[0]}: ${list.length.toLocaleString('en-IN')} lead${list.length === 1 ? '' : 's'}</div>
-    <div style="overflow-x:auto;border:1px solid var(--border);border-radius:10px"><table style="width:100%"><thead><tr><th>Lead</th><th>Company</th><th>Segment</th><th style="text-align:right">Est. value</th></tr></thead><tbody>
-      ${list.slice(0, 500).map(r => `<tr><td>${esc(r._lead.Full_Name || [r._lead.First_Name, r._lead.Last_Name].filter(Boolean).join(' ') || '-')}</td><td>${esc(r.Company || '-')}</td><td>${esc(CRM_PIPE_LABEL[r._seg])}</td><td style="text-align:right">${crmFmtLakh(r._val)}</td></tr>`).join('')}
-    </tbody></table></div>${list.length > 500 ? '<div style="font-size:12px;color:var(--muted);margin-top:6px">Showing the first 500.</div>' : ''}` : '<div style="font-size:13px;color:var(--muted)">Click a tile to list the leads in it.</div>'}
+    <div style="overflow-x:auto;border:1px solid var(--border);border-radius:10px"><table style="width:100%"><thead><tr><th>Lead</th><th>Company</th><th>Lead Generator</th><th>Hot / Warm</th><th style="text-align:right">Age (days)</th><th>Segment</th><th style="text-align:right">Est. value</th></tr></thead><tbody>
+      ${list.slice(0, 500).map(r => `<tr><td>${esc(r._lead.Full_Name || [r._lead.First_Name, r._lead.Last_Name].filter(Boolean).join(' ') || '-')}</td><td>${esc(r.Company || '-')}</td><td>${esc(r._gen)}</td><td>${esc(r._temp || '-')}</td><td style="text-align:right">${r._age ?? '-'}</td><td>${esc(CRM_PIPE_LABEL[r._seg])}</td><td style="text-align:right">${crmFmtLakh(r._val)}</td></tr>`).join('')}
+    </tbody></table></div>${list.length > 500 ? '<div style="font-size:12px;color:var(--muted);margin-top:6px">Showing the first 500.</div>' : ''}` : ''}
   </div>`;
+}
+function crmLpSet(what, v) {
+  if (what === 'gen') crmLp.gen = v;
+  else if (what === 'segs') crmLp.segs = v < 0 ? [] : (crmLp.segs.includes(v) ? crmLp.segs.filter(x => x !== v) : crmLp.segs.concat(v));
+  else if (what === 'temp') crmLp.temp = crmLp.temp === v ? '' : v;
+  else if (what === 'clear') crmLp = { gen: '', segs: [], temp: '' };
+  crmLeadPipeRender();
 }
 function crmLeadPipeSel(i) { crmLpSel = (i < 0 || i === crmLpSel) ? -1 : i; crmLeadPipeRender(); }
 
