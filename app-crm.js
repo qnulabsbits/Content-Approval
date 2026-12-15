@@ -1774,7 +1774,7 @@ function luxParse(raw) {
     if (cells.gen) rec[m.api.gen] = cells.gen;
     if (cells.message) notes.push(cells.message);
     if (cells.feedback) rec[m.api.feedback] = cells.feedback;
-    if (!cells.source && cells.gen) cells.source = m.pick.source[1].l;          // event uploads default to Events
+    if (!cells.source && cells.gen) cells.source = ((m.pick.source || [])[1] || { l: 'Events' }).l;          // event uploads default to Events
     Object.keys(LUX_DROPS).forEach(role => {
       const v = cells[role]; if (!v) return;
       const hd = LUX_DROPS[role];
