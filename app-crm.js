@@ -941,6 +941,7 @@ function renderBusinessCards() {
     <div style="font-size:13px;color:var(--muted)">${bizCards.length} card(s) scanned</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button onclick="luxOpen()" class="btn btn-secondary btn-sm">Import leads from Excel</button>
+      <button onclick="luxLogOpen()" class="btn btn-secondary btn-sm">Upload activity log</button>
       <button onclick="bizCardsExportExcel()" class="btn btn-secondary btn-sm">Export Excel</button>
       <button onclick="bizStartScan()" class="btn btn-primary btn-sm">+ Add Cards</button>
     </div>
@@ -1499,22 +1500,37 @@ async function anxSync(src) {
 ═══════════════════════════════════════════════════ */
 // The template headings, in order. role = where the value goes in Zoho; any heading
 // without a role is written into the lead's Message note as "Heading: value".
+// Only headings that have a box on Zoho's Create Lead form. role = the Zoho field it fills.
 const LUX_HEADERS = [
-  ['Event / Source', 'source'], ['Date', ''], ['ID', ''], ['Lead type', ''], ['Company / Organisation', 'company'], ['Contact name', 'contact'],
-  ['Designation', 'designation'], ['Industry / Sector', 'industry'], ['Location / Region', 'location'], ['Email', 'email'], ['Phone', 'phone'],
-  ['LinkedIn', ''], ['Met by (QNu)', ''], ['Source at event', ''], ['Interest area', ''], ['Discussion / notes', ''], ['Email notes (to the point)', ''],
-  ['Priority', ''], ['Stage / Status', 'status'], ['Next step', ''], ['Owner', 'owner'], ['Follow-up due', ''], ['Follow-up status', ''],
-  ['Customer status', ''], ['Client status (Pragati)', 'engagement'], ['Card / contact captured', ''], ['Verification status', ''], ['Verification notes', ''],
-  ['Gifts given', ''], ['Thank-you email sent', ''], ['Pipeline value (Rs Cr)', ''], ['Value basis', '']];
-const LUX_SAMPLE = { 'Event / Source': 'Sample Event', 'Date': '09 Dec 2026', 'ID': 'S-001', 'Company / Organisation': 'Example Bank Ltd', 'Contact name': 'Sample Person',
+  ['Event / Source', 'gen'],                    // Zoho: Lead Generator (free text, e.g. "Thailand Roundtable 2026")
+  ['Lead Source', 'source'],                    // Zoho: Lead Source (dropdown)
+  ['Customer Segment', 'segment'],              // Zoho: Customer Segment (dropdown)
+  ['Company / Organisation', 'company'],        // Zoho: Company
+  ['Contact name', 'contact'],                  // Zoho: First Name + Last Name
+  ['Designation', 'designation'],               // Zoho: Job Title
+  ['Industry / Sector', 'industry'],            // Zoho: Industry (dropdown)
+  ['Location / Region', 'location'],            // Zoho: Location (dropdown)
+  ['Email', 'email'],                           // Zoho: Email
+  ['Phone', 'phone'],                           // Zoho: Phone
+  ['Phone 2', 'phone2'],                        // Zoho: Phone 2
+  ['Stage / Status', 'status'],                 // Zoho: Lead Status (dropdown)
+  ['Owner', 'owner'],                           // Zoho: Lead Owner (a Zoho user)
+  ['Client status (Pragati)', 'engagement'],    // Zoho: Engagement Type (Partner / Client)
+  ['Discussion / notes', 'message'],            // Zoho: Message
+  ['Email notes (to the point)', 'feedback']];  // Zoho: Sales Feedback
+const LUX_SAMPLE = { 'Event / Source': 'Sample Event 2026', 'Company / Organisation': 'Example Bank Ltd', 'Contact name': 'Sample Person',
   'Designation': 'CISO', 'Email': 'sample.person@example.com', 'Phone': '9876543210', 'Discussion / notes': 'Delete this sample row before uploading' };
 // Zoho label (as shown on the Create Lead form) and fallback API name for each role
 const LUX_ZOHO = { company: [['Company'], 'Company'], designation: [['Job Title', 'Designation'], 'Designation'], industry: [['Industry'], 'Industry'],
   location: [['Location'], 'Location'], source: [['Lead Source'], 'Lead_Source'], status: [['Lead Status'], 'Lead_Status'],
-  engagement: [['Engagement Type'], 'Engagement_Type'], email: [['Email'], 'Email'], phone: [['Phone'], 'Phone'], message: [['Message'], 'Message'] };
+  engagement: [['Engagement Type'], 'Engagement_Type'], email: [['Email'], 'Email'], phone: [['Phone'], 'Phone'], phone2: [['Phone 2'], 'Phone_2'],
+  message: [['Message'], 'Message'], feedback: [['Sales Feedback'], 'Sales_Feedback'], gen: [['Lead Generator'], 'Lead_Generator'],
+  segment: [['Customer Segment'], 'Customer_Segment'] };
+const LUX_DROPS = { industry: 'Industry / Sector', location: 'Location / Region', source: 'Lead Source', segment: 'Customer Segment', status: 'Stage / Status', engagement: 'Client status (Pragati)' };
 const LUX_ALIAS = { firstname: 'first', lastname: 'last', fullname: 'contact', name: 'contact', organisation: 'company', organization: 'company', company: 'company',
-  title: 'designation', jobtitle: 'designation', industry: 'industry', location: 'location', leadsource: 'source', leadstatus: 'status', engagementtype: 'engagement' };
-let _luxRows = [], _luxIdx = null, _luxMeta = null, _luxBusy = false;
+  title: 'designation', jobtitle: 'designation', industry: 'industry', location: 'location', leadsource: 'source', leadstatus: 'status', engagementtype: 'engagement',
+  leadgenerator: 'gen', leadtype: 'segment', customersegment: 'segment', phone2: 'phone2', message: 'message', salesfeedback: 'feedback' };
+let _luxRows = [], _luxIdx = null, _luxMeta = null, _luxBusy = false, _luxIgnored = [], _luxFile = '';
 
 const luxNorm = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
 const LUX_BYNORM = {}; LUX_HEADERS.forEach(([h, r]) => LUX_BYNORM[luxNorm(h)] = { h, r });
@@ -1535,6 +1551,60 @@ function luxOpen() {
   document.body.appendChild(o);
   luxStep1();
 }
+/* ── Upload activity log: which leads came in through the Excel import ── */
+let _luxLog = [];
+function luxLogOpen() {
+  document.getElementById('luxLogOv')?.remove();
+  const o = document.createElement('div'); o.id = 'luxLogOv';
+  o.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px';
+  const iso = d => d.toISOString().slice(0, 10), to = new Date(), from = new Date(Date.now() - 30 * 86400e3);
+  o.innerHTML = `<div style="background:var(--surface);border-radius:14px;max-width:1250px;width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 8px 40px rgba(0,0,0,0.3)">
+    <div style="padding:16px 22px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
+      <div><div style="font-size:15px;font-weight:700">Excel upload activity log</div><div style="font-size:12px;color:var(--muted)">Every row from every Excel import: who uploaded it, when, and what happened in Zoho.</div></div>
+      <button onclick="document.getElementById('luxLogOv').remove()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--muted)">✕</button></div>
+    <div style="padding:12px 22px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--border)">
+      <label style="font-size:12px;color:var(--muted)">From <input id="lxlFrom" type="date" class="field-input" value="${iso(from)}" style="font-size:12px;padding:4px 6px;width:auto"></label>
+      <label style="font-size:12px;color:var(--muted)">To <input id="lxlTo" type="date" class="field-input" value="${iso(to)}" style="font-size:12px;padding:4px 6px;width:auto"></label>
+      <select id="lxlStatus" class="field-select" style="font-size:12px;padding:4px 6px;width:auto" onchange="luxLogRender()"><option value="">All results</option><option value="created">Added to Zoho</option><option value="duplicate">Duplicate</option><option value="failed">Failed</option><option value="invalid">Invalid</option><option value="not selected">Not selected</option></select>
+      <input id="lxlQ" class="field-input" placeholder="Search name, company, email, file, uploader…" style="font-size:12px;padding:5px 8px;flex:1;min-width:200px" oninput="luxLogRender()">
+      <button class="btn btn-secondary btn-sm" onclick="luxLogLoad()">Apply dates</button>
+      <button class="btn btn-secondary btn-sm" onclick="luxLogCsv()">Download CSV</button></div>
+    <div id="lxlBody" style="padding:14px 22px;overflow:auto;flex:1"><div class="loading-row"><span class="spinner"></span> Loading…</div></div></div>`;
+  document.body.appendChild(o); luxLogLoad();
+}
+async function luxLogLoad() {
+  const f = $('lxlFrom').value, t = $('lxlTo').value;
+  const q = ['select=*', 'order=uploaded_at.desc', 'limit=5000'];
+  if (f) q.push('uploaded_at=gte.' + new Date(f + 'T00:00:00+05:30').toISOString());
+  if (t) q.push('uploaded_at=lte.' + new Date(t + 'T23:59:59+05:30').toISOString());
+  try { _luxLog = await sbFetch('crm_upload_log?' + q.join('&')) || []; luxLogRender(); }
+  catch (e) { $('lxlBody').innerHTML = `<div style="color:#c0392b;font-size:13px">Could not load the log: ${esc(e.message)}</div>`; }
+}
+function luxLogRows() {
+  const st = $('lxlStatus').value, q = $('lxlQ').value.trim().toLowerCase();
+  return _luxLog.filter(r => (!st || r.status === st) && (!q || [r.lead_name, r.company, r.email, r.phone, r.file_name, r.uploaded_by, r.lead_generator].join(' ').toLowerCase().includes(q)));
+}
+function luxLogRender() {
+  const rows = luxLogRows(), col = { created: '#10B981', duplicate: '#6B7280', failed: '#EF4444', invalid: '#EF4444', 'not selected': '#F59E0B' };
+  const lab = { created: 'Added to Zoho', duplicate: 'Duplicate', failed: 'Failed', invalid: 'Invalid', 'not selected': 'Not selected' };
+  const files = new Set(rows.map(r => r.batch_id)).size, added = rows.filter(r => r.status === 'created').length;
+  const dt = v => new Date(v).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  $('lxlBody').innerHTML = `<div style="font-size:12px;color:var(--muted);margin-bottom:10px">${rows.length.toLocaleString('en-IN')} rows from ${files} upload${files === 1 ? '' : 's'} · <b style="color:#10B981">${added.toLocaleString('en-IN')} added to Zoho</b></div>
+    ${rows.length ? `<div style="overflow:auto;border:1px solid var(--border);border-radius:8px"><table><thead><tr><th>Uploaded</th><th>By</th><th>File</th><th>Row</th><th>Lead</th><th>Company</th><th>Email</th><th>Phone</th><th>Event / Source</th><th>Result</th><th>Note</th></tr></thead><tbody>
+    ${rows.slice(0, 1000).map(r => `<tr><td style="white-space:nowrap">${dt(r.uploaded_at)}</td><td>${esc(r.uploaded_by || '-')}</td><td>${esc(r.file_name || '-')}</td><td class="td-num">${r.row_no ?? ''}</td>
+      <td>${r.zoho_id ? `<a href="https://crm.zoho.in/crm/org60027498797/tab/Leads/${esc(r.zoho_id)}" target="_blank" rel="noopener">${esc(r.lead_name || '-')}</a>` : esc(r.lead_name || '-')}</td>
+      <td>${esc(r.company || '')}</td><td>${esc(r.email || '')}</td><td>${esc(r.phone || '')}</td><td>${esc(r.lead_generator || '')}</td>
+      <td><span style="font-size:10px;font-weight:700;color:${col[r.status] || '#6B7280'};background:${col[r.status] || '#6B7280'}22;border-radius:10px;padding:2px 8px;white-space:nowrap">${lab[r.status] || esc(r.status)}</span></td>
+      <td style="font-size:11px;color:var(--muted);white-space:normal;min-width:180px">${esc(r.message || '')}</td></tr>`).join('')}</tbody></table></div>
+    ${rows.length > 1000 ? '<div style="font-size:12px;color:var(--muted);margin-top:6px">Showing the first 1,000. Use Download CSV for all.</div>' : ''}` : '<div style="font-size:13px;color:var(--muted)">No uploads in this period.</div>'}`;
+}
+function luxLogCsv() {
+  const rows = luxLogRows(), h = ['uploaded_at', 'uploaded_by', 'file_name', 'row_no', 'lead_name', 'company', 'email', 'phone', 'lead_generator', 'owner', 'status', 'zoho_id', 'message'];
+  const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const csv = [h.join(',')].concat(rows.map(r => h.map(k => q(r[k])).join(','))).join('\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = 'OneView_Lead_Upload_Log.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+}
 function luxClose() { if (_luxBusy && !confirm('Import is running. Close anyway?')) return; document.getElementById('luxOverlay')?.remove(); }
 function luxStep1() {
   _luxRows = [];
@@ -1543,7 +1613,7 @@ function luxStep1() {
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
       <div style="border:1px solid var(--border);border-radius:10px;padding:16px">
         <div style="font-weight:700;margin-bottom:6px">1. Download the template</div>
-        <div style="font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:12px">Use this template only. Contact name, company, designation, email, phone, industry, location, event/source, stage/status, owner and client status go into the matching Zoho fields. <b>Every other column is saved in the lead's Message note.</b> A second sheet lists the allowed dropdown values.</div>
+        <div style="font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:12px">Use this template only. Every column fills one box on Zoho's Create Lead form: Event / Source goes to Lead Generator, Designation to Job Title, Stage / Status to Lead Status, Client status (Pragati) to Engagement Type, Discussion / notes to Message and Email notes to Sales Feedback. Columns that are not in the template are not uploaded.</div>
         <button class="btn btn-secondary btn-sm" onclick="luxTemplate(this)">Download template (.xlsx)</button>
       </div>
       <div style="border:1px solid var(--border);border-radius:10px;padding:16px">
@@ -1599,7 +1669,7 @@ async function luxLoadExisting() {
   // when Zoho's field list could not be read, fall back to values already used in leads
   const m = await luxLoadMeta();
   const seen = (api) => { const set = new Set(); all.forEach(l => { let v = l[api]; if (v && typeof v === 'object') v = v.name; if (v) set.add(String(v).trim()); }); return [...set].sort((a, b) => a.localeCompare(b)); };
-  ['industry', 'location', 'source', 'status', 'engagement'].forEach(role => { if (!m.pick[role]) { const vals = seen(m.api[role]); m.pick[role] = vals.map(v => ({ l: v, v })); } });
+  Object.keys(LUX_DROPS).forEach(role => { if (!m.pick[role]) { const vals = seen(m.api[role]); m.pick[role] = vals.map(v => ({ l: v, v })); } });
   if (!m.pick.engagement.length) m.pick.engagement = [{ l: 'Partner', v: 'Partner' }, { l: 'Client', v: 'Client' }];
 }
 
@@ -1610,7 +1680,7 @@ async function luxTemplate(btn) {
     const m = _luxMeta, heads = LUX_HEADERS.map(x => x[0]);
     const ws = XLSX.utils.aoa_to_sheet([heads, heads.map(h => LUX_SAMPLE[h] || '')]);
     ws['!cols'] = heads.map(h => ({ wch: Math.max(16, h.length + 4) }));
-    const cols = [['Event / Source', 'source'], ['Industry / Sector', 'industry'], ['Location / Region', 'location'], ['Stage / Status', 'status'], ['Client status (Pragati)', 'engagement']];
+    const cols = Object.entries(LUX_DROPS).map(([r, h]) => [h, r]);
     const lists = cols.map(([, r]) => (m.pick[r] || []).map(x => x.l));
     const owners = m.users.map(u => u.name);
     const names = cols.map(c => c[0]).concat(['Owner (Zoho users)']), all = lists.concat([owners]);
@@ -1620,10 +1690,11 @@ async function luxTemplate(btn) {
     const ws3 = XLSX.utils.aoa_to_sheet([['How to fill this template'],
       ['1. Fill one lead per row on the "Leads" sheet. Delete the sample row first. Do not rename or reorder the column headings.'],
       ['2. Contact name is required (the last word is used as the Last Name). Company / Organisation is strongly recommended.'],
-      ['3. Event / Source, Industry / Sector, Location / Region, Stage / Status and Client status (Pragati) must match the "Allowed values" sheet exactly, or be left blank.'],
+      ['3. Lead Source, Customer Segment, Industry / Sector, Location / Region, Stage / Status and Client status (Pragati) must match the "Allowed values" sheet exactly, or be left blank.'],
       ['4. Owner must be the name of an active Zoho user (see "Allowed values"), or be left blank.'],
       ['5. Email and Phone are used to detect duplicates, so fill them wherever you can.'],
-      ['6. All other columns are saved in the lead\'s Message note in Zoho, e.g. "Priority: High".']]);
+      ['6. Where each column goes in Zoho: Event / Source = Lead Generator, Designation = Job Title, Stage / Status = Lead Status, Owner = Lead Owner, Client status (Pragati) = Engagement Type, Discussion / notes = Message, Email notes = Sales Feedback.'],
+      ['7. Any other column is ignored.']]);
     ws3['!cols'] = [{ wch: 120 }];
     const wb = { SheetNames: ['Leads', 'Allowed values', 'Instructions'], Sheets: { 'Leads': ws, 'Allowed values': ws2, 'Instructions': ws3 } };
     const out = XLSX.write(wb, { bookType: 'xlsx', type: 'binary' });
@@ -1639,6 +1710,7 @@ async function luxTemplate(btn) {
 
 function luxPick(input) {
   const file = input.files[0]; if (!file) return;
+  _luxFile = file.name;
   $('luxBody').innerHTML = '<div class="loading-row"><span class="spinner"></span> Reading the file and checking for duplicates in Zoho…</div>';
   const reader = new FileReader();
   reader.onload = async e => {
@@ -1673,6 +1745,7 @@ function luxOwner(val) {
 }
 
 function luxParse(raw) {
+  _luxIgnored = [];
   const m = _luxMeta, seenE = new Map(), seenP = new Map(), rows = [];
   raw.forEach((r, n) => {
     const cells = {}, extra = [];                      // role -> value ; headings that go to the note
@@ -1682,7 +1755,7 @@ function luxParse(raw) {
       const t = LUX_BYNORM[luxNorm(h)], role = t ? t.r : (LUX_ALIAS[luxNorm(h)] || '');
       if (role === 'first') first = v; else if (role === 'last') last = v;
       else if (role) { if (!cells[role]) cells[role] = v; }
-      else extra.push([t ? t.h : String(h).trim(), v]);
+      else extra.push(String(h).trim());
     });
     if (!any) return;
     if (/^example\b/i.test(cells.company || '') && /example\.com$/i.test(cells.email || '')) return;    // untouched sample row
@@ -1694,9 +1767,13 @@ function luxParse(raw) {
     if (cells.designation) rec[m.api.designation] = cells.designation;
     if (cells.email) rec[m.api.email] = cells.email;
     if (cells.phone) rec[m.api.phone] = cells.phone;
-    ['industry', 'location', 'source', 'status', 'engagement'].forEach(role => {
+    if (cells.phone2) rec[m.api.phone2] = cells.phone2;
+    if (cells.gen) rec[m.api.gen] = cells.gen;
+    if (cells.message) notes.push(cells.message);
+    if (cells.feedback) rec[m.api.feedback] = cells.feedback;
+    Object.keys(LUX_DROPS).forEach(role => {
       const v = cells[role]; if (!v) return;
-      const hd = { industry: 'Industry / Sector', location: 'Location / Region', source: 'Event / Source', status: 'Stage / Status', engagement: 'Client status (Pragati)' }[role];
+      const hd = LUX_DROPS[role];
       const mt = luxMatch(role, v);
       if (mt.ok) rec[m.api[role]] = mt.v; else { warn.push(`${hd} "${v}" is not in the Zoho dropdown (saved in the note instead)`); notes.push(`${hd}: ${v}`); }
       disp[role] = v;
@@ -1706,10 +1783,10 @@ function luxParse(raw) {
       if (u) rec.Owner = { id: u.id }; else { warn.push(`Owner "${cells.owner}" is not a Zoho user (saved in the note instead)`); notes.push(`Owner: ${cells.owner}`); }
       disp.owner = cells.owner;
     }
-    extra.forEach(([h, v]) => notes.push(`${h}: ${v}`));
+    extra.forEach(h => { if (!_luxIgnored.includes(h)) _luxIgnored.push(h); });
     if (notes.length) rec[m.api.message] = notes.join('\n');
     if (!cells.company) warn.push('Company is empty (will be saved as "Unknown")');
-    disp.company = cells.company || ''; disp.email = cells.email || ''; disp.phone = cells.phone || '';
+    disp.company = cells.company || ''; disp.email = cells.email || ''; disp.phone = cells.phone || ''; disp.gen = cells.gen || '';
     const row = { n: n + 2, rec, disp, status: 'ok', note: '', selected: true };
     const email = (cells.email || '').toLowerCase(), ph = _luxIdx.ph(cells.phone);
     if (!rec.Last_Name) { row.status = 'bad'; row.note = 'Contact name is missing'; }
@@ -1743,13 +1820,14 @@ function luxRender() {
       <button class="btn btn-secondary btn-sm" onclick="luxAll(true)">Select all valid</button>
       <button class="btn btn-secondary btn-sm" onclick="luxAll(false)">Select none</button>
     </div>
+    ${_luxIgnored.length ? `<div style="font-size:12px;background:#FEF3C7;border:1px solid #F59E0B55;border-radius:8px;padding:8px 12px;margin-bottom:10px">These columns have no matching box in Zoho and will not be uploaded: <b>${esc(_luxIgnored.join(', '))}</b></div>` : ''}
     <div style="overflow:auto;max-height:52vh;border:1px solid var(--border);border-radius:8px"><table>
-      <thead><tr><th style="width:34px"></th><th>Row</th><th>Status</th><th>Contact</th><th>Company</th><th>Email</th><th>Phone</th><th>Industry</th><th>Location</th><th>Event / Source</th><th>Stage</th><th>Owner</th><th>Note</th></tr></thead>
+      <thead><tr><th style="width:34px"></th><th>Row</th><th>Status</th><th>Contact</th><th>Company</th><th>Email</th><th>Phone</th><th>Industry</th><th>Location</th><th>Event / Source (Lead Generator)</th><th>Lead Source</th><th>Stage</th><th>Owner</th><th>Note</th></tr></thead>
       <tbody>${_luxRows.map((r, i) => {
         const col = { ok: '#10B981', warn: '#F59E0B', dup: '#6B7280', bad: '#EF4444' }[r.status], lab = { ok: 'Ready', warn: 'Check', dup: 'Duplicate', bad: 'Invalid' }[r.status], d = r.disp;
         return `<tr style="${sel(r) ? '' : 'opacity:.6'}"><td><input type="checkbox" ${r.selected ? 'checked' : ''} ${sel(r) ? '' : 'disabled'} onchange="luxToggle(${i},this.checked)"/></td>
           <td class="td-num">${r.n}</td><td>${pill(lab, col)}</td><td>${esc(d.contact || '')}</td><td>${esc(d.company || '')}</td><td>${esc(d.email || '')}</td><td>${esc(d.phone || '')}</td>
-          <td>${esc(d.industry || '')}</td><td>${esc(d.location || '')}</td><td>${esc(d.source || '')}</td><td>${esc(d.status || '')}</td><td>${esc(d.owner || '')}</td>
+          <td>${esc(d.industry || '')}</td><td>${esc(d.location || '')}</td><td>${esc(d.gen || '')}</td><td>${esc(d.source || '')}</td><td>${esc(d.status || '')}</td><td>${esc(d.owner || '')}</td>
           <td style="font-size:11px;color:var(--muted);white-space:normal;min-width:200px">${esc(r.note)}</td></tr>`;
       }).join('')}</tbody></table></div>`;
   $('luxFoot').innerHTML = `<button class="btn btn-secondary" onclick="luxStep1()">← Choose another file</button><span style="flex:1"></span>
@@ -1763,7 +1841,7 @@ async function luxImport() {
   const todo = _luxRows.filter(r => r.selected); if (!todo.length) return;
   if (!confirm(`Add ${todo.length} lead(s) to Zoho CRM?`)) return;
   _luxBusy = true;
-  const res = { created: 0, dup: 0, failed: [] };
+  const res = { created: 0, dup: 0, failed: [] }, log = [], batch = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
   $('luxFoot').innerHTML = '';
   try {
     for (let i = 0; i < todo.length; i += 20) {
@@ -1774,12 +1852,22 @@ async function luxImport() {
       const j = await r.json();
       if (!j.success) throw new Error(j.error || 'Zoho request failed');
       (j.results || []).forEach((x, k) => {
+        const c = chunk[k], d = c.disp;
+        log.push({ batch_id: batch, file_name: _luxFile, row_no: c.n, lead_name: d.contact || '', company: d.company || '', email: d.email || '', phone: d.phone || '',
+          lead_generator: d.gen || '', owner: d.owner || '', status: x && x.ok ? 'created' : x && x.duplicate ? 'duplicate' : 'failed', zoho_id: (x && x.id) || '',
+          message: x && !x.ok ? String(x.error || '') : '', uploaded_by: (typeof SESSION !== 'undefined' && SESSION && SESSION.email) || '' });
         if (x && x.ok) res.created++;
         else if (x && x.duplicate) res.dup++;
         else res.failed.push({ n: chunk[k].n, name: chunk[k].disp.contact, why: (x && x.error) || 'Unknown error' });
       });
     }
   } catch (e) { res.failed.push({ n: '-', name: 'Import stopped', why: e.message }); }
+  // rows skipped before sending (duplicates / invalid / not ticked) are logged too
+  _luxRows.filter(r => !r.selected).forEach(r => log.push({ batch_id: batch, file_name: _luxFile, row_no: r.n, lead_name: r.disp.contact || '', company: r.disp.company || '',
+    email: r.disp.email || '', phone: r.disp.phone || '', lead_generator: r.disp.gen || '', owner: r.disp.owner || '', status: r.status === 'dup' ? 'duplicate' : r.status === 'bad' ? 'invalid' : 'not selected',
+    zoho_id: '', message: r.note || '', uploaded_by: (typeof SESSION !== 'undefined' && SESSION && SESSION.email) || '' }));
+  try { for (let i = 0; i < log.length; i += 200) await sbFetch('crm_upload_log', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify(log.slice(i, i + 200)) }); }
+  catch (e) { toast('Leads were added, but the upload log could not be saved: ' + e.message, 'error'); }
   _luxBusy = false;
   CRM_T.leads.loaded = false; CRM_T.conv.loaded = false; _luxIdx = null;
   $('luxSub').textContent = 'Import finished';
