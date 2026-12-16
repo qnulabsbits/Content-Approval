@@ -1670,6 +1670,13 @@ async function luxLoadMeta() {
   _luxMeta = m; return m;
 }
 
+// Contact name compared without titles, dots, extra spaces or case: "Dr. Ricardo  Benn" = "ricardo benn"
+function luxNameKey(v) {
+  return String(v || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
+    .replace(/\b(mr|mrs|ms|miss|dr|prof|shri|smt|sri|er)\b\.?/g, ' ').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+// Placeholder e-mails / phones (noemail@test.com, 0000000000) are never used to match duplicates
+const luxFakeEmail = e => !e || /^(no|na|none|nil|test|dummy|noemail|no-?reply)[^@]*@|@(test|example|dummy)\./i.test(e);
 async function luxLoadExisting() {
   // everything already in Zoho (leads + converted leads) so duplicates can be spotted
   const L = CRM_T.leads;
@@ -1681,14 +1688,15 @@ async function luxLoadExisting() {
     try { crmConvLeads = (await crmLoadAll('get_converted_leads', 'leads')).rows; } catch (_) { /* the server re-checks anyway */ }
   }
   const all = (crmLeads || []).concat(crmConvLeads || []);
-  const emails = new Map(), phones = new Map();
-  const ph = v => { const d = String(v || '').replace(/\D/g, ''); return d.length >= 7 ? d.slice(-10) : ''; };
+  const emails = new Map(), phones = new Map(), names = new Map();
+  const ph = v => { const d = String(v || '').replace(/\D/g, ''); return d.length >= 7 && !/^0+$/.test(d) ? d.slice(-10) : ''; };
   all.forEach(l => {
-    const nm = l.Full_Name || l.Last_Name || '';
+    const nm = l.Full_Name || [l.First_Name, l.Last_Name].filter(Boolean).join(' ') || l.Last_Name || '';
+    const key = luxNameKey(nm); if (key && !names.has(key)) names.set(key, { name: nm, company: l.Company || '' });
     if (l.Email) emails.set(String(l.Email).trim().toLowerCase(), nm);
     ['Phone', 'Phone_2', 'Mobile'].forEach(f => { const p = ph(l[f]); if (p) phones.set(p, nm); });
   });
-  _luxIdx = { emails, phones, total: all.length, ph };
+  _luxIdx = { emails, phones, names, total: all.length, ph };
   // when Zoho's field list could not be read, fall back to values already used in leads
   const m = await luxLoadMeta();
   const seen = (api) => { const set = new Set(); all.forEach(l => { let v = l[api]; if (v && typeof v === 'object') v = v.name; if (v) set.add(String(v).trim()); }); return [...set].sort((a, b) => a.localeCompare(b)); };
@@ -1793,6 +1801,7 @@ function luxParse(raw) {
     if (cells.designation) rec[m.api.designation] = cells.designation;
     if (cells.email) rec[m.api.email] = cells.email;
     if (cells.phone) rec[m.api.phone] = cells.phone;
+    if (cells.gen && /^(website|events?)$/i.test(cells.gen.trim())) { if (!cells.source) cells.source = cells.gen.trim(); delete cells.gen; warn.push('Event / Source only says "' + cells.source + '": put the event name there (e.g. "Maryland Trade Mission 2026") so Lead Generator is filled'); }
     if (cells.phone2) rec[m.api.phone2] = cells.phone2;
     if (cells.gen) rec[m.api.gen] = cells.gen;
     if (cells.message) notes.push(cells.message);
@@ -1816,16 +1825,21 @@ function luxParse(raw) {
     if (!cells.company) warn.push('Company is empty (will be saved as "Unknown")');
     disp.company = cells.company || ''; disp.email = cells.email || ''; disp.phone = cells.phone || ''; disp.gen = cells.gen || '';
     const row = { n: n + 2, rec, disp, status: 'ok', note: '', selected: true };
-    const email = (cells.email || '').toLowerCase(), ph = _luxIdx.ph(cells.phone);
+    const email = luxFakeEmail(cells.email) ? '' : (cells.email || '').toLowerCase(), ph = _luxIdx.ph(cells.phone), nk = luxNameKey(cells.contact || [cells.first, cells.last].filter(Boolean).join(' '));
+    disp.contact = disp.contact || cells.contact || '';
     if (!rec.Last_Name) { row.status = 'bad'; row.note = 'Contact name is missing'; }
     else if (badSrc) { row.status = 'bad'; row.note = `Lead Source "${badSrc}" is not allowed: use Website or Events`; }
     else if (cells.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cells.email)) { row.status = 'bad'; row.note = 'Email looks invalid'; }
-    else if (email && _luxIdx.emails.has(email)) { row.status = 'dup'; row.note = 'Email already in Zoho' + (_luxIdx.emails.get(email) ? ' (' + _luxIdx.emails.get(email) + ')' : ''); }
-    else if (ph && _luxIdx.phones.has(ph)) { row.status = 'dup'; row.note = 'Phone already in Zoho' + (_luxIdx.phones.get(ph) ? ' (' + _luxIdx.phones.get(ph) + ')' : ''); }
-    else if (email && seenE.has(email)) { row.status = 'dup'; row.note = 'Same email as row ' + seenE.get(email) + ' in this file'; }
-    else if (ph && seenP.has(ph)) { row.status = 'dup'; row.note = 'Same phone as row ' + seenP.get(ph) + ' in this file'; }
-    else if (warn.length) { row.status = 'warn'; row.note = warn.join('; '); }
-    if (row.status === 'ok' || row.status === 'warn') { if (email) seenE.set(email, row.n); if (ph) seenP.set(ph, row.n); }
+    // Duplicate = the same contact name is already in Zoho, or earlier in this file
+    else if (nk && _luxIdx.names.has(nk)) { const x = _luxIdx.names.get(nk); row.status = 'dup'; row.note = 'Contact name already in Zoho: ' + x.name + (x.company ? ' (' + x.company + ')' : ''); }
+    else if (nk && seenE.has('n:' + nk)) { row.status = 'dup'; row.note = 'Same contact name as row ' + seenE.get('n:' + nk) + ' in this file'; }
+    else {
+      // a matching e-mail or phone under a different name is only a warning
+      const other = (email && _luxIdx.emails.get(email)) || (ph && _luxIdx.phones.get(ph));
+      if (other) warn.push('Email or phone also belongs to "' + other + '" in Zoho (different name, so it will still be added)');
+      if (warn.length) { row.status = 'warn'; row.note = warn.join('; '); }
+    }
+    if (row.status === 'ok' || row.status === 'warn') { if (nk) seenE.set('n:' + nk, row.n); }
     else row.selected = false;
     rows.push(row);
   });
@@ -1877,7 +1891,7 @@ async function luxImport() {
       $('luxBody').innerHTML = `<div class="loading-row"><span class="spinner"></span> Adding leads to Zoho… ${Math.min(i, todo.length)} / ${todo.length}</div>`;
       const chunk = todo.slice(i, i + 20), token = await getToken();
       const r = await fetch(ZOHO_CRM_EDGE, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, apikey: SUPA_KEY },
-        body: JSON.stringify({ action: 'create_leads', check_duplicates: true, leads: chunk.map(x => x.rec) }) });
+        body: JSON.stringify({ action: 'create_leads', check_duplicates: false, leads: chunk.map(x => x.rec) }) });
       const j = await r.json();
       if (!j.success) throw new Error(j.error || 'Zoho request failed');
       (j.results || []).forEach((x, k) => {
