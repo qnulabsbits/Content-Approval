@@ -1633,6 +1633,11 @@ function luxLogCsv() {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = 'OneView_Lead_Upload_Log.csv';
   document.body.appendChild(a); a.click(); a.remove();
 }
+// Long text (Message, Sales Feedback) shown short in the preview; full text on hover
+function luxLongCell(v) {
+  v = String(v || '');
+  return `<td title="${esc(v)}" style="font-size:11px;white-space:normal;min-width:220px;max-width:320px">${esc(v.length > 160 ? v.slice(0, 160) + '…' : v)}</td>`;
+}
 function luxClose() { if (_luxBusy && !confirm('Import is running. Close anyway?')) return; document.getElementById('luxOverlay')?.remove(); }
 function luxStep1() {
   _luxRows = [];
@@ -1877,12 +1882,12 @@ function luxRender() {
     </div>
     ${_luxIgnored.length ? `<div style="font-size:12px;background:#FEF3C7;border:1px solid #F59E0B55;border-radius:8px;padding:8px 12px;margin-bottom:10px">These columns have no matching box in Zoho and will not be uploaded: <b>${esc(_luxIgnored.join(', '))}</b></div>` : ''}
     <div style="overflow:auto;max-height:52vh;border:1px solid var(--border);border-radius:8px"><table>
-      <thead><tr><th style="width:34px"></th><th>Row</th><th>Status</th><th>Contact</th><th>Company</th><th>Email</th><th>Phone</th><th>Industry</th><th>Location</th><th>Lead Generator</th><th>Lead Source</th><th>Stage</th><th>Owner</th><th>Note</th></tr></thead>
+      <thead><tr><th style="width:34px"></th><th>Row</th><th>Status</th><th>Contact</th><th>Company</th><th>Job Title</th><th>Email</th><th>Phone</th><th>Customer Segment</th><th>Industry</th><th>Location</th><th>Lead Generator</th><th>Lead Source</th><th>Lead Status</th><th>Lead Owner</th><th>Message</th><th>Sales Feedback</th><th>Check result</th></tr></thead>
       <tbody>${_luxRows.map((r, i) => {
         const col = { ok: '#10B981', warn: '#F59E0B', dup: '#6B7280', bad: '#EF4444' }[r.status], lab = { ok: 'Ready', warn: 'Check', dup: 'Duplicate', bad: 'Invalid' }[r.status], d = r.disp;
         return `<tr style="${sel(r) ? '' : 'opacity:.6'}"><td><input type="checkbox" ${r.selected ? 'checked' : ''} ${sel(r) ? '' : 'disabled'} onchange="luxToggle(${i},this.checked)"/></td>
-          <td class="td-num">${r.n}</td><td>${pill(lab, col)}</td><td>${esc(d.contact || '')}</td><td>${esc(d.company || '')}</td><td>${esc(d.email || '')}</td><td>${esc(d.phone || '')}</td>
-          <td>${esc(d.industry || '')}</td><td>${esc(d.location || '')}</td><td>${esc(d.gen || '')}</td><td>${esc(d.source || '')}</td><td>${esc(d.status || '')}</td><td>${esc(d.owner || '')}</td>
+          <td class="td-num">${r.n}</td><td>${pill(lab, col)}</td><td>${esc(d.contact || '')}</td><td>${esc(d.company || '')}</td><td>${esc(r.rec[_luxMeta.api.designation] || '')}</td><td>${esc(d.email || '')}</td><td>${esc(d.phone || '')}</td>
+          <td>${esc(d.segment || '-None-')}</td><td>${esc(d.industry || '')}</td><td>${esc(d.location || '')}</td><td>${esc(d.gen || '')}</td><td>${esc(d.source || '')}</td><td>${esc(d.status || '')}</td><td>${esc(d.owner || '')}</td>${luxLongCell(r.rec[_luxMeta.api.message])}${luxLongCell(r.rec[_luxMeta.api.feedback])}
           <td style="font-size:11px;color:var(--muted);white-space:normal;min-width:200px">${esc(r.note)}</td></tr>`;
       }).join('')}</tbody></table></div>`;
   $('luxFoot').innerHTML = `<button class="btn btn-secondary" onclick="luxStep1()">← Choose another file</button><span style="flex:1"></span>
