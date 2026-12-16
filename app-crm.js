@@ -1824,11 +1824,11 @@ function luxExpand(raw) {
     if (!messy) { all.push(Object.assign({}, r, { __n: n })); return; }
     const people = luxPeople(full);
     if (!people.length) { const c = Object.assign({}, r, { __n: n }); nk.forEach(h => delete c[h]); all.push(c); return; }
-    people.forEach((p, i) => {
-      const c = Object.assign({}, r, { __n: n, __split: people.length > 1 ? (i + 1) + ' of ' + people.length : '' });
-      nk.forEach(h => delete c[h]); c['Contact name'] = p.name; c.__title = p.title; c.__namenote = p.note;
-      all.push(c);
-    });
+    // One lead per row: the first person is the lead; everyone else is listed, comma-separated, in the Message
+    const p = people[0], others = people.slice(1).map(x => x.name + (x.title ? ' (' + x.title + ')' : '') + (x.note ? ' [' + x.note + ']' : ''));
+    const c = Object.assign({}, r, { __n: n, __split: others.length ? others.join(', ') : '' });
+    nk.forEach(h => delete c[h]); c['Contact name'] = p.name; c.__title = p.title; c.__namenote = p.note;
+    all.push(c);
   });
   return all;
 }
@@ -1860,7 +1860,7 @@ function luxParse(raw) {
     if (first) rec.First_Name = first; if (last) rec.Last_Name = last;
     if (nameFromCompany) warn.push('No contact name: Company "' + last + '" used as Last Name');
     if (xNote) notes.push('Name note: ' + xNote);
-    if (xSplit) warn.push('One of several people in this row (' + xSplit + '), added as a separate lead');
+    if (xSplit) { notes.push('Other contacts: ' + xSplit); warn.push('Several people in this row: lead added for the first, others listed in Message'); }
     if (first.length > 40) { rec.First_Name = first.slice(0, 40).trim(); warn.push('First Name shortened to 40 characters (Zoho limit)'); }
     if (lastCopied) warn.push('Last Name was empty: First Name "' + last + '" used as Last Name');
     disp.contact = lastCopied ? last : [first, last].filter(Boolean).join(' ');
@@ -1930,7 +1930,7 @@ function luxRender() {
   const sel = r => r.status === 'ok' || r.status === 'warn';
   // clickable counts: show only that group of rows (click again for all)
   const fp = (k, t, col) => `<span onclick="luxShow('${k}')" title="Show only these rows" style="cursor:pointer;font-size:11px;font-weight:700;color:${col};background:${_luxShow === k ? col + '44' : col + '22'};border:${_luxShow === k ? 2 : 1}px solid ${_luxShow === k ? col : col + '55'};border-radius:10px;padding:3px 9px;white-space:nowrap">${t}</span>`;
-  $('luxSub').textContent = `${_luxRows.length} rows read · checked against ${_luxIdx.total.toLocaleString('en-IN')} leads already in Zoho · import version 16-Dec-12:05`;
+  $('luxSub').textContent = `${_luxRows.length} rows read · checked against ${_luxIdx.total.toLocaleString('en-IN')} leads already in Zoho · import version 16-Dec-12:25`;
   $('luxBody').innerHTML = `
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
       ${fp('ok', c.ok + ' ready', '#10B981')} ${c.warn ? fp('warn', c.warn + ' with warnings', '#F59E0B') : ''} ${fp('dup', c.dup + ' duplicates (skipped)', '#6B7280')} ${c.bad ? fp('bad', c.bad + ' invalid', '#EF4444') : ''}
