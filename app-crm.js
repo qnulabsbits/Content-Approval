@@ -1731,7 +1731,7 @@ async function luxTemplate(btn) {
       ['1. Fill one lead per row on the "Leads" sheet. Delete the sample row first. Do not rename or reorder the column headings.'],
       ['2. Last Name is required. Company is strongly recommended. If you only have a full name, put it in Last Name and One View splits it (last word = Last Name).'],
       ['3. Lead Generator = the event or campaign name, e.g. "Thailand Roundtable 2026". Lead Source must be Website or Event (left blank, it is set to Event).'],
-      ['4. Customer Segment must be Defence, Enterprise, International or Academy (left blank, One View picks it from Location / Industry). Industry, Location, Lead Status and Engagement Type must match the "Allowed values" sheet exactly, or be left blank.'],
+      ['4. Customer Segment must be Defence, Enterprise, International or Academy (blank or Government is left as -None-). Industry, Location, Lead Status and Engagement Type must match the "Allowed values" sheet exactly, or be left blank.'],
       ['5. Lead Owner must be the name of an active Zoho user (see "Allowed values"), or be left blank.'],
       ['6. A lead whose name (First + Last) is already in Zoho, or earlier in this file, is treated as a duplicate and skipped.'],
       ['7. Any other column is ignored.']]);
@@ -1815,10 +1815,9 @@ function luxParse(raw) {
     if (cells.feedback) rec[m.api.feedback] = cells.feedback;
     if (!cells.source && cells.gen) cells.source = ((m.pick.source || [])[1] || { l: 'Events' }).l;          // event uploads default to Events
     // Customer Segment must be one of Zoho's four; anything else (Prospect, Government / Ministry…) is worked out from Location / Industry / Company
-    if (!cells.segment || !luxMatch('segment', cells.segment).ok) {
-      const was = cells.segment; cells.segment = luxAutoSeg(cells);
-      if (was) warn.push(`Customer Segment "${was}" is not a Zoho option: set to ${cells.segment}`);
-    }
+    // Blank or Government stays blank (-None- in Zoho); other values that are not Zoho options are worked out from Location / Industry / Company
+    if (cells.segment && /govern|ministry|\bgovt\b|public sector|\bpsu\b/i.test(cells.segment)) delete cells.segment;
+    else if (cells.segment && !luxMatch('segment', cells.segment).ok) { cells.segment = luxAutoSeg(cells); }
     Object.keys(LUX_DROPS).forEach(role => {
       const v = cells[role]; if (!v) return;
       const hd = LUX_DROPS[role];
