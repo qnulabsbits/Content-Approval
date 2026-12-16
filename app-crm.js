@@ -1501,35 +1501,26 @@ async function anxSync(src) {
 // The template headings, in order. role = where the value goes in Zoho; any heading
 // without a role is written into the lead's Message note as "Heading: value".
 // Only headings that have a box on Zoho's Create Lead form. role = the Zoho field it fills.
+// Column headings = the box names on Zoho's Create Lead form. role = the Zoho field it fills.
 const LUX_HEADERS = [
-  ['Event / Source', 'gen'],                    // Zoho: Lead Generator (free text, e.g. "Thailand Roundtable 2026")
-  ['Lead Source', 'source'],                    // Zoho: Lead Source (dropdown)
-  ['Customer Segment', 'segment'],              // Zoho: Customer Segment (dropdown)
-  ['Company / Organisation', 'company'],        // Zoho: Company
-  ['Contact name', 'contact'],                  // Zoho: First Name + Last Name
-  ['Designation', 'designation'],               // Zoho: Job Title
-  ['Industry / Sector', 'industry'],            // Zoho: Industry (dropdown)
-  ['Location / Region', 'location'],            // Zoho: Location (dropdown)
-  ['Email', 'email'],                           // Zoho: Email
-  ['Phone', 'phone'],                           // Zoho: Phone
-  ['Phone 2', 'phone2'],                        // Zoho: Phone 2
-  ['Stage / Status', 'status'],                 // Zoho: Lead Status (dropdown)
-  ['Owner', 'owner'],                           // Zoho: Lead Owner (a Zoho user)
-  ['Client status (Pragati)', 'engagement'],    // Zoho: Engagement Type (Partner / Client)
-  ['Discussion / notes', 'message'],            // Zoho: Message
-  ['Email notes (to the point)', 'feedback']];  // Zoho: Sales Feedback
-const LUX_SAMPLE = { 'Event / Source': 'Sample Event 2026', 'Company / Organisation': 'Example Bank Ltd', 'Contact name': 'Sample Person',
-  'Designation': 'CISO', 'Email': 'sample.person@example.com', 'Phone': '9876543210', 'Discussion / notes': 'Delete this sample row before uploading' };
+  ['Lead Generator', 'gen'], ['Lead Source', 'source'], ['Customer Segment', 'segment'], ['Company', 'company'],
+  ['First Name', 'first'], ['Last Name', 'last'], ['Job Title', 'designation'], ['Industry', 'industry'], ['Location', 'location'],
+  ['Email', 'email'], ['Phone', 'phone'], ['Phone 2', 'phone2'], ['Lead Status', 'status'], ['Lead Owner', 'owner'],
+  ['Engagement Type', 'engagement'], ['Message', 'message'], ['Sales Feedback', 'feedback']];
+const LUX_SAMPLE = { 'Lead Generator': 'Sample Event 2026', 'Lead Source': 'Event', 'Company': 'Example Bank Ltd', 'First Name': 'Sample', 'Last Name': 'Person',
+  'Job Title': 'CISO', 'Email': 'sample.person@example.com', 'Phone': '9876543210', 'Message': 'Delete this sample row before uploading' };
 // Zoho label (as shown on the Create Lead form) and fallback API name for each role
 const LUX_ZOHO = { company: [['Company'], 'Company'], designation: [['Job Title', 'Designation'], 'Designation'], industry: [['Industry'], 'Industry'],
   location: [['Location'], 'Location'], source: [['Lead Source'], 'Lead_Source'], status: [['Lead Status'], 'Lead_Status'],
   engagement: [['Engagement Type'], 'Engagement_Type'], email: [['Email'], 'Email'], phone: [['Phone'], 'Phone'], phone2: [['Phone 2'], 'Phone_2'],
   message: [['Message'], 'Message'], feedback: [['Sales Feedback'], 'Sales_Feedback'], gen: [['Lead Generator'], 'Lead_Generator'],
   segment: [['Customer Segment'], 'Customer_Segment'] };
-const LUX_DROPS = { industry: 'Industry / Sector', location: 'Location / Region', source: 'Lead Source', segment: 'Customer Segment', status: 'Stage / Status', engagement: 'Client status (Pragati)' };
-const LUX_ALIAS = { firstname: 'first', lastname: 'last', fullname: 'contact', name: 'contact', organisation: 'company', organization: 'company', company: 'company',
-  title: 'designation', jobtitle: 'designation', industry: 'industry', location: 'location', leadsource: 'source', leadstatus: 'status', engagementtype: 'engagement',
-  leadgenerator: 'gen', leadtype: 'segment', customersegment: 'segment', phone2: 'phone2', message: 'message', salesfeedback: 'feedback' };
+const LUX_DROPS = { industry: 'Industry', location: 'Location', source: 'Lead Source', segment: 'Customer Segment', status: 'Lead Status', engagement: 'Engagement Type' };
+const LUX_ALIAS = { firstname: 'first', lastname: 'last', fullname: 'contact', name: 'contact', contactname: 'contact', organisation: 'company', organization: 'company',
+  companyorganisation: 'company', title: 'designation', designation: 'designation', jobtitle: 'designation', industrysector: 'industry', locationregion: 'location',
+  leadsource: 'source', leadstatus: 'status', stagestatus: 'status', owner: 'owner', leadowner: 'owner', engagementtype: 'engagement', clientstatuspragati: 'engagement',
+  leadgenerator: 'gen', eventsource: 'gen', leadtype: 'segment', customersegment: 'segment', phone2: 'phone2', message: 'message', discussionnotes: 'message',
+  salesfeedback: 'feedback', emailnotestothepoint: 'feedback' };   // older template headings still work
 let _luxRows = [], _luxIdx = null, _luxMeta = null, _luxBusy = false, _luxIgnored = [], _luxFile = '';
 
 const luxNorm = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -1613,7 +1604,7 @@ function luxLogRender() {
   const files = new Set(rows.map(r => r.batch_id)).size, added = rows.filter(r => r.status === 'created').length;
   const dt = v => new Date(v).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   $('lxlBody').innerHTML = `<div style="font-size:12px;color:var(--muted);margin-bottom:10px">${rows.length.toLocaleString('en-IN')} rows from ${files} upload${files === 1 ? '' : 's'} · <b style="color:#10B981">${added.toLocaleString('en-IN')} added to Zoho</b></div>
-    ${rows.length ? `<div style="overflow:auto;border:1px solid var(--border);border-radius:8px"><table><thead><tr><th>Uploaded</th><th>By</th><th>File</th><th>Row</th><th>Lead</th><th>Company</th><th>Email</th><th>Phone</th><th>Event / Source</th><th>Result</th><th>Note</th></tr></thead><tbody>
+    ${rows.length ? `<div style="overflow:auto;border:1px solid var(--border);border-radius:8px"><table><thead><tr><th>Uploaded</th><th>By</th><th>File</th><th>Row</th><th>Lead</th><th>Company</th><th>Email</th><th>Phone</th><th>Lead Generator</th><th>Result</th><th>Note</th></tr></thead><tbody>
     ${rows.slice(0, 1000).map(r => `<tr><td style="white-space:nowrap">${dt(r.uploaded_at)}</td><td>${esc(r.uploaded_by || '-')}</td><td>${esc(r.file_name || '-')}</td><td class="td-num">${r.row_no ?? ''}</td>
       <td>${r.zoho_id ? `<a href="https://crm.zoho.in/crm/org60027498797/tab/Leads/${esc(r.zoho_id)}" target="_blank" rel="noopener">${esc(r.lead_name || '-')}</a>` : esc(r.lead_name || '-')}</td>
       <td>${esc(r.company || '')}</td><td>${esc(r.email || '')}</td><td>${esc(r.phone || '')}</td><td>${esc(r.lead_generator || '')}</td>
@@ -1636,7 +1627,7 @@ function luxStep1() {
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
       <div style="border:1px solid var(--border);border-radius:10px;padding:16px">
         <div style="font-weight:700;margin-bottom:6px">1. Download the template</div>
-        <div style="font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:12px">Use this template only. Every column fills one box on Zoho's Create Lead form: Event / Source goes to Lead Generator, Designation to Job Title, Stage / Status to Lead Status, Client status (Pragati) to Engagement Type, Discussion / notes to Message and Email notes to Sales Feedback. Columns that are not in the template are not uploaded.</div>
+        <div style="font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:12px">Use this template only. Each column heading is the name of the box on Zoho's Create Lead form, and the value goes into that box. Last Name is required. Columns that are not in the template are not uploaded.</div>
         <button class="btn btn-secondary btn-sm" onclick="luxTemplate(this)">Download template (.xlsx)</button>
       </div>
       <div style="border:1px solid var(--border);border-radius:10px;padding:16px">
@@ -1723,11 +1714,11 @@ async function luxTemplate(btn) {
     const ws2 = XLSX.utils.aoa_to_sheet(aoa); ws2['!cols'] = names.map(() => ({ wch: 28 }));
     const ws3 = XLSX.utils.aoa_to_sheet([['How to fill this template'],
       ['1. Fill one lead per row on the "Leads" sheet. Delete the sample row first. Do not rename or reorder the column headings.'],
-      ['2. Contact name is required (the last word is used as the Last Name). Company / Organisation is strongly recommended.'],
-      ['3. Lead Source must be Website or Events (left blank, it is set to Events). Customer Segment, Industry / Sector, Location / Region, Stage / Status and Client status (Pragati) must match the "Allowed values" sheet exactly, or be left blank.'],
-      ['4. Owner must be the name of an active Zoho user (see "Allowed values"), or be left blank.'],
-      ['5. Email and Phone are used to detect duplicates, so fill them wherever you can.'],
-      ['6. Where each column goes in Zoho: Event / Source = Lead Generator, Designation = Job Title, Stage / Status = Lead Status, Owner = Lead Owner, Client status (Pragati) = Engagement Type, Discussion / notes = Message, Email notes = Sales Feedback.'],
+      ['2. Last Name is required. Company is strongly recommended. If you only have a full name, put it in Last Name and One View splits it (last word = Last Name).'],
+      ['3. Lead Generator = the event or campaign name, e.g. "Thailand Roundtable 2026". Lead Source must be Website or Event (left blank, it is set to Event).'],
+      ['4. Customer Segment, Industry, Location, Lead Status and Engagement Type must match the "Allowed values" sheet exactly, or be left blank.'],
+      ['5. Lead Owner must be the name of an active Zoho user (see "Allowed values"), or be left blank.'],
+      ['6. A lead whose name (First + Last) is already in Zoho, or earlier in this file, is treated as a duplicate and skipped.'],
       ['7. Any other column is ignored.']]);
     ws3['!cols'] = [{ wch: 120 }];
     const wb = { SheetNames: ['Leads', 'Allowed values', 'Instructions'], Sheets: { 'Leads': ws, 'Allowed values': ws2, 'Instructions': ws3 } };
@@ -1793,6 +1784,7 @@ function luxParse(raw) {
     });
     if (!any) return;
     if (/^example\b/i.test(cells.company || '') && /example\.com$/i.test(cells.email || '')) return;    // untouched sample row
+    if (!first && last && /\s/.test(last.trim())) { const p = last.trim().split(/\s+/); last = p.pop(); first = p.join(' '); }   // full name typed in Last Name
     if (cells.contact && !last) { const p = cells.contact.split(/\s+/); last = p.length > 1 ? p.pop() : p[0]; first = first || p.join(' '); }
     const rec = {}, notes = [], warn = [], disp = {}; let badSrc = '';
     if (first) rec.First_Name = first; if (last) rec.Last_Name = last;
@@ -1801,7 +1793,7 @@ function luxParse(raw) {
     if (cells.designation) rec[m.api.designation] = cells.designation;
     if (cells.email) rec[m.api.email] = cells.email;
     if (cells.phone) rec[m.api.phone] = cells.phone;
-    if (cells.gen && /^(website|events?)$/i.test(cells.gen.trim())) { if (!cells.source) cells.source = cells.gen.trim(); delete cells.gen; warn.push('Event / Source only says "' + cells.source + '": put the event name there (e.g. "Maryland Trade Mission 2026") so Lead Generator is filled'); }
+    if (cells.gen && /^(website|events?)$/i.test(cells.gen.trim())) { if (!cells.source) cells.source = cells.gen.trim(); delete cells.gen; warn.push('Lead Generator only says "' + cells.source + '": put the event name there (e.g. "Maryland Trade Mission 2026") so Lead Generator is filled'); }
     if (cells.phone2) rec[m.api.phone2] = cells.phone2;
     if (cells.gen) rec[m.api.gen] = cells.gen;
     if (cells.message) notes.push(cells.message);
@@ -1823,11 +1815,12 @@ function luxParse(raw) {
     extra.forEach(h => { if (!_luxIgnored.includes(h)) _luxIgnored.push(h); });
     if (notes.length) rec[m.api.message] = notes.join('\n');
     if (!cells.company) warn.push('Company is empty (will be saved as "Unknown")');
+    if (!rec[m.api.gen]) warn.push('Lead Generator is empty: add the event name');
     disp.company = cells.company || ''; disp.email = cells.email || ''; disp.phone = cells.phone || ''; disp.gen = cells.gen || '';
     const row = { n: n + 2, rec, disp, status: 'ok', note: '', selected: true };
-    const email = luxFakeEmail(cells.email) ? '' : (cells.email || '').toLowerCase(), ph = _luxIdx.ph(cells.phone), nk = luxNameKey(cells.contact || [cells.first, cells.last].filter(Boolean).join(' '));
+    const email = luxFakeEmail(cells.email) ? '' : (cells.email || '').toLowerCase(), ph = _luxIdx.ph(cells.phone), nk = luxNameKey([rec.First_Name, rec.Last_Name].filter(Boolean).join(' '));
     disp.contact = disp.contact || cells.contact || '';
-    if (!rec.Last_Name) { row.status = 'bad'; row.note = 'Contact name is missing'; }
+    if (!rec.Last_Name) { row.status = 'bad'; row.note = 'Last Name is missing'; }
     else if (badSrc) { row.status = 'bad'; row.note = `Lead Source "${badSrc}" is not allowed: use Website or Events`; }
     else if (cells.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cells.email)) { row.status = 'bad'; row.note = 'Email looks invalid'; }
     // Duplicate = the same contact name is already in Zoho, or earlier in this file
@@ -1865,7 +1858,7 @@ function luxRender() {
     </div>
     ${_luxIgnored.length ? `<div style="font-size:12px;background:#FEF3C7;border:1px solid #F59E0B55;border-radius:8px;padding:8px 12px;margin-bottom:10px">These columns have no matching box in Zoho and will not be uploaded: <b>${esc(_luxIgnored.join(', '))}</b></div>` : ''}
     <div style="overflow:auto;max-height:52vh;border:1px solid var(--border);border-radius:8px"><table>
-      <thead><tr><th style="width:34px"></th><th>Row</th><th>Status</th><th>Contact</th><th>Company</th><th>Email</th><th>Phone</th><th>Industry</th><th>Location</th><th>Event / Source (Lead Generator)</th><th>Lead Source</th><th>Stage</th><th>Owner</th><th>Note</th></tr></thead>
+      <thead><tr><th style="width:34px"></th><th>Row</th><th>Status</th><th>Contact</th><th>Company</th><th>Email</th><th>Phone</th><th>Industry</th><th>Location</th><th>Lead Generator</th><th>Lead Source</th><th>Stage</th><th>Owner</th><th>Note</th></tr></thead>
       <tbody>${_luxRows.map((r, i) => {
         const col = { ok: '#10B981', warn: '#F59E0B', dup: '#6B7280', bad: '#EF4444' }[r.status], lab = { ok: 'Ready', warn: 'Check', dup: 'Duplicate', bad: 'Invalid' }[r.status], d = r.disp;
         return `<tr style="${sel(r) ? '' : 'opacity:.6'}"><td><input type="checkbox" ${r.selected ? 'checked' : ''} ${sel(r) ? '' : 'disabled'} onchange="luxToggle(${i},this.checked)"/></td>
