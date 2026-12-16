@@ -1930,7 +1930,7 @@ function luxRender() {
   const sel = r => r.status === 'ok' || r.status === 'warn';
   // clickable counts: show only that group of rows (click again for all)
   const fp = (k, t, col) => `<span onclick="luxShow('${k}')" title="Show only these rows" style="cursor:pointer;font-size:11px;font-weight:700;color:${col};background:${_luxShow === k ? col + '44' : col + '22'};border:${_luxShow === k ? 2 : 1}px solid ${_luxShow === k ? col : col + '55'};border-radius:10px;padding:3px 9px;white-space:nowrap">${t}</span>`;
-  $('luxSub').textContent = `${_luxRows.length} rows read · checked against ${_luxIdx.total.toLocaleString('en-IN')} leads already in Zoho`;
+  $('luxSub').textContent = `${_luxRows.length} rows read · checked against ${_luxIdx.total.toLocaleString('en-IN')} leads already in Zoho · import version 16-Dec-12:05`;
   $('luxBody').innerHTML = `
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
       ${fp('ok', c.ok + ' ready', '#10B981')} ${c.warn ? fp('warn', c.warn + ' with warnings', '#F59E0B') : ''} ${fp('dup', c.dup + ' duplicates (skipped)', '#6B7280')} ${c.bad ? fp('bad', c.bad + ' invalid', '#EF4444') : ''}
