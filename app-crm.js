@@ -1535,7 +1535,7 @@ const LUX_ALIAS = { firstname: 'first', lastname: 'last', fullname: 'contact', n
   leadsource: 'source', leadstatus: 'status', stagestatus: 'status', owner: 'owner', leadowner: 'owner', engagementtype: 'engagement', clientstatuspragati: 'engagement',
   leadgenerator: 'gen', eventsource: 'gen', leadtype: 'segment', customersegment: 'segment', phone2: 'phone2', message: 'message', discussionnotes: 'message',
   salesfeedback: 'feedback', emailnotestothepoint: 'feedback' };   // older template headings still work
-let _luxRows = [], _luxIdx = null, _luxMeta = null, _luxBusy = false, _luxIgnored = [], _luxFile = '';
+let _luxRows = [], _luxShow = '', _luxIdx = null, _luxMeta = null, _luxBusy = false, _luxIgnored = [], _luxFile = '';
 
 const luxNorm = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
 const LUX_BYNORM = {}; LUX_HEADERS.forEach(([h, r]) => LUX_BYNORM[luxNorm(h)] = { h, r });
@@ -1861,9 +1861,10 @@ function luxParse(raw) {
     rows.push(row);
   });
   if (!rows.length) { toast('No lead rows found. Please use the template.', 'error'); luxStep1(); return; }
-  _luxRows = rows; luxRender();
+  _luxRows = rows; _luxShow = ''; luxRender();
 }
 
+function luxShow(k) { _luxShow = (k && _luxShow !== k) ? k : ''; luxRender(); }
 function luxCounts() {
   const c = { ok: 0, warn: 0, dup: 0, bad: 0, sel: 0 };
   _luxRows.forEach(r => { c[r.status]++; if (r.selected) c.sel++; });
@@ -1872,10 +1873,13 @@ function luxCounts() {
 function luxRender() {
   const c = luxCounts(), pill = (t, col) => `<span style="font-size:10px;font-weight:700;color:${col};background:${col}22;border:1px solid ${col}55;border-radius:10px;padding:2px 8px;white-space:nowrap">${t}</span>`;
   const sel = r => r.status === 'ok' || r.status === 'warn';
+  // clickable counts: show only that group of rows (click again for all)
+  const fp = (k, t, col) => `<span onclick="luxShow('${k}')" title="Show only these rows" style="cursor:pointer;font-size:11px;font-weight:700;color:${col};background:${_luxShow === k ? col + '44' : col + '22'};border:${_luxShow === k ? 2 : 1}px solid ${_luxShow === k ? col : col + '55'};border-radius:10px;padding:3px 9px;white-space:nowrap">${t}</span>`;
   $('luxSub').textContent = `${_luxRows.length} rows read · checked against ${_luxIdx.total.toLocaleString('en-IN')} leads already in Zoho`;
   $('luxBody').innerHTML = `
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
-      ${pill(c.ok + ' ready', '#10B981')} ${c.warn ? pill(c.warn + ' with warnings', '#F59E0B') : ''} ${pill(c.dup + ' duplicates (skipped)', '#6B7280')} ${c.bad ? pill(c.bad + ' invalid', '#EF4444') : ''}
+      ${fp('ok', c.ok + ' ready', '#10B981')} ${c.warn ? fp('warn', c.warn + ' with warnings', '#F59E0B') : ''} ${fp('dup', c.dup + ' duplicates (skipped)', '#6B7280')} ${c.bad ? fp('bad', c.bad + ' invalid', '#EF4444') : ''}
+      ${_luxShow ? `<button class="btn btn-secondary btn-xs" onclick="luxShow('')">Show all ${_luxRows.length}</button>` : '<span style="font-size:11px;color:var(--muted)">Click a count to see only those rows</span>'}
       <span style="flex:1"></span>
       <button class="btn btn-secondary btn-sm" onclick="luxAll(true)">Select all valid</button>
       <button class="btn btn-secondary btn-sm" onclick="luxAll(false)">Select none</button>
@@ -1884,6 +1888,7 @@ function luxRender() {
     <div style="overflow:auto;max-height:52vh;border:1px solid var(--border);border-radius:8px"><table>
       <thead><tr><th style="width:34px"></th><th>Row</th><th>Status</th><th>Contact</th><th>Company</th><th>Job Title</th><th>Email</th><th>Phone</th><th>Customer Segment</th><th>Industry</th><th>Location</th><th>Lead Generator</th><th>Lead Source</th><th>Lead Status</th><th>Lead Owner</th><th>Message</th><th>Sales Feedback</th><th>Check result</th></tr></thead>
       <tbody>${_luxRows.map((r, i) => {
+        if (_luxShow && r.status !== _luxShow) return '';
         const col = { ok: '#10B981', warn: '#F59E0B', dup: '#6B7280', bad: '#EF4444' }[r.status], lab = { ok: 'Ready', warn: 'Check', dup: 'Duplicate', bad: 'Invalid' }[r.status], d = r.disp;
         return `<tr style="${sel(r) ? '' : 'opacity:.6'}"><td><input type="checkbox" ${r.selected ? 'checked' : ''} ${sel(r) ? '' : 'disabled'} onchange="luxToggle(${i},this.checked)"/></td>
           <td class="td-num">${r.n}</td><td>${pill(lab, col)}</td><td>${esc(d.contact || '')}</td><td>${esc(d.company || '')}</td><td>${esc(r.rec[_luxMeta.api.designation] || '')}</td><td>${esc(d.email || '')}</td><td>${esc(d.phone || '')}</td>
