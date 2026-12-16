@@ -1807,8 +1807,11 @@ function luxParse(raw) {
     if (!first && last && /\s/.test(last.trim())) { const p = last.trim().split(/\s+/); last = p.pop(); first = p.join(' '); }   // full name typed in Last Name
     if (cells.contact && !last) { const p = cells.contact.split(/\s+/); last = p.length > 1 ? p.pop() : p[0]; first = first || p.join(' '); }
     const rec = {}, notes = [], warn = [], disp = {}; let badSrc = '';
+    let lastCopied = false;
+    if (!last && first) { last = first.trim(); lastCopied = true; }      // Zoho needs a Last Name: reuse the First Name
     if (first) rec.First_Name = first; if (last) rec.Last_Name = last;
-    disp.contact = [first, last].filter(Boolean).join(' ');
+    if (lastCopied) warn.push('Last Name was empty: First Name "' + last + '" used as Last Name');
+    disp.contact = lastCopied ? last : [first, last].filter(Boolean).join(' ');
     if (cells.company) rec[m.api.company] = cells.company;
     if (cells.designation) rec[m.api.designation] = cells.designation;
     if (cells.email) rec[m.api.email] = cells.email;
@@ -1842,7 +1845,7 @@ function luxParse(raw) {
     if (!rec[m.api.gen]) warn.push('Lead Generator is empty: add the event name');
     disp.company = cells.company || ''; disp.email = cells.email || ''; disp.phone = cells.phone || ''; disp.gen = cells.gen || '';
     const row = { n: n + 2, rec, disp, status: 'ok', note: '', selected: true };
-    const email = luxFakeEmail(cells.email) ? '' : (cells.email || '').toLowerCase(), ph = _luxIdx.ph(cells.phone), nk = luxNameKey([rec.First_Name, rec.Last_Name].filter(Boolean).join(' '));
+    const email = luxFakeEmail(cells.email) ? '' : (cells.email || '').toLowerCase(), ph = _luxIdx.ph(cells.phone), nk = luxNameKey(rec.First_Name === rec.Last_Name ? rec.Last_Name : [rec.First_Name, rec.Last_Name].filter(Boolean).join(' '));
     disp.contact = disp.contact || cells.contact || '';
     if (!rec.Last_Name) { row.status = 'bad'; row.note = 'Last Name is missing'; }
     else if (badSrc) { row.status = 'bad'; row.note = `Lead Source "${badSrc}" is not allowed: use Website or Events`; }
