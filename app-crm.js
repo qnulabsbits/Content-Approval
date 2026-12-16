@@ -1809,7 +1809,10 @@ function luxParse(raw) {
     const rec = {}, notes = [], warn = [], disp = {}; let badSrc = '';
     let lastCopied = false;
     if (!last && first) { last = first.trim(); lastCopied = true; }      // Zoho needs a Last Name: reuse the First Name
+    let nameFromCompany = false;
+    if (!last && !first && cells.company) { last = String(cells.company).trim(); nameFromCompany = true; }   // no name at all: use the Company as Last Name
     if (first) rec.First_Name = first; if (last) rec.Last_Name = last;
+    if (nameFromCompany) warn.push('No contact name: Company "' + last + '" used as Last Name');
     if (lastCopied) warn.push('Last Name was empty: First Name "' + last + '" used as Last Name');
     disp.contact = lastCopied ? last : [first, last].filter(Boolean).join(' ');
     if (cells.company) rec[m.api.company] = cells.company;
