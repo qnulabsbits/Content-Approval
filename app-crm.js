@@ -1515,6 +1515,20 @@ const LUX_ZOHO = { company: [['Company'], 'Company'], designation: [['Job Title'
   engagement: [['Engagement Type'], 'Engagement_Type'], email: [['Email'], 'Email'], phone: [['Phone'], 'Phone'], phone2: [['Phone 2'], 'Phone_2'],
   message: [['Message'], 'Message'], feedback: [['Sales Feedback'], 'Sales_Feedback'], gen: [['Lead Generator'], 'Lead_Generator'],
   segment: [['Customer Segment'], 'Customer_Segment'] };
+// Zoho's dropdown options (Create Lead form, Dec 2026). Used when Zoho's field list cannot be read.
+const LUX_ZOHO_OPTS = {
+  industry: ['Telecom', 'Defence', 'BFSI', 'Energy', 'Transportation', 'Healthcare', 'Manufacturing', 'IT', 'Cloud Service Provider', 'Academia & Research', 'Government'],
+  segment: ['Defence', 'Enterprise', 'International', 'Academy'],
+  status: ['New', 'Attempted to Contact', 'Qualified', 'Not Qualified', 'Partner Opportunity'],
+  source: ['Website', 'Event'],
+  engagement: ['Partner', 'Client'] };
+// Customer Segment when it is blank or not one of Zoho's four: International (Location) > Academy > Defence > Enterprise
+function luxAutoSeg(c) {
+  if (/international/i.test(c.location || '')) return 'International';
+  if (/academ|universit|college|institute|school/i.test([c.industry, c.segment, c.company].join(' '))) return 'Academy';
+  if (/defen[cs]e|army|navy|air force|drdo/i.test([c.industry, c.segment, c.company].join(' '))) return 'Defence';
+  return 'Enterprise';
+}
 const LUX_DROPS = { industry: 'Industry', location: 'Location', source: 'Lead Source', segment: 'Customer Segment', status: 'Lead Status', engagement: 'Engagement Type' };
 const LUX_ALIAS = { firstname: 'first', lastname: 'last', fullname: 'contact', name: 'contact', contactname: 'contact', organisation: 'company', organization: 'company',
   companyorganisation: 'company', title: 'designation', designation: 'designation', jobtitle: 'designation', industrysector: 'industry', locationregion: 'location',
@@ -1691,6 +1705,7 @@ async function luxLoadExisting() {
   // when Zoho's field list could not be read, fall back to values already used in leads
   const m = await luxLoadMeta();
   const seen = (api) => { const set = new Set(); all.forEach(l => { let v = l[api]; if (v && typeof v === 'object') v = v.name; if (v) set.add(String(v).trim()); }); return [...set].sort((a, b) => a.localeCompare(b)); };
+  Object.keys(LUX_DROPS).forEach(role => { if ((!m.pick[role] || !m.pick[role].length) && LUX_ZOHO_OPTS[role]) m.pick[role] = LUX_ZOHO_OPTS[role].map(v => ({ l: v, v })); });
   Object.keys(LUX_DROPS).forEach(role => { if (!m.pick[role]) { const vals = seen(m.api[role]); m.pick[role] = vals.map(v => ({ l: v, v })); } });
   if (!m.pick.engagement.length) m.pick.engagement = [{ l: 'Partner', v: 'Partner' }, { l: 'Client', v: 'Client' }];
   // Lead Source: only Website or Events are allowed for uploads (use Zoho's exact spelling when it has them)
@@ -1716,7 +1731,7 @@ async function luxTemplate(btn) {
       ['1. Fill one lead per row on the "Leads" sheet. Delete the sample row first. Do not rename or reorder the column headings.'],
       ['2. Last Name is required. Company is strongly recommended. If you only have a full name, put it in Last Name and One View splits it (last word = Last Name).'],
       ['3. Lead Generator = the event or campaign name, e.g. "Thailand Roundtable 2026". Lead Source must be Website or Event (left blank, it is set to Event).'],
-      ['4. Customer Segment, Industry, Location, Lead Status and Engagement Type must match the "Allowed values" sheet exactly, or be left blank.'],
+      ['4. Customer Segment must be Defence, Enterprise, International or Academy (left blank, One View picks it from Location / Industry). Industry, Location, Lead Status and Engagement Type must match the "Allowed values" sheet exactly, or be left blank.'],
       ['5. Lead Owner must be the name of an active Zoho user (see "Allowed values"), or be left blank.'],
       ['6. A lead whose name (First + Last) is already in Zoho, or earlier in this file, is treated as a duplicate and skipped.'],
       ['7. Any other column is ignored.']]);
@@ -1799,6 +1814,11 @@ function luxParse(raw) {
     if (cells.message) notes.push(cells.message);
     if (cells.feedback) rec[m.api.feedback] = cells.feedback;
     if (!cells.source && cells.gen) cells.source = ((m.pick.source || [])[1] || { l: 'Events' }).l;          // event uploads default to Events
+    // Customer Segment must be one of Zoho's four; anything else (Prospect, Government / Ministry…) is worked out from Location / Industry / Company
+    if (!cells.segment || !luxMatch('segment', cells.segment).ok) {
+      const was = cells.segment; cells.segment = luxAutoSeg(cells);
+      if (was) warn.push(`Customer Segment "${was}" is not a Zoho option: set to ${cells.segment}`);
+    }
     Object.keys(LUX_DROPS).forEach(role => {
       const v = cells[role]; if (!v) return;
       const hd = LUX_DROPS[role];
