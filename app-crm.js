@@ -1789,10 +1789,55 @@ function luxOwner(val) {
   return _luxMeta.users.find(u => String(u.name).toLowerCase() === n || String(u.email || '').toLowerCase() === n) || null;
 }
 
+// A name cell that holds notes or several people, e.g.
+//   "Tan Aik Giak (Associate); Muhammad Faridzman Mansor (Consultant); Nazri (to confirm)"
+// becomes one person each, with the bracket text used as Job Title (if empty) or kept as a note.
+// Zoho rejects a First Name over 40 characters, which is what made such rows fail.
+const LUX_NOTEY = /confirm|inferred|\bper\b|on the call|handwritten|match|card|surname|first name|to be |tbc|\bcheck\b/i;
+function luxPeople(full) {
+  const notes = [];
+  let s = String(full || '').replace(/\[([^\]]*)\]?/g, (x, t) => { notes.push(t.trim()); return ' '; });
+  const out = [];
+  s.split(/;/).forEach(piece => {
+    const par = [];
+    piece = piece.replace(/\(([^()]*)\)/g, (x, t) => { par.push(t.trim()); return ' '; }).replace(/[()]/g, ' ');
+    const parts = piece.split(',').map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const names = parts.filter((x, i) => i === 0 || (x.split(' ').length >= 2 && !/^[A-Z.]+$/.test(x.replace(/\s/g, ''))));
+    const suffix = parts.filter(x => !names.includes(x));
+    let title = '', note = [];
+    const roleWord = /associate|consultant|manager|director|head|officer|ceo|cto|cfo|coo|ciso|founder|engineer|executive|lead|president|chair|partner|specialist|scientist|analyst|secretary|professor|dean|advisor|adviser|vp|svp|evp|member/i;
+    par.forEach(t => { if (LUX_NOTEY.test(t) || /^".*"/.test(t) || (/^[A-Z][a-z]+$/.test(t) && !roleWord.test(t))) note.push(t); else if (!title && roleWord.test(t)) title = t; else note.push(t); });
+    if (suffix.length) note.push(suffix.join(', '));
+    names.forEach(nm => { nm = nm.replace(/[.,\s]+$/, '').trim(); if (nm) out.push({ name: nm, title, note: note.join('; ') }); });
+  });
+  if (notes.length && out.length) out[0].note = [out[0].note].concat(notes).filter(Boolean).join('; ');
+  return out;
+}
+function luxExpand(raw) {
+  const all = [];
+  raw.forEach((r, n) => {
+    const keys = Object.keys(r), role = h => { const t = LUX_BYNORM[luxNorm(h)]; return t ? t.r : (LUX_ALIAS[luxNorm(h)] || ''); };
+    const nk = keys.filter(h => ['first', 'last', 'contact'].includes(role(h)));
+    const byRole = rl => nk.filter(h => role(h) === rl).map(h => luxVal(r[h])).join(' ');
+    const full = [byRole('first'), byRole('last'), byRole('contact')].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+    const messy = /[()\[\];]/.test(full) || /,/.test(full) || byRole('first').length > 40;
+    if (!messy) { all.push(Object.assign({}, r, { __n: n })); return; }
+    const people = luxPeople(full);
+    if (!people.length) { const c = Object.assign({}, r, { __n: n }); nk.forEach(h => delete c[h]); all.push(c); return; }
+    people.forEach((p, i) => {
+      const c = Object.assign({}, r, { __n: n, __split: people.length > 1 ? (i + 1) + ' of ' + people.length : '' });
+      nk.forEach(h => delete c[h]); c['Contact name'] = p.name; c.__title = p.title; c.__namenote = p.note;
+      all.push(c);
+    });
+  });
+  return all;
+}
 function luxParse(raw) {
   _luxIgnored = [];
   const m = _luxMeta, seenE = new Map(), seenP = new Map(), rows = [];
-  raw.forEach((r, n) => {
+  luxExpand(raw).forEach(r => {
+    const n = r.__n, xTitle = r.__title || '', xNote = r.__namenote || '', xSplit = r.__split || '';
+    ['__n', '__title', '__namenote', '__split'].forEach(k => delete r[k]);
     const cells = {}, extra = [];                      // role -> value ; headings that go to the note
     let any = false, first = '', last = '';
     Object.keys(r).forEach(h => {
@@ -1805,6 +1850,7 @@ function luxParse(raw) {
     if (!any) return;
     if (/^example\b/i.test(cells.company || '') && /example\.com$/i.test(cells.email || '')) return;    // untouched sample row
     if (!first && last && /\s/.test(last.trim())) { const p = last.trim().split(/\s+/); last = p.pop(); first = p.join(' '); }   // full name typed in Last Name
+    if (xTitle && !cells.designation) cells.designation = xTitle;
     if (cells.contact && !last) { const p = cells.contact.split(/\s+/); last = p.length > 1 ? p.pop() : p[0]; first = first || p.join(' '); }
     const rec = {}, notes = [], warn = [], disp = {}; let badSrc = '';
     let lastCopied = false;
@@ -1813,6 +1859,9 @@ function luxParse(raw) {
     if (!last && !first && cells.company) { last = String(cells.company).trim(); nameFromCompany = true; }   // no name at all: use the Company as Last Name
     if (first) rec.First_Name = first; if (last) rec.Last_Name = last;
     if (nameFromCompany) warn.push('No contact name: Company "' + last + '" used as Last Name');
+    if (xNote) notes.push('Name note: ' + xNote);
+    if (xSplit) warn.push('One of several people in this row (' + xSplit + '), added as a separate lead');
+    if (first.length > 40) { rec.First_Name = first.slice(0, 40).trim(); warn.push('First Name shortened to 40 characters (Zoho limit)'); }
     if (lastCopied) warn.push('Last Name was empty: First Name "' + last + '" used as Last Name');
     disp.contact = lastCopied ? last : [first, last].filter(Boolean).join(' ');
     if (cells.company) rec[m.api.company] = cells.company;
