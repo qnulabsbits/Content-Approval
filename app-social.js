@@ -68,7 +68,7 @@ function socAuto(ch) {
   if (ch === 'ig_post') return [base, link ? 'Link in bio.' : '', socTags(15).join(' ')].filter(Boolean).join('\n\n');
   return '';
 }
-function socText(ch) { return socEdited[ch] ? (socPost.texts[ch] || '') : socAuto(ch); }
+function socText(ch) { if (socEdited[ch]) return socPost.texts[ch] || ''; if (ch === 'x' || ch === 'ig_post') { const o = socOptions(ch); if (o.length) return o[0].text; } return socAuto(ch); }
 function socLen(ch, t) { return ch === 'x' ? t.replace(/https?:\/\/\S+/g, 'x'.repeat(23)).length : t.length; }
 
 function socRenderCompose() {
@@ -81,8 +81,8 @@ function socRenderCompose() {
     <div class="card card-pad">
       <div style="font-weight:800;margin-bottom:10px">${p.id ? 'Editing post #' + p.id : 'New post'}</div>
       <label class="field-label">Title (only for One View)</label><input class="field-input" value="${esc(p.title)}" oninput="socSet('title',this.value)" placeholder="e.g. ET front-page ad">
-      <label class="field-label" style="margin-top:10px">Post text</label>
-      <textarea class="field-input" rows="9" oninput="socSet('base_text',this.value)" placeholder="Write the full post once. Each channel's version is made from this.">${esc(p.base_text)}</textarea>
+      <label class="field-label" style="margin-top:10px">LinkedIn post (main text)</label>
+      <textarea class="field-input" rows="9" oninput="socSet('base_text',this.value)" placeholder="Write the LinkedIn post. X and Instagram get 3 options each, made from it.">${esc(p.base_text)}</textarea>
       <label class="field-label" style="margin-top:10px">Link (optional)</label><input class="field-input" value="${esc(p.link)}" oninput="socSet('link',this.value)" placeholder="https://qnulabs.com/…">
       <label class="field-label" style="margin-top:10px">Hashtags</label><input class="field-input" value="${esc(p.hashtags)}" oninput="socSet('hashtags',this.value)" placeholder="QuantumSecurity PQC QNuLabs">
       <label class="field-label" style="margin-top:10px">Image or video</label>
@@ -112,9 +112,56 @@ function socRenderPreviews() {
       <div style="display:flex;justify-content:space-between;align-items:center"><div style="font-weight:800;color:${col}">${l}</div>
         <div style="font-size:11px;color:${over ? '#c0392b' : 'var(--muted)'};font-weight:${over ? 700 : 400}">${n} / ${max}${socEdited[k] ? ' · edited <a href="#" onclick="socReset(\'' + k + '\');return false">reset</a>' : ' · auto'}</div></div>
       <textarea class="field-input" rows="${k === 'x' ? 4 : 7}" style="margin-top:6px;font-size:13px" oninput="socEdit('${k}',this.value)">${esc(t)}</textarea>
+      ${k === 'x' || k === 'ig_post' ? socOptionsHtml(k) : ''}
       ${k === 'ig_post' && !p.media_url ? '<div style="font-size:12px;color:#c0392b">Add an image or video for Instagram.</div>' : ''}</div>`;
   }).join('') || '<div class="card card-pad" style="color:var(--muted)">Tick at least one channel.</div>';
 }
+/* ── Three ready-made versions for X and Instagram, all made from the LinkedIn post ── */
+function socSentences(t) {
+  return String(t || '').split(/\n+/).map(x => x.trim()).filter(Boolean)
+    .flatMap(par => /^[-•*▪◦]\s*/.test(par) ? [par] : par.split(/(?<=[.!?])\s+(?=[A-Z0-9"“(])/))
+    .map(x => x.replace(/^[-•*▪◦]\s*/, '').replace(/#\w+/g, '').replace(/https?:\/\/\S+/g, '').replace(/\s{2,}/g, ' ').trim())
+    .filter(x => x.length > 2);
+}
+function socFit(parts, room) {             // as many whole sentences as fit, else a shortened first one
+  let out = '';
+  for (const s of parts) { const n = out ? out + ' ' + s : s; if (n.length <= room) { out = n; continue; } const left = room - out.length - 1; if (out && left > 70) out += ' ' + socCut(s, left); break; }
+  return out || socCut(parts[0] || '', room);
+}
+function socOptions(ch) {
+  const S = socSentences(socPost.base_text), link = String(socPost.link || '').trim();
+  if (!S.length) return [];
+  const stat = S.find(x => /\d/.test(x)) || S[0], rest = S.filter(x => x !== stat);
+  const tagsX = (() => { const k = []; socTags(3).forEach(t => { if (k.join(' ').length + t.length + 1 <= 40) k.push(t); }); return k.join(' '); })();
+  if (ch === 'x') {
+    const room = 280 - (link ? 24 : 0) - (tagsX ? tagsX.length + 2 : 0);
+    const end = t => [t, link].filter(Boolean).join(' ') + (tagsX ? '\n\n' + tagsX : '');
+    const q = socCut(S[0].replace(/[.!]$/, ''), room - 40);
+    return [
+      { name: 'Headline', note: 'Opening lines of the post', text: end(socFit(S, room)) },
+      { name: 'Key number', note: 'Leads with the main fact or figure', text: end(socFit([stat].concat(rest), room)) },
+      { name: 'Question', note: 'Starts a conversation', text: end(socCut(q + '. What does this mean for your organisation?', room)) }];
+  }
+  const tags = socTags(15).join(' '), cta = link ? 'Link in bio.' : 'Follow @qnu_labs for more.';
+  const full = S.join(' ');
+  return [
+    { name: 'Full caption', note: 'The whole post, Instagram style', text: [String(socPost.base_text || '').replace(/https?:\/\/\S+/g, '').replace(/#\w+/g, '').trim(), cta, tags].filter(Boolean).join('\n\n') },
+    { name: 'Short and punchy', note: 'Two lines and a call to action', text: [socFit(S, 280), cta, tags].filter(Boolean).join('\n\n') },
+    { name: 'Key points', note: 'Main points as a list', text: [S[0], S.slice(1, 6).map(x => '• ' + socCut(x, 140)).join('\n'), cta, tags].filter(Boolean).join('\n\n') }];
+}
+function socOptionsHtml(k) {
+  const o = socOptions(k); if (!o.length) return '';
+  const cur = socText(k);
+  return `<div style="font-size:11px;font-weight:700;color:var(--muted);margin:10px 0 6px;text-transform:uppercase;letter-spacing:.04em">Pick a version</div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${o.map((x, i) => {
+      const on = cur === x.text;
+      return `<div onclick="socPick('${k}',${i})" title="${esc(x.text)}" style="cursor:pointer;border:${on ? '2px solid #FF4801' : '1px solid var(--border)'};background:${on ? 'rgba(255,72,1,.06)' : 'var(--surface2)'};border-radius:10px;padding:8px 10px">
+        <div style="font-size:12px;font-weight:800">${i + 1}. ${x.name}${on ? ' <span style="color:#FF4801">✓</span>' : ''}</div>
+        <div style="font-size:10.5px;color:var(--muted);margin:2px 0 4px">${x.note} · ${socLen(k, x.text)} chars</div>
+        <div style="font-size:11px;line-height:1.35;max-height:58px;overflow:hidden">${esc(x.text.slice(0, 150))}</div></div>`;
+    }).join('')}</div>`;
+}
+function socPick(k, i) { const o = socOptions(k)[i]; if (!o) return; socEdited[k] = true; socPost.texts[k] = o.text; socRenderPreviews(); }
 function socSet(f, v, k) {
   if (f === 'ch') { socPost.channels[k] = v; socRenderPreviews(); return; }
   if (f === 'media') { socPost.media_url = v; socPost.media_type = ''; socRenderCompose(); return; }
