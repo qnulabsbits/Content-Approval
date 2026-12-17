@@ -253,10 +253,11 @@ function socRenderSetup() {
   const ig = socIg || {};
   $('socBody').innerHTML = `<div class="card card-pad" style="max-width:780px;margin-bottom:16px">
     <div style="font-weight:800;font-size:15px;color:#C13584">Instagram</div>
-    ${ig.connected ? `<div style="margin:8px 0;font-size:13px">Connected as <b>@${esc(ig.username || '')}</b>. The access key renews itself automatically${ig.expires_at ? '; current key valid to ' + new Date(ig.expires_at).toLocaleDateString('en-IN') : ''}.</div>
+    ${ig.connected ? `<div style="margin:8px 0;font-size:13px">Connected as <b>@${esc(ig.username || '')}</b>. ${ig.expires_at ? 'The access key renews itself automatically; current key valid to ' + new Date(ig.expires_at).toLocaleDateString('en-IN') + '.' : 'The access key does not expire.'}</div>
       <button class="btn btn-secondary btn-sm" onclick="socIgDisconnect()">Disconnect</button>`
       : `<div style="margin:8px 0;font-size:13px">Not connected. Until it is, Publish copies the caption, downloads the media and opens Instagram for you to post.</div>
-      <label class="field-label">Instagram access token</label><input id="socIgTok" class="field-input" type="password" placeholder="Paste the token from the Meta developer app">
+      <label class="field-label">Access token</label><input id="socIgTok" class="field-input" type="password" placeholder="Paste the token from Meta (Instagram-login token or business system-user token)">
+      <label class="field-label" style="margin-top:8px">Instagram account ID (needed for a business system-user token)</label><input id="socIgId" class="field-input" placeholder="e.g. 17841400000000000 (Business Settings → Accounts → Instagram accounts)">
       <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-primary btn-sm" onclick="socIgConnect(this)">Connect</button><span id="socIgMsg" style="font-size:12px"></span></div>
       <div style="font-size:11px;color:var(--muted);margin-top:6px">The token is sent straight to the server and stored where only the server can read it. Never paste it in chat or email.</div>`}
   </div>
@@ -272,7 +273,7 @@ function socRenderSetup() {
 async function socIgConnect(btn) {
   const t = $('socIgTok').value.trim(), m = $('socIgMsg'); if (!t) return;
   btn.disabled = true; m.style.color = 'var(--muted)'; m.textContent = 'Checking with Instagram…';
-  try { const r = await socCall({ action: 'ig_connect', token: t }); socIg = { connected: true, username: r.username };
+  try { const r = await socCall({ action: 'ig_connect', token: t, ig_account_id: ($('socIgId') || {}).value || '' }); socIg = { connected: true, username: r.username };
     toast('Instagram connected as @' + r.username + (r.account_type && r.account_type !== 'BUSINESS' ? ' (stories need a Business account)' : ''), 'success'); socRenderSetup(); }
   catch (e) { m.style.color = '#c0392b'; m.textContent = e.message; btn.disabled = false; }
 }

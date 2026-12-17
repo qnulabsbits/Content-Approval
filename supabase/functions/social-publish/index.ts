@@ -3,7 +3,10 @@
 // The Instagram token is kept in public.social_accounts (no client access) and refreshed automatically after 30 days.
 const SUPA_URL = Deno.env.get("SUPABASE_URL") || "";
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-const IG = "https://graph.instagram.com/v23.0";
+const IGB = "https://graph.instagram.com/v23.0", FBB = "https://graph.facebook.com/v23.0";
+// Two kinds of token work: an Instagram-login token (graph.instagram.com) or a Meta system-user token from a business
+// portfolio (graph.facebook.com, never expires). The account row remembers which one (base).
+let IG = IGB;
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...CORS, "Content-Type": "application/json" } });
 
@@ -31,13 +34,16 @@ async function igPost(path: string, params: Record<string, string>, token: strin
 }
 async function account() {
   const rows = await (await rest("social_accounts?channel=eq.instagram&select=*")).json();
-  return Array.isArray(rows) && rows[0] ? rows[0] : null;
+  const a = Array.isArray(rows) && rows[0] ? rows[0] : null;
+  if (a) IG = String(a.username || "").startsWith("fb:") || /^fb\|/.test(String(a.account_id || "")) ? FBB : IGB;
+  return a;
 }
 async function save(a: Record<string, unknown>) {
   await rest("social_accounts", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify([{ channel: "instagram", ...a }]) });
 }
 // Long-lived Instagram tokens last 60 days and can be refreshed once they are 24 hours old
 async function freshToken(a: any) {
+  if (String(a.account_id || "").startsWith("fb|")) return a.token;       // system-user tokens do not expire
   const age = Date.now() - new Date(a.token_set_at || 0).getTime();
   if (age < 30 * 86400e3) return a.token;
   try {
@@ -72,9 +78,20 @@ Deno.serve(async (req) => {
           if (d.access_token) { token = d.access_token; expires = new Date(Date.now() + (Number(d.expires_in) || 5184000) * 1000).toISOString(); }
         } catch (_) { /* use the token as given */ }
       }
-      const me = await igGet("me?fields=user_id,username,account_type", token);
-      await save({ account_id: String(me.user_id || me.id), username: me.username || "", token, token_set_at: new Date().toISOString(), expires_at: expires });
-      return json({ ok: true, username: me.username, account_type: me.account_type || "" });
+      // 1) Instagram-login token
+      try {
+        IG = IGB;
+        const me = await igGet("me?fields=user_id,username,account_type", token);
+        await save({ account_id: String(me.user_id || me.id), username: me.username || "", token, token_set_at: new Date().toISOString(), expires_at: expires });
+        return json({ ok: true, username: me.username, account_type: me.account_type || "" });
+      } catch (_) { /* try the business-portfolio route */ }
+      // 2) System-user token from the business portfolio: needs the Instagram account ID
+      IG = FBB;
+      const igId = String(body.ig_account_id || "").replace(/\D/g, "");
+      if (!igId) return json({ error: "This looks like a business (system-user) token. Also paste the Instagram account ID from Business Settings → Accounts → Instagram accounts." }, 400);
+      const ig = await igGet(`${igId}?fields=id,username`, token);
+      await save({ account_id: "fb|" + ig.id, username: ig.username || "", token, token_set_at: new Date().toISOString(), expires_at: null });
+      return json({ ok: true, username: ig.username, account_type: "BUSINESS" });
     }
     if (body.action === "ig_disconnect") { await rest("social_accounts?channel=eq.instagram", { method: "DELETE" }); return json({ ok: true }); }
     if (body.action === "ig_publish") {
@@ -85,7 +102,8 @@ Deno.serve(async (req) => {
       if (kind === "story") p.media_type = "STORIES"; else if (isVideo) p.media_type = "REELS";
       if (isVideo) p.video_url = body.media_url; else p.image_url = body.media_url;
       if (kind === "post" && body.caption) p.caption = String(body.caption).slice(0, 2200);
-      const c = await igPost(`${a.account_id}/media`, p, token);
+      const uid = String(a.account_id).replace(/^fb\|/, "");
+      const c = await igPost(`${uid}/media`, p, token);
       // Videos are processed by Instagram first: wait up to about 2 minutes
       for (let i = 0; i < 40; i++) {
         const s = await igGet(`${c.id}?fields=status_code`, token);
@@ -93,7 +111,7 @@ Deno.serve(async (req) => {
         if (s.status_code === "ERROR" || s.status_code === "EXPIRED") throw new Error("Instagram could not process the media (" + s.status_code + ").");
         await new Promise((r) => setTimeout(r, 3000));
       }
-      const pub = await igPost(`${a.account_id}/media_publish`, { creation_id: c.id }, token);
+      const pub = await igPost(`${uid}/media_publish`, { creation_id: c.id }, token);
       let permalink = ""; try { permalink = (await igGet(`${pub.id}?fields=permalink`, token)).permalink || ""; } catch (_) {}
       await log({ post_id: body.post_id || null, channel: kind === "story" ? "ig_story" : "ig_post", status: "posted", by_email: user.email, permalink });
       return json({ ok: true, id: pub.id, permalink });
