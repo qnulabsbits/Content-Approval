@@ -172,10 +172,10 @@ async function socPublish() {
   if (!sel.length) return toast('Tick at least one channel', 'error');
   if ((p.channels.ig_post || p.channels.ig_story) && !p.media_url) return toast('Instagram needs an image or video', 'error');
   const over = sel.find(([k, , max]) => max && socLen(k, socText(k)) > max); if (over) return toast(over[1] + ' text is too long', 'error');
-  if (!confirm('Publish this post to: ' + sel.map(s => s[1]).join(', ') + '?')) return;
-  if (!(await socSave(true))) return;
-  const msg = $('socMsg'), out = [];
-  msg.innerHTML = '<span class="spinner"></span> Publishing…';
+  if (!(await socConfirm(sel))) return;
+  if (!(await socSave(true))) { socModalClose(); return; }
+  const out = [];
+  socModalBody('<div style="padding:30px 0;text-align:center;color:var(--muted)"><span class="spinner"></span> Publishing…</div>', '');
   // Instagram: posted directly by the server once connected
   for (const k of ['ig_post', 'ig_story']) {
     if (!p.channels[k]) continue;
@@ -190,28 +190,75 @@ async function socPublish() {
   socPost.status = failed || out.some(o => o[1] === 'manual') ? 'partly published' : 'published';
   await socSave(true);
   const lab = k => SOC_CH.find(c => c[0] === k)[1];
-  msg.innerHTML = `<div style="border:1px solid var(--border);border-radius:10px;padding:12px">
-    ${out.map(([k, st, link, err]) => {
-      if (st === 'posted') return `<div style="margin:4px 0"><b style="color:#10B981">Posted</b> to ${lab(k)}${link ? ` · <a href="${esc(link)}" target="_blank" rel="noopener">view</a>` : ''}</div>`;
-      if (st === 'failed') return `<div style="margin:4px 0"><b style="color:#EF4444">Failed</b> on ${lab(k)}: ${esc(err)}</div>`;
-      if (k === 'x') return `<div style="margin:6px 0"><button class="btn btn-sm" style="background:#111;color:#fff" onclick="socOpenX()">Open X with the text ready</button> <span style="font-size:12px;color:var(--muted)">then press Post on X</span></div>`;
-      if (k === 'linkedin') return `<div style="margin:6px 0"><button class="btn btn-sm" style="background:#0A66C2;color:#fff" onclick="socOpenLinkedIn()">Copy text and open the LinkedIn page</button> <span style="font-size:12px;color:var(--muted)">paste, add the image, press Post</span></div>`;
-      return `<div style="margin:6px 0"><button class="btn btn-sm" style="background:#C13584;color:#fff" onclick="socOpenInstagram('${k}')">Copy caption, download media and open Instagram</button> <span style="font-size:12px;color:var(--muted)">Instagram is not connected yet</span></div>`;
-    }).join('')}</div>`;
+  const icon = k => `<span style="width:30px;height:30px;border-radius:8px;background:${SOC_CH.find(c => c[0] === k)[3]};color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;flex:none">${{ linkedin: 'in', x: 'X', ig_post: 'IG', ig_story: 'IG' }[k]}</span>`;
+  const row = (k, right, sub) => `<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--border)">${icon(k)}<div style="flex:1"><div style="font-weight:700">${lab(k)}</div>${sub ? `<div style="font-size:12px;color:var(--muted);margin-top:2px">${sub}</div>` : ''}</div>${right}</div>`;
+  const html = out.map(([k, st, link, err]) => {
+    if (st === 'posted') return row(k, `<span style="font-size:12px;font-weight:700;color:#10B981;background:#10B98118;border-radius:20px;padding:4px 12px">Posted</span>${link ? ` <a class="btn btn-secondary btn-xs" href="${esc(link)}" target="_blank" rel="noopener">View</a>` : ''}`, '');
+    if (st === 'failed') return row(k, `<span style="font-size:12px;font-weight:700;color:#EF4444;background:#EF444418;border-radius:20px;padding:4px 12px">Failed</span>`, esc(err));
+    if (k === 'x') return row(k, `<button class="btn btn-sm" style="background:#111;color:#fff" onclick="socOpenX(this)">Open X</button>`, 'Text is ready; press Post on X.');
+    if (k === 'linkedin') return row(k, `<button class="btn btn-sm" style="background:#0A66C2;color:#fff" onclick="socOpenLinkedIn(this)">Copy and open</button>`, 'Paste into the post box, add the image, press Post.');
+    return row(k, `<button class="btn btn-sm" style="background:#C13584;color:#fff" onclick="socOpenInstagram('${k}',this)">Copy and open</button>`, 'Instagram is not connected yet: caption is copied and media downloaded.');
+  }).join('');
+  const head = failed ? `${done} posted, ${failed} failed` : out.some(o => o[1] === 'manual') ? (done ? `${done} posted. Finish the rest below.` : 'Finish posting below.') : 'All posted';
+  if ($('socModalT')) $('socModalT').textContent = failed ? 'Publishing finished' : 'Post published'; if ($('socModal')) delete $('socModal').dataset.busy;
+  socModalBody(`<div style="font-size:13px;color:var(--muted);margin-bottom:4px">${head}</div>${html}`, '<button class="btn btn-primary btn-sm" onclick="socModalClose();socTab=\'posts\';loadSocial()">Done</button>');
+  $('socMsg').innerHTML = '';
   if (done) toast(`Posted to ${done} channel${done === 1 ? '' : 's'}`, 'success');
 }
+/* ── Clean pop-up used for confirming and showing results ── */
+function socModal(title, body, foot) {
+  socModalClose();
+  const o = document.createElement('div'); o.id = 'socModal';
+  o.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.55);backdrop-filter:blur(2px);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px';
+  o.innerHTML = `<div style="background:var(--surface,#fff);border-radius:16px;width:100%;max-width:520px;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.3);overflow:hidden">
+    <div style="padding:18px 22px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between"><div id="socModalT" style="font-size:16px;font-weight:800">${title}</div>
+      <button onclick="socModalClose()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--muted);line-height:1">✕</button></div>
+    <div id="socModalB" style="padding:14px 22px;overflow:auto;flex:1">${body}</div>
+    <div id="socModalF" style="padding:14px 22px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px">${foot}</div></div>`;
+  o.addEventListener('click', e => { if (e.target === o && !o.dataset.busy) socModalClose(); });
+  document.body.appendChild(o);
+}
+function socModalBody(body, foot) { const b = $('socModalB'), f = $('socModalF'); if (b) b.innerHTML = body; if (f) f.innerHTML = foot; }
+function socModalClose() { const o = $('socModal'); if (o) o.remove(); if (window._socResolve) { const r = window._socResolve; window._socResolve = null; r(false); } }
+function socAsk(title, text, okLabel, okColor) {
+  return new Promise(res => {
+    socModal(title, `<div style="font-size:14px;line-height:1.5">${text}</div>`,
+      `<button class="btn btn-secondary btn-sm" onclick="socModalClose()">Cancel</button><button class="btn btn-sm" style="background:${okColor || 'var(--accent,#FF4801)'};color:#fff" id="socOk">${okLabel}</button>`);
+    window._socResolve = res;
+    $('socOk').onclick = () => { window._socResolve = null; socModalClose(); res(true); };
+  });
+}
+function socConfirm(sel) {
+  return new Promise(res => {
+    const auto = k => (k === 'ig_post' || k === 'ig_story') && socIg && socIg.connected;
+    const rows = sel.map(([k, l, , col]) => `<div style="display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--border)">
+      <span style="width:30px;height:30px;border-radius:8px;background:${col};color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;flex:none">${{ linkedin: 'in', x: 'X', ig_post: 'IG', ig_story: 'IG' }[k]}</span>
+      <div style="flex:1"><div style="font-weight:700">${l}</div><div style="font-size:12px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:330px">${k === 'ig_story' ? 'Image or video only' : esc(socText(k).replace(/\s+/g, ' ').slice(0, 90))}</div></div>
+      <span style="font-size:11px;font-weight:700;border-radius:20px;padding:3px 10px;${auto(k) ? 'color:#10B981;background:#10B98118' : 'color:#B45309;background:#F59E0B1f'}">${auto(k) ? 'Posts now' : 'You press Post'}</span></div>`).join('');
+    const media = socPost.media_url ? (socPost.media_type === 'video' ? `<video src="${esc(socPost.media_url)}" style="width:72px;height:72px;object-fit:cover;border-radius:10px"></video>` : `<img src="${esc(socPost.media_url)}" style="width:72px;height:72px;object-fit:cover;border-radius:10px">`) : '';
+    socModal('Publish this post?', `<div style="display:flex;gap:12px;align-items:center;margin-bottom:6px">${media}<div style="font-size:13px;color:var(--muted)">${esc(socPost.title || String(socPost.base_text || '').slice(0, 120))}</div></div>${rows}
+      <div style="font-size:12px;color:var(--muted);margin-top:10px">"You press Post" channels open with the text ready in the next step.</div>`,
+      `<button class="btn btn-secondary btn-sm" onclick="socModalClose()">Cancel</button><button class="btn btn-primary btn-sm" id="socOk">Publish</button>`);
+    window._socResolve = res;
+    $('socOk').onclick = () => { window._socResolve = null; $('socModal').dataset.busy = '1'; $('socModalT').textContent = 'Publishing'; res(true); };
+  });
+}
 async function socCopy(t) { try { await navigator.clipboard.writeText(t); return true; } catch (_) { return false; } }
-function socOpenX() {
+function socDoneBtn(b) { if (b) { b.textContent = 'Opened'; b.style.background = '#6B7280'; } }
+function socOpenX(b) {
+  socDoneBtn(b);
   window.open('https://x.com/intent/post?text=' + encodeURIComponent(socText('x')), '_blank', 'noopener');
   socLog('x', 'opened');
 }
-async function socOpenLinkedIn() {
+async function socOpenLinkedIn(b) {
+  socDoneBtn(b);
   const ok = await socCopy(socText('linkedin'));
   window.open(socSettings.linkedin_page_url || 'https://www.linkedin.com/feed/', '_blank', 'noopener');
   toast(ok ? 'LinkedIn text copied: paste it into the post box' : 'Could not copy automatically: copy the LinkedIn text from the preview', ok ? 'success' : 'error');
   socLog('linkedin', 'opened');
 }
-async function socOpenInstagram(k) {
+async function socOpenInstagram(k, b) {
+  socDoneBtn(b);
   if (k === 'ig_post') await socCopy(socText('ig_post'));
   if (socPost.media_url) { const a = document.createElement('a'); a.href = socPost.media_url + '?download='; a.download = ''; document.body.appendChild(a); a.click(); a.remove(); }
   window.open('https://www.instagram.com/', '_blank', 'noopener');
@@ -278,7 +325,7 @@ async function socIgConnect(btn) {
   catch (e) { m.style.color = '#c0392b'; m.textContent = e.message; btn.disabled = false; }
 }
 async function socIgDisconnect() {
-  if (!confirm('Disconnect Instagram from One View?')) return;
+  if (!(await socAsk('Disconnect Instagram?', 'One View will stop posting to Instagram until you connect it again.', 'Disconnect', '#EF4444'))) return;
   try { await socCall({ action: 'ig_disconnect' }); socIg = { connected: false }; socRenderSetup(); } catch (e) { toast(e.message, 'error'); }
 }
 async function socSaveSetting(k, v) {
