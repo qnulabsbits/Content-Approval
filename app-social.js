@@ -249,7 +249,7 @@ async function socPublish() {
   const html = out.map(([k, st, link, err]) => {
     if (st === 'posted') return row(k, `<span style="font-size:12px;font-weight:700;color:#10B981;background:#10B98118;border-radius:20px;padding:4px 12px">Posted</span>${link ? ` <a class="btn btn-secondary btn-xs" href="${esc(link)}" target="_blank" rel="noopener">View</a>` : ''}`, '');
     if (st === 'failed') return row(k, `<span style="font-size:12px;font-weight:700;color:#EF4444;background:#EF444418;border-radius:20px;padding:4px 12px">Failed</span>`, esc(err));
-    if (k === 'x') return row(k, `<button class="btn btn-sm" style="background:#111;color:#fff" onclick="socOpenX(this)">Open X</button>`, 'Text is ready; press Post on X.');
+    if (k === 'x') return row(k, `<button class="btn btn-sm" style="background:#111;color:#fff" onclick="socOpenX(this)">Open X</button>`, p.media_url && p.media_type !== 'video' ? 'Text is ready and the image is copied: press Ctrl+V in the X post box, then Post.' : 'Text is ready; press Post on X.');
     if (k === 'linkedin') return row(k, `<button class="btn btn-sm" style="background:#0A66C2;color:#fff" onclick="socOpenLinkedIn(this)">Copy and open</button>`, 'Paste into the post box, add the image, press Post.');
     return row(k, `<button class="btn btn-sm" style="background:#C13584;color:#fff" onclick="socOpenInstagram('${k}',this)">Copy and open</button>`, 'Instagram is not connected yet: caption is copied and media downloaded.');
   }).join('');
@@ -299,9 +299,25 @@ function socConfirm(sel) {
 }
 async function socCopy(t) { try { await navigator.clipboard.writeText(t); return true; } catch (_) { return false; } }
 function socDoneBtn(b) { if (b) { b.textContent = 'Opened'; b.style.background = '#6B7280'; } }
-function socOpenX(b) {
+// X's "post" link can carry the text but not a picture, so the picture is put on the clipboard: press Ctrl+V in X's post box.
+async function socCopyImage() {
+  if (!socPost.media_url || socPost.media_type === 'video' || !window.ClipboardItem) return false;
+  try {
+    const png = (async () => {
+      const blob = await (await fetch(socPost.media_url)).blob();
+      const img = await createImageBitmap(blob);
+      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').drawImage(img, 0, 0);
+      return await new Promise(r => c.toBlob(r, 'image/png'));
+    })();
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+    return true;
+  } catch (_) { return false; }
+}
+async function socOpenX(b) {
   socDoneBtn(b);
-  window.open('https://x.com/intent/post?text=' + encodeURIComponent(socText('x')), '_blank', 'noopener');
+  const w = window.open('https://x.com/intent/post?text=' + encodeURIComponent(socText('x')), '_blank', 'noopener');
+  const img = await socCopyImage();
+  if (socPost.media_url) toast(img ? 'Image copied: click in the X post box and press Ctrl+V to add it' : (socPost.media_type === 'video' ? 'Add the video on X: use the media button there' : 'Could not copy the image: add it on X with the media button'), img ? 'success' : 'error');
   socLog('x', 'opened');
 }
 async function socOpenLinkedIn(b) {
