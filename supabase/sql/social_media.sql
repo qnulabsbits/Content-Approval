@@ -27,7 +27,7 @@ create table if not exists public.social_post_log (
   message text default ''
 );
 create table if not exists public.social_settings (key text primary key, value text default '');
-insert into public.social_settings (key, value) values ('linkedin_page_url', 'https://www.linkedin.com/company/qnu-labs/admin/page-posts/published/') on conflict (key) do nothing;
+insert into public.social_settings (key, value) values ('linkedin_page_url', 'https://www.linkedin.com/company/qunu-labs-pvt-ltd/admin/page-posts/published/') on conflict (key) do nothing;
 -- Instagram token: no policies, so only the server function (service role) can read or write it.
 create table if not exists public.social_accounts (
   channel text primary key, account_id text, username text, token text, token_set_at timestamptz, expires_at timestamptz
