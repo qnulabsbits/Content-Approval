@@ -249,7 +249,7 @@ async function socPublish() {
   const html = out.map(([k, st, link, err]) => {
     if (st === 'posted') return row(k, `<span style="font-size:12px;font-weight:700;color:#10B981;background:#10B98118;border-radius:20px;padding:4px 12px">Posted</span>${link ? ` <a class="btn btn-secondary btn-xs" href="${esc(link)}" target="_blank" rel="noopener">View</a>` : ''}`, '');
     if (st === 'failed') return row(k, `<span style="font-size:12px;font-weight:700;color:#EF4444;background:#EF444418;border-radius:20px;padding:4px 12px">Failed</span>`, esc(err));
-    if (k === 'x') return row(k, `<button class="btn btn-sm" style="background:#111;color:#fff" onclick="socOpenX(this)">Open X</button>`, p.media_url && p.media_type !== 'video' ? 'Text is ready and the image is copied: press Ctrl+V in the X post box, then Post.' : 'Text is ready; press Post on X.');
+    if (k === 'x') return row(k, `${socCanShare() ? `<button class="btn btn-sm" style="background:#111;color:#fff" onclick="socShare('x',this)">Share to X app</button> ` : ''}<button class="btn btn-sm ${socCanShare() ? 'btn-secondary' : ''}" style="${socCanShare() ? '' : 'background:#111;color:#fff'}" onclick="socOpenX(this)">Open X</button>`, p.media_url && p.media_type !== 'video' ? 'Text is ready and the image is copied: press Ctrl+V in the X post box, then Post.' : 'Text is ready; press Post on X.');
     if (k === 'linkedin') return row(k, `<button class="btn btn-sm" style="background:#0A66C2;color:#fff" onclick="socOpenLinkedIn(this)">Copy and open</button>`, 'Paste into the post box, add the image, press Post.');
     return row(k, `<button class="btn btn-sm" style="background:#C13584;color:#fff" onclick="socOpenInstagram('${k}',this)">Copy and open</button>`, 'Instagram is not connected yet: caption is copied and media downloaded.');
   }).join('');
@@ -299,6 +299,23 @@ function socConfirm(sel) {
 }
 async function socCopy(t) { try { await navigator.clipboard.writeText(t); return true; } catch (_) { return false; } }
 function socDoneBtn(b) { if (b) { b.textContent = 'Opened'; b.style.background = '#6B7280'; } }
+// On a phone (and some computers) the system share sheet can hand the X / LinkedIn / Instagram app the text AND the picture together.
+async function socShareFile() {
+  if (!socPost.media_url) return null;
+  try {
+    const blob = await (await fetch(socPost.media_url)).blob();
+    const ext = socPost.media_type === 'video' ? 'mp4' : 'jpg';
+    return new File([blob], 'qnu-post.' + ext, { type: blob.type || (ext === 'mp4' ? 'video/mp4' : 'image/jpeg') });
+  } catch (_) { return null; }
+}
+function socCanShare() { return !!(navigator.share && navigator.canShare); }
+async function socShare(k, b) {
+  const text = k === 'ig_story' ? '' : socText(k), f = await socShareFile();
+  const data = f && navigator.canShare({ files: [f] }) ? { files: [f], text } : { text };
+  try { await navigator.clipboard.writeText(text); } catch (_) {}   // some apps ignore shared text: it is on the clipboard too
+  try { await navigator.share(data); socDoneBtn(b); socLog(k, 'opened', '', 'shared from device'); }
+  catch (e) { if (e && e.name !== 'AbortError') toast('Sharing is not available here: use Open instead', 'error'); }
+}
 // X's "post" link can carry the text but not a picture, so the picture is put on the clipboard: press Ctrl+V in X's post box.
 async function socCopyImage() {
   if (!socPost.media_url || socPost.media_type === 'video' || !window.ClipboardItem) return false;
