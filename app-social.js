@@ -10,7 +10,7 @@ const SOC_CH = [
   ['x', 'X', 280, '#111111'],
   ['ig_post', 'Instagram post', 2200, '#C13584'],
   ['ig_story', 'Instagram story', 0, '#E1306C']];
-let socPost = null, socEdited = {}, socSettings = {}, socIg = null, socList = [], socTab = 'compose';
+let socLi = null, socPost = null, socEdited = {}, socSettings = {}, socIg = null, socList = [], socTab = 'compose';
 
 function socCanPublish() { return ['admin', 'cmo'].includes(String((typeof SESSION !== 'undefined' && SESSION && SESSION.role) || '').toLowerCase()); }
 function socBlank() { return { id: null, title: '', base_text: '', link: '', hashtags: '', media_url: '', media_type: '', channels: { linkedin: true, x: true, ig_post: true, ig_story: false }, texts: {}, status: 'draft' }; }
@@ -35,6 +35,7 @@ async function loadSocial() {
       </div></div><div id="socBody"><div class="loading-row"><span class="spinner"></span> Loading…</div></div>`;
   try { (await sbFetch('social_settings?select=*') || []).forEach(r => socSettings[r.key] = r.value); } catch (e) { $('socBody').innerHTML = `<div class="card card-pad" style="color:#c0392b">The Social Media tables are not set up yet (${esc(e.message)}).</div>`; return; }
   if (socCanPublish() && socIg === null) { try { socIg = (await socCall({ action: 'status' })).instagram; } catch (_) { socIg = { connected: false, error: true }; } }
+  if (socCanPublish() && socLi === null) { try { socLi = await socCall({ action: 'li_status' }); } catch (_) { socLi = { connected: false, error: true }; } }
   socRender();
 }
 function socShowTab(t) { socTab = t; loadSocial(); }
@@ -232,7 +233,13 @@ async function socPublish() {
       out.push([k, 'posted', r.permalink]);
     } catch (e) { out.push([k, 'failed', '', e.message]); }
   }
-  ['linkedin', 'x'].forEach(k => { if (p.channels[k]) out.push([k, 'manual']); });
+  if (p.channels.linkedin) {
+    if (socLi && socLi.connected && p.media_type !== 'video') {
+      try { const r = await socCall({ action: 'li_publish', text: socText('linkedin'), media_url: p.media_url, media_type: p.media_type, alt: p.title, post_id: p.id }); out.push(['linkedin', 'posted', r.permalink]); }
+      catch (e) { out.push(['linkedin', 'failed', '', e.message]); }
+    } else out.push(['linkedin', 'manual']);
+  }
+  if (p.channels.x) out.push(['x', 'manual']);
   const done = out.filter(o => o[1] === 'posted').length, failed = out.filter(o => o[1] === 'failed').length;
   socPost.status = failed || out.some(o => o[1] === 'manual') ? 'partly published' : 'published';
   await socSave(true);
@@ -277,7 +284,7 @@ function socAsk(title, text, okLabel, okColor) {
 }
 function socConfirm(sel) {
   return new Promise(res => {
-    const auto = k => (k === 'ig_post' || k === 'ig_story') && socIg && socIg.connected;
+    const auto = k => ((k === 'ig_post' || k === 'ig_story') && socIg && socIg.connected) || (k === 'linkedin' && socLi && socLi.connected && socPost.media_type !== 'video');
     const rows = sel.map(([k, l, , col]) => `<div style="display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--border)">
       <span style="width:30px;height:30px;border-radius:8px;background:${col};color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;flex:none">${{ linkedin: 'in', x: 'X', ig_post: 'IG', ig_story: 'IG' }[k]}</span>
       <div style="flex:1"><div style="font-weight:700">${l}</div><div style="font-size:12px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:330px">${k === 'ig_story' ? 'Image or video only' : esc(socText(k).replace(/\s+/g, ' ').slice(0, 90))}</div></div>
@@ -356,13 +363,29 @@ function socRenderSetup() {
       <div style="font-size:11px;color:var(--muted);margin-top:6px">The token is sent straight to the server and stored where only the server can read it. Never paste it in chat or email.</div>`}
   </div>
   <div class="card card-pad" style="max-width:780px">
-    <div style="font-weight:800;font-size:15px;color:#0A66C2">LinkedIn page</div>
-    <div style="font-size:13px;margin:6px 0">Publish copies the LinkedIn text and opens this page. Use the QNu Labs page's admin "Start a post" address.</div>
+    <div style="font-weight:800;font-size:15px;color:#0A66C2">LinkedIn company page</div>
+    ${socLi && socLi.connected ? `<div style="margin:8px 0;font-size:13px">Connected: One View posts to <b>${esc(socLi.org)}</b>${socLi.expires_at ? ' (access valid to ' + new Date(socLi.expires_at).toLocaleDateString('en-IN') + ')' : ''}.</div>
+      ${(socLi.orgs || []).length > 1 ? `<label class="field-label">Post to page</label><select class="field-select" onchange="socLiPick(this.value)">${socLi.orgs.map(o => `<option value="${esc(o.id)}"${o.id === socLi.org_id ? ' selected' : ''}>${esc(o.name)}</option>`).join('')}</select>` : ''}
+      <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-secondary btn-sm" onclick="socLiConnect()">Reconnect</button><button class="btn btn-secondary btn-sm" onclick="socLiDisconnect()">Disconnect</button></div>`
+    : `<div style="margin:8px 0;font-size:13px">${socLi && socLi.configured ? 'Ready to connect. Sign in with a LinkedIn account that is an admin of the QNu Labs page.' : 'Waiting for the LinkedIn app: add LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET to the Supabase secrets.'} Until it is connected, Publish copies the text and opens the page below.</div>
+      ${socLi && socLi.configured ? '<button class="btn btn-sm" style="background:#0A66C2;color:#fff" onclick="socLiConnect()">Connect LinkedIn</button>' : ''}`}
+    <div style="font-size:13px;margin:14px 0 6px">Page address used when posting by hand:</div>
     <input id="socLiUrl" class="field-input" value="${esc(socSettings.linkedin_page_url || '')}">
     <button class="btn btn-secondary btn-sm" style="margin-top:8px" onclick="socSaveSetting('linkedin_page_url', $('socLiUrl').value)">Save</button>
     <div style="font-weight:800;font-size:15px;margin-top:18px">X</div>
     <div style="font-size:13px;margin-top:6px">Publish opens X with the text ready in whichever X account is signed in on your browser. Posting from One View without that click needs paid X API credits.</div>
   </div>`;
+}
+async function socLiConnect() {
+  try {
+    const st = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)); localStorage.setItem('li_state', st);
+    const r = await socCall({ action: 'li_auth_url', state: st }); location.href = r.url;
+  } catch (e) { toast(e.message, 'error'); }
+}
+async function socLiPick(id) { try { const r = await socCall({ action: 'li_pick_org', org_id: id }); socLi = await socCall({ action: 'li_status' }); toast('Posting to ' + r.org, 'success'); socRenderSetup(); } catch (e) { toast(e.message, 'error'); } }
+async function socLiDisconnect() {
+  if (!(await socAsk('Disconnect LinkedIn?', 'One View will go back to copying the text and opening the LinkedIn page for you to post.', 'Disconnect', '#EF4444'))) return;
+  try { await socCall({ action: 'li_disconnect' }); socLi = await socCall({ action: 'li_status' }); socRenderSetup(); } catch (e) { toast(e.message, 'error'); }
 }
 async function socIgConnect(btn) {
   const t = $('socIgTok').value.trim(), m = $('socIgMsg'); if (!t) return;
