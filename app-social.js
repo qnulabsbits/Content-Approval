@@ -140,7 +140,7 @@ async function socUpload(input) {
     }
     if (body.size > 95 * 1024 * 1024) throw new Error('File is over 95 MB');
     const name = `${new Date().toISOString().slice(0, 10)}/${Date.now()}_${file.name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40)}.${ext || (type === 'video' ? 'mp4' : 'jpg')}`;
-    const r = await fetch(`${SUPA_URL}/storage/v1/object/social-media/${name}`, { method: 'POST', headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + await getToken(), 'Content-Type': ct, 'x-upsert': 'true' }, body });
+    const r = await fetch(`${SUPA_URL}/storage/v1/object/social-media/${name}`, { method: 'POST', headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + await getToken(), 'Content-Type': ct }, body });
     if (!r.ok) throw new Error(await r.text());
     socPost.media_url = `${SUPA_URL}/storage/v1/object/public/social-media/${name}`; socPost.media_type = type;
     socRenderCompose();
