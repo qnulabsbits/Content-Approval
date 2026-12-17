@@ -1,10 +1,10 @@
 // One View Service Worker — minimal for PWA install
-const CACHE = 'oneview-v5';
+const CACHE = 'oneview-v6';
 const ASSETS = ['/', '/index.html', '/style.css', '/logo.png', '/logo-oneview.png',
   '/app-core.js', '/app-content.js', '/app-projects.js', '/app-inventory.js',
   '/app-hr.js', '/app-admin.js', '/app-chat.js', '/app-tasks.js',
   '/app-banner.js', '/app-crm.js', '/app-leaves.js', '/app-settings.js',
-  '/app-subtasks.js', '/app-requests.js', '/app-init.js'];
+  '/app-subtasks.js', '/app-requests.js', '/app-social.js', '/app-init.js'];
 
 self.addEventListener('install', e => {
   e.waitUntil(

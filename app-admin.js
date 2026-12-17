@@ -81,6 +81,7 @@ function renderAdminUsers() {
     {id:'projects',label:'Project Tracker'},
     {id:'crm',label:'CRM Dashboard'},
     {id:'analytics',label:'Analytics'},
+    {id:'social',label:'Social Media'},
     {id:'reports',label:'Monthly Reports'},
     {id:'inventory',label:'Inventory (View)'},
     {id:'inventory_write',label:'Inventory (Write)'},
@@ -132,7 +133,7 @@ function toggleModulePerm(input) {
 function grantAllPerms(uid){
   var user=adminUsers.find(function(u){return u.id===uid;}); if(!user) return;
   var perms={};
-  ['content','projects','crm','analytics','reports','inventory','inventory_write','hr','requests','leaves'].forEach(function(m){perms[m]=true;});
+  ['content','projects','crm','analytics','social','reports','inventory','inventory_write','hr','requests','leaves'].forEach(function(m){perms[m]=true;});
   user.module_permissions=perms;
   // Re-render checkboxes for this user
   document.querySelectorAll('input[data-uid="'+uid+'"]').forEach(function(cb){cb.checked=true;});

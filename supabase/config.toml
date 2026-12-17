@@ -8,3 +8,7 @@ verify_jwt = false
 # analytics-sync checks the caller itself (service key for the daily job, or a signed-in admin / CMO).
 [functions.analytics-sync]
 verify_jwt = false
+
+# social-publish checks the caller itself (signed-in Admin / CMO).
+[functions.social-publish]
+verify_jwt = false
