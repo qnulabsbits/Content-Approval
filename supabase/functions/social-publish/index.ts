@@ -230,20 +230,26 @@ async function aiReplies(o: { channel: string; post: string; comment: string; us
   throw new Error("AI suggestion failed: " + last);
 }
 
-// ── Instagram direct messages (Instagram API with Instagram Login: graph.instagram.com, no Facebook Page needed) ──
-// Needs an Instagram-login token with instagram_business_basic + instagram_business_manage_messages.
-// If the main Instagram connection is a business system-user token, the messages token is kept separately (channel instagram_dm).
+// ── Instagram direct messages ──
+// Two ways in, both without a Facebook Page:
+//  1. Business system-user token (Unified login, graph.facebook.com) with instagram_manage_messages: the main Instagram connection.
+//  2. Instagram-login token (graph.instagram.com) with instagram_business_manage_messages: kept separately as channel instagram_dm.
 const IGL = "https://graph.instagram.com/v24.0";
-async function dmAccount() {
-  const main = await account();
-  if (main && main.token && !String(main.account_id || "").startsWith("fb|")) return { a: main, channel: "instagram" };
+const FBM = "https://graph.facebook.com/" + (Deno.env.get("META_DM_VERSION") || "v24.0");
+type DM = { a: any; channel: string; base: string; fb: boolean; igId: string; own: string; token: string };
+async function dmAccount(): Promise<DM | null> {
   const rows = await (await rest("social_accounts?channel=eq.instagram_dm&select=*")).json();
-  const a = Array.isArray(rows) && rows[0] ? rows[0] : null;
-  return { a, channel: "instagram_dm" };
+  const dm = Array.isArray(rows) && rows[0] && rows[0].token ? rows[0] : null;
+  const a = dm || await account();
+  if (!a || !a.token) return null;
+  const fb = String(a.account_id || "").startsWith("fb|");
+  const x: DM = { a, channel: dm ? "instagram_dm" : "instagram", base: fb ? FBM : IGL, fb, igId: String(a.account_id).replace(/^fb\|/, ""), own: String(a.username || "").toLowerCase(), token: a.token };
+  x.token = await dmToken(x);
+  return x;
 }
-async function dmToken(x: { a: any; channel: string }) {
-  const a = x.a, age = Date.now() - new Date(a.token_set_at || 0).getTime();
-  if (age < 20 * 86400e3) return a.token;
+async function dmToken(x: DM) {
+  const a = x.a; if (x.fb) return a.token;                       // system-user tokens do not expire
+  if (Date.now() - new Date(a.token_set_at || 0).getTime() < 20 * 86400e3) return a.token;
   try {
     const d = await (await fetch(`https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(a.token)}`)).json();
     if (d.access_token) {
@@ -254,46 +260,53 @@ async function dmToken(x: { a: any; channel: string }) {
   } catch (_) { /* keep the old one */ }
   return a.token;
 }
-async function igl(path: string, token: string, init: RequestInit = {}) {
-  const r = await fetch(`${IGL}/${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...((init.headers as Record<string, string>) || {}) } });
+async function igl(path: string, token: string, init: RequestInit = {}, base = IGL) {
+  const r = await fetch(`${base}/${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...((init.headers as Record<string, string>) || {}) } });
   const d: any = await r.json().catch(() => ({}));
   if (!r.ok || d.error) {
     const m = (d.error && (d.error.error_user_msg || d.error.message)) || String(r.status);
-    if (/permission|not authorized|\(#10\)|\(#200\)|\(#3\)/i.test(m)) throw new Error("Instagram did not allow access to messages. Check that the messages token has instagram_business_manage_messages, and that Allow access to messages is on in the Instagram app (Settings → Messages and story replies → Message controls → Connected tools). (" + m + ")");
+    if (/permission|not authorized|\(#10\)|\(#200\)|\(#3\)|2534041/i.test(m)) throw new Error("Instagram did not allow access to messages. Make a new OneView Publisher token with instagram_manage_messages ticked and paste it under Connections → Instagram → Update token, and check that Allow access to messages is on in the Instagram app. (" + m + ")");
     throw new Error("Instagram: " + m);
   }
   return d;
 }
+const dmCall = (x: DM, path: string, init: RequestInit = {}) => igl(path, x.token, init, x.base);
 async function pool<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>) {
   const out: R[] = new Array(items.length); let i = 0;
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]); } }));
   return out;
 }
+async function dmConversations(x: DM, n: number) {
+  if (!x.fb) return ((await dmCall(x, `me/conversations?platform=instagram&limit=${n}`)).data || []) as any[];
+  try { return ((await dmCall(x, `${x.igId}/conversations?limit=${n}`)).data || []) as any[]; }
+  catch (e) { try { return ((await dmCall(x, `${x.igId}/conversations?platform=instagram&limit=${n}`)).data || []) as any[]; } catch (_) { throw e; } }
+}
 const MSG_FIELDS = "id,created_time,from,to,message,attachments";
-async function dmMessages(convId: string, token: string, own: string) {
+async function dmMessages(x: DM, convId: string) {
   let msgs: any[] = [];
-  const d = await igl(`${convId}?fields=messages.limit(20){${MSG_FIELDS}}`, token).catch(() => null);
+  const d = await dmCall(x, `${convId}?fields=messages.limit(20){${MSG_FIELDS}}`).catch(() => null);
   if (d && d.messages && Array.isArray(d.messages.data) && d.messages.data.some((m: any) => m.from)) msgs = d.messages.data;
   else {
-    const ids = ((await igl(`${convId}?fields=messages`, token)).messages || {}).data || [];
-    msgs = (await pool(ids.slice(0, 20), 4, async (m: any) => await igl(`${m.id}?fields=${MSG_FIELDS}`, token).catch(() => null))).filter(Boolean);
+    const ids = ((await dmCall(x, `${convId}?fields=messages`)).messages || {}).data || [];
+    msgs = (await pool(ids.slice(0, 20), 4, async (m: any) => await dmCall(x, `${m.id}?fields=${MSG_FIELDS}`).catch(() => null))).filter(Boolean);
   }
   return msgs.map((m: any) => {
-    const fromId = String((m.from && m.from.id) || ""), mine = fromId === own;
-    const att = ((m.attachments && m.attachments.data) || []).map((x: any) => (x.image_data && x.image_data.url) || (x.video_data && x.video_data.url) || x.file_url || "").filter(Boolean);
-    return { id: m.id, at: m.created_time, text: m.message || "", mine, from: (m.from && m.from.username) || "", from_id: fromId,
+    const fromId = String((m.from && m.from.id) || ""), fromName = String((m.from && m.from.username) || "");
+    const mine = fromId === x.igId || (!!x.own && fromName.toLowerCase() === x.own);
+    const att = ((m.attachments && m.attachments.data) || []).map((z: any) => (z.image_data && z.image_data.url) || (z.video_data && z.video_data.url) || z.file_url || "").filter(Boolean);
+    return { id: m.id, at: m.created_time, text: m.message || "", mine, from: fromName, from_id: fromId,
       to_id: String((((m.to && m.to.data) || [])[0] || {}).id || ""), attachments: att };
   }).sort((a: any, b: any) => String(a.at).localeCompare(String(b.at)));
 }
-async function dmProfile(igsid: string, token: string) {
-  try { return await igl(`${igsid}?fields=name,username,profile_pic,follower_count,is_user_follow_business,is_business_follow_user,is_verified_user`, token); }
-  catch (_) { try { return await igl(`${igsid}?fields=name,username,profile_pic,is_user_follow_business`, token); } catch (_) { return {}; } }
+async function dmProfile(x: DM, igsid: string) {
+  try { return await dmCall(x, `${igsid}?fields=name,username,profile_pic,follower_count,is_user_follow_business,is_business_follow_user,is_verified_user`); }
+  catch (_) { try { return await dmCall(x, `${igsid}?fields=name,username,profile_pic,is_user_follow_business`); } catch (_) { return {}; } }
 }
-async function dmThread(conv: { id: string; updated_time?: string }, token: string, own: string) {
-  const msgs = await dmMessages(conv.id, token, own);
+async function dmThread(x: DM, conv: { id: string; updated_time?: string }) {
+  const msgs = await dmMessages(x, conv.id);
   const other = (msgs.find((m: any) => !m.mine) || {}) as any;
   const otherId = other.from_id || ((msgs.find((m: any) => m.mine) || {}) as any).to_id || "";
-  const p: any = otherId ? await dmProfile(otherId, token) : {};
+  const p: any = otherId ? await dmProfile(x, otherId) : {};
   const lastTheirs = [...msgs].reverse().find((m: any) => !m.mine), last = msgs[msgs.length - 1];
   const weReplied = msgs.some((m: any) => m.mine);
   return { id: conv.id, updated: conv.updated_time || (last && last.at) || "", user_id: otherId, username: p.username || other.from || "", name: p.name || "", pic: p.profile_pic || "",
@@ -394,7 +407,10 @@ Deno.serve(async (req) => {
     }
     if (body.action === "dm_status") {
       const x = await dmAccount();
-      return json({ connected: !!(x.a && x.a.token), via: x.channel, username: x.a ? x.a.username : "", ai: !!Deno.env.get("GEMINI_API_KEY") });
+      if (!x) return json({ connected: false, ai: !!Deno.env.get("GEMINI_API_KEY") });
+      let ok = true, error = "";
+      try { await dmConversations(x, 1); } catch (e) { ok = false; error = String((e as Error).message || e); }
+      return json({ connected: true, ok, error, via: x.channel, kind: x.fb ? "system" : "instagram", username: x.a.username || "", ai: !!Deno.env.get("GEMINI_API_KEY") });
     }
     if (body.action === "dm_connect") {
       let token = String(body.token || "").trim(); if (!token) return json({ error: "Paste the Instagram-login access token." }, 400);
@@ -408,7 +424,7 @@ Deno.serve(async (req) => {
       }
       let me: any;
       try { me = await igl("me?fields=user_id,username", token); }
-      catch (_) { return json({ error: "This is not an Instagram-login token. Generate it under the app's Instagram use case → API setup with Instagram login → Generate access tokens (it usually starts with IG)." }, 400); }
+      catch (_) { return json({ error: "This is not an Instagram-login token. A business (system-user) token goes in Update token above instead." }, 400); }
       const main = await account();
       if (main && main.username && me.username && String(main.username).toLowerCase() !== String(me.username).toLowerCase())
         return json({ error: `This token is for @${me.username}, but One View posts as @${main.username}. Generate it while logged in as @${main.username}.` }, 400);
@@ -420,32 +436,29 @@ Deno.serve(async (req) => {
     }
     if (body.action === "dm_disconnect") { await rest("social_accounts?channel=eq.instagram_dm", { method: "DELETE" }); return json({ ok: true }); }
     if (body.action === "dm_list") {
-      const x = await dmAccount(); if (!x.a || !x.a.token) return json({ error: "Messages are not connected yet: add the messages token under Social Media → Connections → Instagram." }, 400);
-      const token = await dmToken(x), own = String(x.a.account_id || "").replace(/^fb\|/, "");
+      const x = await dmAccount(); if (!x) return json({ error: "Instagram is not connected yet." }, 400);
       const n = Math.min(Math.max(parseInt(body.limit, 10) || 20, 1), 40);
-      const list = ((await igl(`me/conversations?platform=instagram&limit=${n}`, token)).data || []) as any[];
-      const threads = await pool(list, 3, async (c: any) => { try { return await dmThread(c, token, own); } catch (e) { return { id: c.id, updated: c.updated_time, error: String((e as Error).message || e), messages: [] }; } });
+      const list = await dmConversations(x, n);
+      const threads = await pool(list, 3, async (c: any) => { try { return await dmThread(x, c); } catch (e) { return { id: c.id, updated: c.updated_time, error: String((e as Error).message || e), messages: [] }; } });
       threads.sort((a: any, b: any) => String(b.updated).localeCompare(String(a.updated)));
       return json({ ok: true, own: x.a.username || "", ai: !!Deno.env.get("GEMINI_API_KEY"), threads });
     }
     if (body.action === "dm_thread") {
-      const x = await dmAccount(); if (!x.a || !x.a.token) return json({ error: "Messages are not connected yet." }, 400);
-      const token = await dmToken(x), own = String(x.a.account_id || "").replace(/^fb\|/, "");
-      return json({ ok: true, thread: await dmThread({ id: String(body.conversation_id || "") }, token, own) });
+      const x = await dmAccount(); if (!x) return json({ error: "Instagram is not connected yet." }, 400);
+      return json({ ok: true, thread: await dmThread(x, { id: String(body.conversation_id || "") }) });
     }
     if (body.action === "dm_send") {
-      const x = await dmAccount(); if (!x.a || !x.a.token) return json({ error: "Messages are not connected yet." }, 400);
+      const x = await dmAccount(); if (!x) return json({ error: "Instagram is not connected yet." }, 400);
       const text = String(body.text || "").trim(), to = String(body.recipient_id || "");
       if (!text || !to) return json({ error: "Write a message first." }, 400);
       if (new TextEncoder().encode(text).length > 1000) return json({ error: "Instagram allows up to 1000 bytes per message (about 1000 English characters). Shorten it or send it in two parts." }, 400);
-      const token = await dmToken(x), own = String(x.a.account_id || "").replace(/^fb\|/, "");
       try {
-        const d = await igl(`${own}/messages`, token, { method: "POST", body: JSON.stringify({ recipient: { id: to }, message: { text } }) });
+        const d = await dmCall(x, `${x.igId}/messages`, { method: "POST", body: JSON.stringify({ recipient: { id: to }, message: { text } }) });
         await log({ channel: "ig_dm", status: "posted", by_email: user.email, message: (`To @${String(body.username || to)}: ` + text).slice(0, 500) });
         return json({ ok: true, id: d.message_id || "" });
       } catch (e) {
         let m = String((e as Error).message || e);
-        if (/outside of allowed window|24 hour|\(#10\)|2534022/i.test(m)) m = "Instagram only allows replies from apps within 24 hours of the person's last message. Reply from the Instagram app instead. (" + m + ")";
+        if (/outside of allowed window|24 hour|2534022/i.test(m)) m = "Instagram only allows replies from apps within 24 hours of the person's last message. Reply from the Instagram app instead. (" + m + ")";
         await log({ channel: "ig_dm", status: "failed", by_email: user.email, message: m.slice(0, 500) });
         return json({ error: m }, 500);
       }

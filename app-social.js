@@ -394,8 +394,8 @@ function socRenderSetup() {
     <div style="font-weight:800;font-size:15px;color:#C13584">Instagram</div>
     ${ig.connected ? `<div style="margin:8px 0;font-size:13px">Connected as <b>@${esc(ig.username || '')}</b>. ${ig.expires_at ? 'The access key renews itself automatically; current key valid to ' + new Date(ig.expires_at).toLocaleDateString('en-IN') + '.' : 'The access key does not expire.'}</div>
       <button class="btn btn-secondary btn-sm" onclick="socIgDisconnect()">Disconnect</button>
-      <details style="margin-top:10px"><summary style="cursor:pointer;font-size:13px;font-weight:600">Update token (for example to allow reading and replying to comments)</summary>
-        <div style="font-size:12px;color:var(--muted);margin:6px 0">Meta Business Settings → Users → System users → OneView Publisher → Generate new token → app QNu One View → tick <b>instagram_basic, instagram_content_publish, instagram_manage_comments, instagram_manage_insights</b> → Generate. Paste it here (never in chat).</div>
+      <details style="margin-top:10px"><summary style="cursor:pointer;font-size:13px;font-weight:600">Update token (for example to allow comments and messages)</summary>
+        <div style="font-size:12px;color:var(--muted);margin:6px 0">Meta Business Settings → Users → System users → OneView Publisher → Generate new token → app QNu One View → tick <b>instagram_basic, instagram_content_publish, instagram_manage_comments, instagram_manage_insights, instagram_manage_messages</b> → Generate. Paste it here (never in chat).</div>
         <label class="field-label">New access token</label><input id="socIgTok" class="field-input" type="password" placeholder="Paste the new token">
         <label class="field-label" style="margin-top:8px">Instagram account ID</label><input id="socIgId" class="field-input" value="${esc(String(ig.account_id || '').replace(/^fb\|/, ''))}">
         <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-primary btn-sm" onclick="socIgConnect(this)">Update token</button><span id="socIgMsg" style="font-size:12px"></span></div></details>`
@@ -443,7 +443,7 @@ async function socLiDisconnect() {
 async function socIgConnect(btn) {
   const t = $('socIgTok').value.trim(), m = $('socIgMsg'); if (!t) return;
   btn.disabled = true; m.style.color = 'var(--muted)'; m.textContent = 'Checking with Instagram…';
-  try { const r = await socCall({ action: 'ig_connect', token: t, ig_account_id: ($('socIgId') || {}).value || '' }); socIg = Object.assign({}, socIg, { connected: true, username: r.username });
+  try { const r = await socCall({ action: 'ig_connect', token: t, ig_account_id: ($('socIgId') || {}).value || '' }); socIg = Object.assign({}, socIg, { connected: true, username: r.username }); socDm.data = null; try { socDmSt = await socCall({ action: 'dm_status' }); } catch (_) { }
     toast('Instagram connected as @' + r.username + (r.account_type && r.account_type !== 'BUSINESS' ? ' (stories need a Business account)' : ''), 'success'); socRenderSetup(); }
   catch (e) { m.style.color = '#c0392b'; m.textContent = e.message; btn.disabled = false; }
 }
@@ -714,18 +714,19 @@ async function socDmDisconnect() {
   try { await socCall({ action: 'dm_disconnect' }); socDmSt = await socCall({ action: 'dm_status' }); socDm.data = null; socRenderSetup(); } catch (e) { toast(e.message, 'error'); }
 }
 function socDmSetupHtml() {
-  const st = socDmSt || {};
-  const steps = `<ol style="font-size:12px;color:var(--muted);margin:6px 0 8px 18px;padding:0;line-height:1.6">
-      <li>In the Instagram app on @${esc((socIg && socIg.username) || 'qnu_labs')}: Settings → Messages and story replies → Message controls → Connected tools → turn on <b>Allow access to messages</b>.</li>
-      <li>developers.facebook.com → My Apps → QNu One View → Use cases → the Instagram use case → Customize → Permissions: make sure <b>instagram_business_basic, instagram_business_manage_messages</b> (and instagram_business_manage_comments, instagram_business_content_publish) are added.</li>
-      <li>Same use case → API setup with Instagram login → Generate access tokens → Add account → log in as @${esc((socIg && socIg.username) || 'qnu_labs')} → copy the token.</li>
-      <li>Paste it below. It is sent straight to the server; never paste it in chat or email. One View renews it automatically every few weeks.</li></ol>`;
-  if (st.connected && st.via === 'instagram') return `<div style="font-weight:700;font-size:13px;margin-top:16px">Direct messages</div><div style="font-size:13px;margin-top:4px">On: messages use the main Instagram connection (@${esc(st.username)}).</div>`;
-  return `<div style="font-weight:700;font-size:13px;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">Direct messages and message requests</div>
-    ${st.connected ? `<div style="font-size:13px;margin:4px 0 8px">Connected for <b>@${esc(st.username)}</b>.</div><button class="btn btn-secondary btn-sm" onclick="socDmDisconnect()">Disconnect messages</button>
-      <details style="margin-top:10px"><summary style="cursor:pointer;font-size:13px;font-weight:600">Replace messages token</summary>${steps}` :
-      `<div style="font-size:13px;margin:4px 0">Not connected. Instagram only shares messages with an <b>Instagram-login</b> token (the business system-user token above cannot read messages without a Facebook Page).</div>${steps}`}
-    <label class="field-label">Instagram-login access token</label><input id="socDmTok" class="field-input" type="password" placeholder="Paste the token from API setup with Instagram login">
-    <div style="display:flex;gap:8px;margin-top:8px;align-items:center"><button class="btn btn-sm" style="background:#C13584;color:#fff" onclick="socDmConnect(this)">${st.connected ? 'Replace token' : 'Connect messages'}</button><span id="socDmMsg" style="font-size:12px"></span></div>
-    ${st.connected ? '</details>' : ''}`;
+  const st = socDmSt || {}, who = esc((socIg && socIg.username) || 'qnu_labs');
+  const head = '<div style="font-weight:700;font-size:13px;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">Direct messages and message requests</div>';
+  if (st.connected && st.ok) return head + `<div style="font-size:13px;margin-top:4px;color:#10B981;font-weight:600">Working: One View can read and reply to @${esc(st.username)}'s messages${st.via === 'instagram_dm' ? ' (separate Instagram-login token)' : ''}.</div>
+    ${st.via === 'instagram_dm' ? '<button class="btn btn-secondary btn-sm" style="margin-top:8px" onclick="socDmDisconnect()">Disconnect messages token</button>' : ''}`;
+  const alt = `<details style="margin-top:10px"><summary style="cursor:pointer;font-size:12.5px;font-weight:600">Other route: an Instagram-login token</summary>
+      <div style="font-size:12px;color:var(--muted);margin:6px 0">Only if the business token cannot read messages. Make the token in a Meta app set up with "API setup with Instagram login" (Generate access tokens → Add account → log in as @${who}).</div>
+      <label class="field-label">Instagram-login access token</label><input id="socDmTok" class="field-input" type="password" placeholder="Paste the Instagram-login token">
+      <div style="display:flex;gap:8px;margin-top:8px;align-items:center"><button class="btn btn-sm" style="background:#C13584;color:#fff" onclick="socDmConnect(this)">Connect messages</button><span id="socDmMsg" style="font-size:12px"></span></div>
+      ${st.via === 'instagram_dm' ? '<button class="btn btn-secondary btn-sm" style="margin-top:8px" onclick="socDmDisconnect()">Disconnect messages token</button>' : ''}</details>`;
+  return head + `<div style="font-size:13px;margin:4px 0">${st.connected ? '<span style="color:#B45309;font-weight:600">Not working yet.</span> ' : ''}Messages work through the same business token as posting, once it includes <b>instagram_manage_messages</b>:</div>
+    <ol style="font-size:12px;color:var(--muted);margin:6px 0 8px 18px;padding:0;line-height:1.6">
+      <li>In the Instagram app on @${who}: Settings → Messages and story replies → Message requests (or Message controls) → Connected tools → <b>Allow access to messages</b> on.</li>
+      <li>Meta Business Settings → Users → System users → OneView Publisher → Generate new token → QNu One View → tick instagram_basic, instagram_content_publish, instagram_manage_comments, instagram_manage_insights and <b>instagram_manage_messages</b>.</li>
+      <li>Paste it in <b>Update token</b> above, then come back here.</li></ol>
+    ${st.error ? `<div style="font-size:11px;color:var(--muted);margin-bottom:6px">Instagram said: ${esc(st.error)}</div>` : ''}${alt}`;
 }
