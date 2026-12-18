@@ -48,6 +48,12 @@ async function isAdmin(token) {
   } catch (_) { return false; }
 }
 
+// Any signed-in One View user (for read-only live reports)
+async function isUser(token) {
+  if (!token) return false;
+  try { const r = await fetch(`${SUPA_URL}/auth/v1/user`, { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${token}` } }); if (!r.ok) return false; const u = await r.json(); return !!(u && u.id); } catch (_) { return false; }
+}
+
 // ── helpers ──
 const ymd = (d) => d.toISOString().slice(0, 10);
 const daysAgo = (n) => new Date(Date.now() - n * 86400e3);
@@ -193,6 +199,81 @@ async function syncGSC(days) {
   await pull("query", "query", 25); await pull("page", "page", 25); await pull("country", "country", 10); await pull("device", "device", 5);
   await saveTop("gsc", ["query", "page", "country", "device"], top);
   return `Search Console ok: ${rows.length} days`;
+}
+
+// ── Live reports for any date range (Analytics page date filter) ──
+const okDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
+function prevRange(from, to) {
+  const f = new Date(from + "T00:00:00Z"), t = new Date(to + "T00:00:00Z"), n = Math.round((t.getTime() - f.getTime()) / 86400e3) + 1;
+  return { pfrom: ymd(new Date(f.getTime() - n * 86400e3)), pto: ymd(new Date(f.getTime() - 86400e3)), n };
+}
+async function reportGA4(from, to) {
+  const prop = Deno.env.get("GA4_PROPERTY_ID"); if (!prop) throw new Error("NOT_CONFIGURED: GA4_PROPERTY_ID is not set");
+  const token = await googleToken(), { pfrom } = prevRange(from, to);
+  let ke = "keyEvents";
+  const names = ["sessions", "totalUsers", "newUsers", "screenPageViews", "engagedSessions", ke, "averageSessionDuration"];
+  const run = (body) => ga4Report(token, prop, body);
+  let rows;
+  try { rows = await run({ dateRanges: [{ startDate: pfrom, endDate: to }], dimensions: [{ name: "date" }], metrics: names.map((name) => ({ name })), limit: 2000 }); }
+  catch (_) { ke = "conversions"; names[5] = ke; rows = await run({ dateRanges: [{ startDate: pfrom, endDate: to }], dimensions: [{ name: "date" }], metrics: names.map((name) => ({ name })), limit: 2000 }); }
+  const keys = ["sessions", "users", "new_users", "pageviews", "engaged_sessions", "key_events", "avg_session_seconds"], daily = [];
+  rows.forEach((r) => { const d = r.dimensionValues[0].value, date = `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`; r.metricValues.forEach((m, i) => daily.push({ metric_date: date, metric: keys[i], value: num(m.value) })); });
+  // period totals exactly as GA4 shows them (users are not additive day by day)
+  const { pto } = prevRange(from, to), totals = { cur: {}, prv: {} };
+  const tr = await run({ dateRanges: [{ startDate: from, endDate: to, name: "cur" }, { startDate: pfrom, endDate: pto, name: "prv" }], metrics: names.map((name) => ({ name })) });
+  tr.forEach((r) => { const k = r.dimensionValues && r.dimensionValues[0] ? r.dimensionValues[0].value : "cur"; if (totals[k]) r.metricValues.forEach((m, i) => totals[k][keys[i]] = num(m.value)); });
+  const range = [{ startDate: from, endDate: to }], tops = [];
+  const pull = async (kind, dims, metrics, limit, fmtLabel) => {
+    const rs = await run({ dateRanges: range, dimensions: dims.map((name) => ({ name })), metrics: metrics.map((name) => ({ name })), orderBys: [{ metric: { metricName: metrics[0] }, desc: true }], limit });
+    rs.forEach((r, i) => { const lab = r.dimensionValues.map((x) => x.value || "(not set)").join(" / ");
+      tops.push({ kind, rank: i + 1, label: fmtLabel ? fmtLabel(lab) : lab, url: kind === "page" ? "https://www.qnulabs.com" + r.dimensionValues[0].value : "",
+        v1: num(r.metricValues[0].value), v2: num((r.metricValues[1] || {}).value), v3: num((r.metricValues[2] || {}).value), v4: num((r.metricValues[3] || {}).value) }); });
+  };
+  await Promise.all([
+    pull("sourcemedium", ["sessionSourceMedium"], ["sessions", "engagedSessions", "engagementRate", ke], 50),
+    pull("campaign", ["sessionCampaignName"], ["sessions", "engagedSessions", "engagementRate", ke], 50),
+    pull("channel", ["sessionDefaultChannelGroup"], ["sessions", "totalUsers", ke], 15),
+    pull("page", ["pagePath"], ["screenPageViews", "totalUsers", "sessions"], 50),
+    pull("country", ["country"], ["sessions", "totalUsers"], 20),
+    pull("keyevent", ["eventName"], [ke], 20).catch(() => {}),
+  ]);
+  return { daily, tops, totals };
+}
+async function realtimeGA4() {
+  const prop = Deno.env.get("GA4_PROPERTY_ID"); if (!prop) throw new Error("NOT_CONFIGURED: GA4_PROPERTY_ID is not set");
+  const token = await googleToken();
+  const rt = async (body) => {
+    const r = await fetch(`https://analyticsdata.googleapis.com/v1beta/properties/${prop}:runRealtimeReport`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const d = await r.json(); if (!r.ok) throw new Error("GA4 real time: " + ((d.error && d.error.message) || r.status)); return d;
+  };
+  const [tot, pages, countries, devices, mins] = await Promise.all([
+    rt({ metrics: [{ name: "activeUsers" }] }),
+    rt({ dimensions: [{ name: "unifiedScreenName" }], metrics: [{ name: "activeUsers" }], limit: 10 }),
+    rt({ dimensions: [{ name: "country" }], metrics: [{ name: "activeUsers" }], limit: 10 }),
+    rt({ dimensions: [{ name: "deviceCategory" }], metrics: [{ name: "activeUsers" }], limit: 5 }),
+    rt({ dimensions: [{ name: "minutesAgo" }], metrics: [{ name: "activeUsers" }], limit: 30 }),
+  ]);
+  const list = (d) => (d.rows || []).map((r) => ({ label: r.dimensionValues[0].value || "(not set)", v: num(r.metricValues[0].value) }));
+  return { active: num((((tot.rows || [])[0] || {}).metricValues || [{}])[0].value), pages: list(pages), countries: list(countries), devices: list(devices),
+    minutes: list(mins).map((x) => ({ m: parseInt(x.label, 10), v: x.v })), at: new Date().toISOString() };
+}
+async function reportGSC(from, to, pageFilter) {
+  const site = Deno.env.get("GSC_SITE_URL"); if (!site) throw new Error("NOT_CONFIGURED: GSC_SITE_URL is not set");
+  const token = await gscToken(), { pfrom } = prevRange(from, to);
+  const filt = pageFilter ? { dimensionFilterGroups: [{ filters: [{ dimension: "page", operator: "contains", expression: pageFilter }] }] } : {};
+  const rows = await gscQuery(token, site, { startDate: pfrom, endDate: to, dimensions: ["date"], rowLimit: 1000, ...filt });
+  const daily = [];
+  rows.forEach((r) => daily.push({ metric_date: r.keys[0], metric: "clicks", value: r.clicks }, { metric_date: r.keys[0], metric: "impressions", value: r.impressions },
+    { metric_date: r.keys[0], metric: "ctr", value: r.ctr }, { metric_date: r.keys[0], metric: "position", value: r.position }));
+  const { pto } = prevRange(from, to), totals = { cur: {}, prv: {} };
+  const tot = async (k, a, b) => { const r = (await gscQuery(token, site, { startDate: a, endDate: b, ...filt }))[0]; if (r) totals[k] = { clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position }; };
+  const tops = [];
+  const pull = async (kind, dim, limit) => {
+    const rs = await gscQuery(token, site, { startDate: from, endDate: to, dimensions: [dim], rowLimit: limit, ...filt });
+    rs.forEach((r, i) => tops.push({ kind, rank: i + 1, label: r.keys[0], url: kind === "page" ? r.keys[0] : "", v1: r.clicks, v2: r.impressions, v3: r.ctr, v4: r.position }));
+  };
+  await Promise.all([pull("query", "query", 100), pull("page", "page", 100), pull("country", "country", 20), pull("device", "device", 5), tot("cur", from, to), tot("prv", pfrom, pto)]);
+  return { daily, tops, totals };
 }
 
 // ── LinkedIn (needs an approved Community Management API app) ──
@@ -414,9 +495,20 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
   const service = !!token && ((SERVICE_KEY && token === SERVICE_KEY) || (await isServiceRoleToken(token)));
-  if (!service && !(await isAdmin(token))) return json({ error: "Unauthorized" }, 401);
   let body = {};
   try { body = await req.json(); } catch (_) { /* empty */ }
+  if (body.action === "report" || body.action === "realtime") {     // read-only, live from Google
+    if (!service && !(await isUser(token))) return json({ error: "Unauthorized" }, 401);
+    try {
+      if (body.action === "realtime") return json({ ok: true, ...(await realtimeGA4()) });
+      const from = String(body.from || ""), to = String(body.to || "");
+      if (!okDate(from) || !okDate(to) || from > to) return json({ error: "Pick a valid date range." }, 400);
+      if (body.source === "ga4") return json({ ok: true, ...(await reportGA4(from, to)) });
+      if (body.source === "gsc") return json({ ok: true, ...(await reportGSC(from, to, String(body.page || "").trim().slice(0, 300))) });
+      return json({ error: "Live reports are available for GA4 and Search Console." }, 400);
+    } catch (e) { return json({ error: String((e && e.message) || e) }, 500); }
+  }
+  if (!service && !(await isAdmin(token))) return json({ error: "Unauthorized" }, 401);
   if (String(body.action || "") !== "sync") return json({ error: "Unknown action" }, 400);
   const src = String(body.source || "all");
   const list = src === "all" ? Object.keys(SOURCES) : SOURCES[src] ? [src] : [];

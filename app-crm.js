@@ -1319,13 +1319,18 @@ function bizCardsExportExcel() {
    Data comes from analytics_daily / analytics_top, filled by the
    analytics-sync edge function. All names here start with "anx".
 ═══════════════════════════════════════════════════ */
-let _anxTab = 'wp', _anxDays = 28, _anxMetric = {};
+let _anxTab = 'wp', _anxDays = 28, _anxMetric = {}, _anxPage = '', _anxRtTimer = null, _anxPreset = '28';
+const _anxIso = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+let _anxTo = _anxIso(new Date()), _anxFrom = _anxIso(new Date(Date.now() - 27 * 86400e3));
+const ANX_LIVE = { ga4: 1, gsc: 1 };   // read live from Google for any date range
 const ANX_CFG = {
   ga4: { title: 'Website (GA4)', metrics: [
       { k: 'sessions', l: 'Sessions' }, { k: 'users', l: 'Users' }, { k: 'new_users', l: 'New users' },
       { k: 'pageviews', l: 'Page views' }, { k: 'engaged_sessions', l: 'Engaged sessions' },
       { k: 'key_events', l: 'Key events (conversions)' }, { k: 'avg_session_seconds', l: 'Avg. session', agg: 'avg', fmt: 'dur' }],
-    tops: [{ kind: 'page', t: 'Top pages', c: ['Views', 'Users', 'Sessions'] }, { kind: 'channel', t: 'Traffic channels', c: ['Sessions', 'Users', 'Key events'] },
+    tops: [{ kind: 'sourcemedium', t: 'Traffic acquisition: session source / medium', c: ['Sessions', 'Engaged sessions', 'Engagement rate', 'Key events'], f: ['n', 'n', 'pct', 'n'] },
+      { kind: 'campaign', t: 'Traffic acquisition: session campaign', c: ['Sessions', 'Engaged sessions', 'Engagement rate', 'Key events'], f: ['n', 'n', 'pct', 'n'] },
+      { kind: 'channel', t: 'Traffic channels', c: ['Sessions', 'Users', 'Key events'] }, { kind: 'page', t: 'Top pages', c: ['Views', 'Users', 'Sessions'] },
       { kind: 'keyevent', t: 'Key events', c: ['Count'] }, { kind: 'country', t: 'Countries', c: ['Sessions', 'Users'] }] },
   gsc: { title: 'Search (Search Console)', metrics: [
       { k: 'clicks', l: 'Clicks' }, { k: 'impressions', l: 'Impressions' }, { k: 'ctr', l: 'CTR', agg: 'ctr', fmt: 'pct' }, { k: 'position', l: 'Avg. position', agg: 'avg', fmt: 'pos' }],
@@ -1380,7 +1385,7 @@ function anxMark() {
   });
 }
 function anxTab(k) {
-  _anxTab = k; anxMark();
+  _anxTab = k; anxMark(); clearInterval(_anxRtTimer);
   const pane = $('crmAnalyticsPane'), card = pane && pane.closest('.card'), box = $('anxPane');
   if (k === 'wp') { if (card) card.style.display = ''; if (box) box.style.display = 'none'; return; }
   if (card) card.style.display = 'none';
@@ -1389,19 +1394,55 @@ function anxTab(k) {
 
 async function anxLoad(src) {
   const box = $('anxPane'); if (!box) return;
+  clearInterval(_anxRtTimer); _anxRtTimer = null;
   box.innerHTML = '<div class="card card-pad"><div class="loading-row"><span class="spinner"></span> Loading…</div></div>';
   const cfg = ANX_CFG[src];
-  const since = new Date(Date.now() - _anxDays * 2 * 86400e3).toISOString().slice(0, 10);
+  const n = Math.round((new Date(_anxTo) - new Date(_anxFrom)) / 86400e3) + 1;
+  const since = _anxIso(new Date(new Date(_anxFrom).getTime() - n * 86400e3));
   try {
-    const [daily, tops, logs] = await Promise.all([
+    const logs = await sbFetch(`analytics_sync_log?source=eq.${src}&order=ran_at.desc&limit=1&select=*`);
+    if (ANX_LIVE[src]) {
+      try {
+        const r = await anxCall({ action: 'report', source: src, from: _anxFrom, to: _anxTo, page: src === 'gsc' ? _anxPage : '' });
+        anxRender(src, cfg, r.daily || [], r.tops || [], (logs || [])[0], true, r.totals);
+        if (src === 'ga4') anxRealtime();
+        return;
+      } catch (e) { if (!/NOT_CONFIGURED/.test(e.message)) toast('Live report failed, showing saved data: ' + e.message, 'error'); }
+    }
+    const [daily, tops] = await Promise.all([
       sbFetch(`analytics_daily?source=eq.${src}&metric_date=gte.${since}&select=metric_date,metric,value&order=metric_date.asc&limit=20000`),
-      sbFetch(`analytics_top?source=eq.${src}&order=kind.asc,rank.asc&select=*`),
-      sbFetch(`analytics_sync_log?source=eq.${src}&order=ran_at.desc&limit=1&select=*`)
+      sbFetch(`analytics_top?source=eq.${src}&order=kind.asc,rank.asc&select=*`)
     ]);
-    anxRender(src, cfg, daily || [], tops || [], (logs || [])[0]);
+    anxRender(src, cfg, daily || [], tops || [], (logs || [])[0], false);
   } catch (e) {
     box.innerHTML = `<div class="card card-pad"><div class="empty-state"><div class="empty-title">Could not load</div><div class="empty-sub">${esc(e.message)}<br>Run analytics_tables.sql in Supabase first.</div></div></div>`;
   }
+}
+async function anxCall(body) {
+  const token = await getToken();
+  const r = await fetch(SUPA_URL + '/functions/v1/analytics-sync', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPA_KEY, Authorization: 'Bearer ' + token }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(j.error || ('Error ' + r.status));
+  return j;
+}
+// GA4 real time: active users in the last 30 minutes, refreshed every minute while the tab is open
+async function anxRealtime() {
+  const el = $('anxRt'); if (!el) return;
+  try {
+    const d = await anxCall({ action: 'realtime' });
+    const bars = Array.from({ length: 30 }, (_, i) => { const m = 29 - i, x = (d.minutes || []).find(z => z.m === m); return x ? x.v : 0; });
+    const mx = Math.max(1, ...bars);
+    const list = (t, rows) => `<div style="flex:1;min-width:180px"><div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:4px">${t}</div>
+      ${(rows || []).slice(0, 6).map(r => `<div style="display:flex;justify-content:space-between;font-size:12px;padding:2px 0;gap:8px"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.label)}</span><b>${r.v}</b></div>`).join('') || '<div style="font-size:12px;color:var(--muted)">Nobody right now</div>'}</div>`;
+    el.innerHTML = `<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">
+      <div style="min-width:170px"><div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase">Active users · last 30 min</div>
+        <div style="font-size:34px;font-weight:800;line-height:1.2">${d.active}</div>
+        <div style="display:flex;align-items:flex-end;gap:2px;height:36px;margin-top:4px">${bars.map(v => `<div title="${v}" style="width:5px;height:${Math.max(2, v / mx * 36)}px;background:#FF4801;border-radius:1px;opacity:${v ? 1 : .25}"></div>`).join('')}</div>
+        <div style="font-size:10px;color:var(--muted);margin-top:4px">Updated ${new Date(d.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · refreshes every minute</div></div>
+      ${list('Pages being viewed', d.pages)}${list('Countries', d.countries)}${list('Devices', d.devices)}</div>`;
+    clearInterval(_anxRtTimer);
+    _anxRtTimer = setInterval(() => { if (_anxTab === 'ga4' && $('anxRt') && document.visibilityState === 'visible') anxRealtime(); else if (!$('anxRt')) clearInterval(_anxRtTimer); }, 60000);
+  } catch (e) { el.innerHTML = `<div style="font-size:12px;color:#c0392b">Real time could not be loaded: ${esc(e.message)}</div>`; }
 }
 
 function anxCanSync() { return ['admin', 'cmo'].includes(String((typeof SESSION !== "undefined" && SESSION && SESSION.role) || '').toLowerCase()); }
@@ -1414,20 +1455,28 @@ function anxAgg(rows, metric, a, b, kind) {
   if (kind === 'last') return Number(f[f.length - 1].value);
   return f.reduce((s, r) => s + Number(r.value), 0);
 }
-function anxRender(src, cfg, daily, tops, last) {
+function anxRender(src, cfg, daily, tops, last, live, totals) {
   const box = $('anxPane');
-  const iso = d => d.toISOString().slice(0, 10);
-  const now = new Date(); now.setDate(now.getDate() + 1);          // exclusive end = tomorrow
-  const curA = new Date(now); curA.setDate(curA.getDate() - _anxDays);
-  const prvA = new Date(curA); prvA.setDate(prvA.getDate() - _anxDays);
-  const [cb, ca, pa] = [iso(now), iso(curA), iso(prvA)];
+  daily = daily.slice().sort((a, b) => a.metric_date < b.metric_date ? -1 : a.metric_date > b.metric_date ? 1 : 0);
+  const DAY = 86400e3, nDays = Math.round((new Date(_anxTo) - new Date(_anxFrom)) / DAY) + 1;
+  const cb = _anxIso(new Date(new Date(_anxTo).getTime() + DAY)), ca = _anxFrom, pa = _anxIso(new Date(new Date(_anxFrom).getTime() - nDays * DAY));
+  const fmtD = v => new Date(v + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  const pre = (k, l) => `<button class="btn btn-xs ${_anxPreset === k ? 'btn-primary' : 'btn-secondary'}" onclick="anxPreset('${k}')">${l}</button>`;
+  const dateBar = `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+        ${pre('7', '7d')}${pre('28', '28d')}${pre('90', '90d')}${pre('month', 'This month')}${pre('last', 'Last month')}${ANX_LIVE[src] ? pre('fy', 'This FY') : ''}
+        <input type="date" id="anxFrom" class="field-input" value="${_anxFrom}" style="width:auto;font-size:12px;padding:4px 6px">
+        <span style="font-size:12px;color:var(--muted)">to</span>
+        <input type="date" id="anxTo" class="field-input" value="${_anxTo}" style="width:auto;font-size:12px;padding:4px 6px">
+        <button class="btn btn-secondary btn-xs" onclick="anxApplyDates()">Apply</button>
+        ${anxCanSync() && !live ? `<button class="btn btn-secondary btn-sm" onclick="anxSync('${src}')">Sync now</button>` : ''}</div>`;
   const head = `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
       <div><div style="font-weight:800;font-size:16px">${esc(cfg.title)}</div>
-        <div style="font-size:12px;color:var(--muted)">${last ? 'Last sync: ' + esc(new Date(last.ran_at).toLocaleString('en-IN')) + ' · ' + esc(last.status) : 'Not synced yet'}</div></div>
-      <div style="display:flex;gap:6px;align-items:center">
-        ${[7, 28, 90].map(d => `<button class="btn btn-sm ${d === _anxDays ? 'btn-primary' : 'btn-secondary'}" onclick="anxSetDays(${d})">${d}d</button>`).join('')}
-        ${anxCanSync() ? `<button class="btn btn-secondary btn-sm" onclick="anxSync('${src}')">Sync now</button>` : ''}
-      </div></div>`;
+        <div style="font-size:12px;color:var(--muted)">${fmtD(_anxFrom)} to ${fmtD(_anxTo)} · ${live ? 'live from Google' + (src === 'gsc' ? ' (Search Console data is about 2 days behind)' : '') : (last ? 'last sync ' + esc(new Date(last.ran_at).toLocaleString('en-IN')) : 'not synced yet')}</div></div>
+      ${dateBar}</div>
+    ${src === 'gsc' ? `<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap"><input id="anxPageQ" class="field-input" value="${esc(_anxPage)}" placeholder="Search a page or link, e.g. /blog/post-quantum or a full URL" style="flex:1;min-width:260px" onkeydown="if(event.key==='Enter')anxSetPage(this.value)">
+      <button class="btn btn-primary btn-sm" onclick="anxSetPage($('anxPageQ').value)">Search</button>${_anxPage ? `<button class="btn btn-secondary btn-sm" onclick="anxSetPage('')">Clear</button>` : ''}
+      ${_anxPage ? `<div style="width:100%;font-size:12px;color:#FF4801;font-weight:600">Showing only pages containing "${esc(_anxPage)}": all numbers, the chart and the query list below are for these pages.</div>` : ''}</div>` : ''}
+    ${src === 'ga4' && live ? `<div id="anxRt" style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:14px"><span class="spinner"></span> Loading real time…</div>` : ''}`;
   if (!daily.length) {
     const why = last && last.message ? esc(last.message) : 'No data has been pulled yet.';
     box.innerHTML = `<div class="card card-pad">${head}<div class="empty-state"><div class="empty-icon"></div><div class="empty-title">No ${esc(cfg.title)} data yet</div>
@@ -1442,10 +1491,11 @@ function anxRender(src, cfg, daily, tops, last) {
       const c = anxAgg(daily, 'clicks', ca, cb), i = anxAgg(daily, 'impressions', ca, cb), pc = anxAgg(daily, 'clicks', pa, ca), pi = anxAgg(daily, 'impressions', pa, ca);
       cur = i ? c / i : null; prv = pi ? pc / pi : null;
     } else { cur = anxAgg(daily, m.k, ca, cb, kind); prv = anxAgg(daily, m.k, pa, ca, kind); }
+    if (totals && totals.cur && totals.cur[m.k] != null) { cur = totals.cur[m.k]; prv = totals.prv && totals.prv[m.k] != null ? totals.prv[m.k] : null; }
     let delta = '';
     if (cur != null && prv != null && prv !== 0) {
       const p = (cur - prv) / Math.abs(prv) * 100, good = m.k === 'position' ? p < 0 : p >= 0;
-      delta = `<div style="font-size:11px;font-weight:700;color:${good ? '#1a7f37' : '#c0392b'}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p).toFixed(1)}% vs previous ${_anxDays}d</div>`;
+      delta = `<div style="font-size:11px;font-weight:700;color:${good ? '#1a7f37' : '#c0392b'}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p).toFixed(1)}% vs previous ${nDays} days</div>`;
     }
     return `<div onclick="anxPick('${src}','${m.k}')" style="cursor:pointer;border:2px solid ${m.k === sel ? '#FF4801' : 'var(--border)'};border-radius:8px;padding:12px 14px;background:${m.k === sel ? 'rgba(255,72,1,.07)' : 'var(--surface)'}">
       <div style="font-size:11px;color:var(--muted);font-weight:600">${esc(m.l)}</div><div style="font-size:24px;font-weight:800;margin-top:2px">${anxFmt(cur, m.fmt)}</div>${delta}</div>`;
@@ -1457,8 +1507,8 @@ function anxRender(src, cfg, daily, tops, last) {
     const rows = tops.filter(x => x.kind === t.kind);
     if (!rows.length) return;
     const fm = t.f || t.c.map(() => 'n');
-    topsHtml += `<div class="card card-pad" style="margin-top:14px"><div style="font-weight:700;margin-bottom:8px">${esc(t.t)} <span style="font-weight:400;font-size:11px;color:var(--muted)">(last 28 days)</span></div>
-      <div style="overflow:auto"><table class="table"><thead><tr><th>${t.kind === 'post' ? 'Post' : 'Item'}</th>${t.c.map(c => `<th style="text-align:right">${c}</th>`).join('')}</tr></thead><tbody>
+    topsHtml += `<div class="card card-pad" style="margin-top:14px"><div style="font-weight:700;margin-bottom:8px">${esc(t.t)} <span style="font-weight:400;font-size:11px;color:var(--muted)">(${live ? fmtD(_anxFrom) + ' to ' + fmtD(_anxTo) : 'last 28 days'} · ${rows.length} rows)</span></div>
+      <div style="overflow:auto;max-height:460px"><table class="table"><thead><tr><th>${t.kind === 'post' ? 'Post' : 'Item'}</th>${t.c.map(c => `<th style="text-align:right">${c}</th>`).join('')}</tr></thead><tbody>
       ${rows.map(r => `<tr><td style="max-width:420px;overflow:hidden;text-overflow:ellipsis">${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener" style="color:#FF4801">${esc(r.label)}</a>` : esc(r.label)}</td>
         ${['v1', 'v2', 'v3', 'v4'].slice(0, t.c.length).map((k, i) => `<td style="text-align:right">${anxFmt(Number(r[k]), fm[i] === 'n' ? '' : fm[i])}</td>`).join('')}</tr>`).join('')}
       </tbody></table></div></div>`;
@@ -1481,7 +1531,22 @@ function anxChart(series, fmt) {
     <polygon points="${area}" fill="rgba(255,72,1,.12)"/><polyline points="${pts}" fill="none" stroke="#FF4801" stroke-width="2"/>${dots}
     <text x="${pl}" y="${H - 6}" font-size="10" fill="#6E7178">${series[0][0]}</text><text x="${W - pr}" y="${H - 6}" font-size="10" text-anchor="end" fill="#6E7178">${series[series.length - 1][0]}</text></svg>`;
 }
-function anxSetDays(d) { _anxDays = d; anxLoad(_anxTab); }
+function anxSetDays(d) { anxPreset(String(d)); }
+function anxPreset(k) {
+  const now = new Date(), y = now.getFullYear(), m = now.getMonth();
+  _anxPreset = k; _anxTo = _anxIso(now);
+  if (k === 'month') _anxFrom = _anxIso(new Date(y, m, 1));
+  else if (k === 'last') { _anxFrom = _anxIso(new Date(y, m - 1, 1)); _anxTo = _anxIso(new Date(y, m, 0)); }
+  else if (k === 'fy') _anxFrom = _anxIso(new Date(m >= 3 ? y : y - 1, 3, 1));
+  else _anxFrom = _anxIso(new Date(now.getTime() - (parseInt(k, 10) - 1) * 86400e3));
+  anxLoad(_anxTab);
+}
+function anxApplyDates() {
+  const f = $('anxFrom').value, t = $('anxTo').value;
+  if (!f || !t || f > t) return toast('Pick a start date before the end date', 'error');
+  _anxFrom = f; _anxTo = t; _anxPreset = ''; anxLoad(_anxTab);
+}
+function anxSetPage(v) { _anxPage = String(v || '').trim(); anxLoad('gsc'); }
 function anxPick(src, k) { _anxMetric[src] = k; anxLoad(src); }
 
 async function anxSync(src) {
