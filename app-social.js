@@ -32,10 +32,12 @@ async function loadSocial() {
         <button class="btn btn-sm ${socTab === 'compose' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('compose')">Compose</button>
         <button class="btn btn-sm ${socTab === 'posts' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('posts')">Posts and activity log</button>
         ${socCanPublish() ? `<button class="btn btn-sm ${socTab === 'comments' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('comments')">Comments</button>` : ''}
+        ${socCanPublish() ? `<button class="btn btn-sm ${socTab === 'messages' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('messages')">Messages</button>` : ''}
         ${socCanPublish() ? `<button class="btn btn-sm ${socTab === 'setup' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('setup')">Connections</button>` : ''}
       </div></div><div id="socBody"><div class="loading-row"><span class="spinner"></span> Loading…</div></div>`;
   try { (await sbFetch('social_settings?select=*') || []).forEach(r => socSettings[r.key] = r.value); } catch (e) { $('socBody').innerHTML = `<div class="card card-pad" style="color:#c0392b">The Social Media tables are not set up yet (${esc(e.message)}).</div>`; return; }
   if (socCanPublish() && socIg === null) { try { socIg = (await socCall({ action: 'status' })).instagram; } catch (_) { socIg = { connected: false, error: true }; } }
+  if (socCanPublish() && socDmSt === null && socTab === 'setup') { try { socDmSt = await socCall({ action: 'dm_status' }); } catch (_) { socDmSt = { connected: false }; } }
   if (socCanPublish() && socLi === null) { try { socLi = await socCall({ action: 'li_status' }); } catch (_) { socLi = { connected: false, error: true }; } }
   socRender();
 }
@@ -43,6 +45,7 @@ function socShowTab(t) { socTab = t; loadSocial(); }
 function socRender() {
   if (socTab === 'posts') return socRenderPosts();
   if (socTab === 'comments' && socCanPublish()) return socRenderComments();
+  if (socTab === 'messages' && socCanPublish()) return socRenderMessages();
   if (socTab === 'setup') return socRenderSetup();
   socRenderCompose();
 }
@@ -361,7 +364,7 @@ async function socRenderPosts() {
     const [posts, log] = await Promise.all([sbFetch('social_posts?select=*&order=updated_at.desc&limit=200'), sbFetch('social_post_log?select=*&order=at.desc&limit=500')]);
     socList = posts || [];
     const dt = v => v ? new Date(v).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
-    const lab = k => (SOC_CH.find(c => c[0] === k) || [0, { ig_reply: 'Instagram comment reply', li_reply: 'LinkedIn comment reply' }[k] || k])[1];
+    const lab = k => (SOC_CH.find(c => c[0] === k) || [0, { ig_reply: 'Instagram comment reply', li_reply: 'LinkedIn comment reply', ig_dm: 'Instagram message' }[k] || k])[1];
     const stCol = { posted: '#10B981', opened: '#F59E0B', failed: '#EF4444', deleted: '#6B7280' }, stLab = { posted: 'Posted', opened: 'Opened to post', failed: 'Failed', deleted: 'Deleted' };
     b.innerHTML = `<div class="card card-pad" style="margin-bottom:16px"><div style="font-weight:800;margin-bottom:8px">Posts</div>
       ${socList.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Updated</th><th>Title / text</th><th>Channels</th><th>Status</th><th>By</th><th></th></tr></thead><tbody>
@@ -401,6 +404,7 @@ function socRenderSetup() {
       <label class="field-label" style="margin-top:8px">Instagram account ID (needed for a business system-user token)</label><input id="socIgId" class="field-input" placeholder="e.g. 17841400000000000 (Business Settings → Accounts → Instagram accounts)">
       <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-primary btn-sm" onclick="socIgConnect(this)">Connect</button><span id="socIgMsg" style="font-size:12px"></span></div>
       <div style="font-size:11px;color:var(--muted);margin-top:6px">The token is sent straight to the server and stored where only the server can read it. Never paste it in chat or email.</div>`}
+    ${socDmSetupHtml()}
   </div>
   <div class="card card-pad" style="max-width:780px">
     <div style="font-weight:800;font-size:15px;color:#0A66C2">LinkedIn company page</div>
@@ -418,6 +422,7 @@ function socRenderSetup() {
   <div class="card card-pad" style="max-width:780px;margin-top:16px">
     <div style="font-weight:800;font-size:15px">Comment replies</div>
     <div style="font-size:13px;margin:6px 0">Suggested replies: <b>${socIg && socIg.ai ? 'written by AI (Gemini, free tier)' : 'ready-made answers'}</b>. ${socIg && socIg.ai ? '' : 'For replies written for each comment, create a free key at aistudio.google.com → Get API key, and add it in Supabase → Edge Functions → Secrets as <b>GEMINI_API_KEY</b>. On the free tier Google may use the text sent (public comments and our post) to improve its products.'}</div>
+    <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:8px 0 10px;cursor:pointer"><input type="checkbox" ${socSettings.ai_for_messages === 'on' ? 'checked' : ''} onchange="socSaveSetting('ai_for_messages', this.checked ? 'on' : '')" style="margin-top:3px"><span>Also use AI for <b>direct message</b> suggestions. Off by default: messages are private, and on Gemini's free tier Google may keep and use the text sent. When off, messages get ready-made suggestions.</span></label>
     <label class="field-label">Reply guidelines (tone, what to say and avoid, where to send people)</label>
     <textarea id="socGuide" class="field-input" rows="5" placeholder="Leave empty to use the built-in QNu Labs guidelines">${esc(socSettings.reply_guidelines || '')}</textarea>
     <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-secondary btn-sm" onclick="socSaveSetting('reply_guidelines', $('socGuide').value)">Save guidelines</button>
@@ -587,4 +592,140 @@ async function socCmDelete(i, rid) {
   try { const left = (x.c.replies || []).filter(r => r.own && r.id !== rid).length;
     await socCall({ action: 'delete_reply', comment_id: rid, parent_id: left ? '' : x.c.id, channel: socCm.channel }); x.c.replies = (x.c.replies || []).filter(r => r.id !== rid); if (!x.c.replies.some(r => r.own) && x.c.state === 'replied') x.c.state = ''; toast('Reply deleted', 'success'); socRenderComments(); }
   catch (e) { toast(e.message, 'error'); }
+}
+
+/* ── Instagram direct messages: inbox, message requests, replies with suggestions ── */
+let socDm = { data: null, filter: 'all', sel: null, sugg: {}, drafts: {}, err: '' }, socDmSt = null;
+function socDmBytes(t) { return new TextEncoder().encode(t || '').length; }
+function socDmLeft(th) {
+  if (!th.window_until) return 0;
+  return new Date(th.window_until).getTime() - Date.now();
+}
+async function socRenderMessages(reload) {
+  const b = $('socBody');
+  if (!socDm.data || reload) {
+    b.innerHTML = '<div class="loading-row"><span class="spinner"></span> Reading messages…</div>';
+    socDm.err = '';
+    try { socDm.data = await socCall({ action: 'dm_list', limit: 25 }); }
+    catch (e) { socDm.data = null; socDm.err = e.message; }
+  }
+  const d = socDm.data;
+  if (!d) {
+    b.innerHTML = `<div class="card card-pad"><div class="empty-state"><div class="empty-title">Could not read messages</div><div class="empty-sub" style="max-width:640px;margin:0 auto">${esc(socDm.err)}</div>
+      <button class="btn btn-secondary btn-sm" style="margin-top:12px" onclick="socShowTab('setup')">Open Connections</button></div></div>`;
+    return;
+  }
+  const th = d.threads.filter(t => !t.error);
+  const cnt = { all: th.length, requests: th.filter(t => t.request).length, awaiting: th.filter(t => t.awaiting).length };
+  const list = th.filter(t => socDm.filter === 'all' || (socDm.filter === 'requests' ? t.request : t.awaiting));
+  if (!socDm.sel || !th.find(t => t.id === socDm.sel)) socDm.sel = (list[0] || {}).id || null;
+  const f = (k, l) => `<button class="btn btn-sm ${socDm.filter === k ? 'btn-primary' : 'btn-secondary'}" onclick="socDmFilter('${k}')">${l} (${cnt[k]})</button>`;
+  const av = (t, sz) => t.pic ? `<img src="${esc(t.pic)}" alt="" style="width:${sz}px;height:${sz}px;border-radius:50%;object-fit:cover;flex:none" onerror="this.replaceWith(Object.assign(document.createElement('span'),{textContent:'${esc((t.username || '?')[0].toUpperCase())}'}))">`
+    : `<span style="width:${sz}px;height:${sz}px;border-radius:50%;background:#C1358422;color:#C13584;display:inline-flex;align-items:center;justify-content:center;font-weight:800;flex:none">${esc((t.username || '?')[0].toUpperCase())}</span>`;
+  const items = list.map(t => {
+    const last = t.messages[t.messages.length - 1] || {};
+    return `<div onclick="socDmOpen('${esc(t.id)}')" style="display:flex;gap:10px;align-items:center;padding:10px 12px;cursor:pointer;border-bottom:1px solid var(--border);background:${t.id === socDm.sel ? 'rgba(193,53,132,.07)' : 'transparent'}">
+      ${av(t, 38)}<div style="flex:1;min-width:0"><div style="display:flex;gap:6px;align-items:center"><b style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">@${esc(t.username || 'unknown')}</b>
+        ${t.request ? '<span style="font-size:9.5px;font-weight:700;color:#B45309;background:#F59E0B1f;border-radius:20px;padding:1px 7px">Request</span>' : ''}
+        <span style="margin-left:auto;font-size:10.5px;color:var(--muted);white-space:nowrap">${socAgo(t.updated)}</span></div>
+        <div style="font-size:12px;color:${t.awaiting ? 'var(--text)' : 'var(--muted)'};font-weight:${t.awaiting ? 600 : 400};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${last.mine ? 'You: ' : ''}${esc(last.text || (last.attachments && last.attachments.length ? 'Sent an attachment' : ''))}</div></div>
+      ${t.awaiting ? '<span style="width:8px;height:8px;border-radius:50%;background:#C13584;flex:none"></span>' : ''}</div>`;
+  }).join('') || `<div style="padding:24px;text-align:center;font-size:13px;color:var(--muted)">${socDm.filter === 'requests' ? 'No message requests.' : socDm.filter === 'awaiting' ? 'Nothing waiting for a reply.' : 'No conversations yet.'}</div>`;
+  const t = th.find(x => x.id === socDm.sel);
+  b.innerHTML = `<div class="card card-pad" style="margin-bottom:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      ${f('all', 'All')}${f('requests', 'Message requests')}${f('awaiting', 'Awaiting reply')}<span style="flex:1"></span>
+      <button class="btn btn-secondary btn-sm" onclick="socRenderMessages(true)">Refresh</button>
+      <div style="width:100%;font-size:11px;color:var(--muted)">Message requests are people who do not follow @${esc(d.own)} and have not had a reply yet; replying moves them to your main inbox. Messages opened here stay unread in the Instagram app until you reply. Instagram lets One View reply only within 24 hours of the person's last message.</div></div>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start">
+      <div class="card" style="flex:1 1 280px;max-width:380px;padding:0;overflow:hidden;max-height:72vh;overflow-y:auto">${items}</div>
+      <div class="card card-pad" id="socDmPane" style="flex:2 1 420px;min-width:0">${t ? socDmThreadHtml(t) : '<div style="color:var(--muted);font-size:13px;padding:30px;text-align:center">Pick a conversation.</div>'}</div></div>`;
+  const sc = $('socDmScroll'); if (sc) sc.scrollTop = sc.scrollHeight;
+}
+function socDmThreadHtml(t) {
+  const left = socDmLeft(t), open = left > 0, h = Math.floor(left / 3600e3), m = Math.floor(left % 3600e3 / 60000);
+  const bub = x => `<div style="display:flex;justify-content:${x.mine ? 'flex-end' : 'flex-start'};margin:6px 0"><div style="max-width:78%;padding:8px 12px;border-radius:14px;font-size:13px;line-height:1.45;white-space:pre-wrap;word-break:break-word;
+      background:${x.mine ? '#C13584' : 'var(--surface-2,#f1f2f4)'};color:${x.mine ? '#fff' : 'inherit'}">${esc(x.text)}${(x.attachments || []).map(u => /\.(mp4|mov)(\?|$)/i.test(u) ? `<div><a href="${esc(u)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">video</a></div>` : `<div><a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="" style="max-width:220px;border-radius:8px;margin-top:4px" onerror="this.replaceWith('attachment')"></a></div>`).join('')}
+      <div style="font-size:10px;opacity:.7;margin-top:3px;text-align:right">${new Date(x.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</div></div></div>`;
+  const s = socDm.sugg[t.id];
+  return `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding-bottom:10px;border-bottom:1px solid var(--border)">
+      <div style="flex:1;min-width:0"><div style="font-weight:800;font-size:15px">@${esc(t.username || 'unknown')}${t.verified ? ' <span style="font-size:10px;color:#0A66C2">verified</span>' : ''}</div>
+        <div style="font-size:11.5px;color:var(--muted)">${[t.name, t.followers != null ? Number(t.followers).toLocaleString('en-IN') + ' followers' : '', t.follows_us === true ? 'follows you' : t.follows_us === false ? 'does not follow you' : ''].filter(Boolean).map(esc).join(' · ')}</div></div>
+      ${t.username ? `<a class="btn btn-secondary btn-xs" href="https://www.instagram.com/${encodeURIComponent(t.username)}/" target="_blank" rel="noopener">Profile</a>` : ''}
+      <a class="btn btn-secondary btn-xs" href="https://www.instagram.com/direct/inbox/" target="_blank" rel="noopener">Open Instagram inbox</a></div>
+    <div id="socDmScroll" style="max-height:46vh;overflow-y:auto;padding:8px 2px">${t.messages.map(bub).join('') || '<div style="color:var(--muted);font-size:12px">No messages could be read.</div>'}
+      ${t.messages.length >= 20 ? '<div style="font-size:10.5px;color:var(--muted);text-align:center">Instagram shares only the latest 20 messages of a conversation.</div>' : ''}</div>
+    <div style="border-top:1px solid var(--border);padding-top:10px">
+      <div style="font-size:11.5px;font-weight:600;margin-bottom:6px;color:${open ? (left < 3 * 3600e3 ? '#B45309' : '#10B981') : '#c0392b'}">${open ? `You can reply from One View for ${h}h ${m}m more.` : 'The 24-hour reply window has closed. Reply from the Instagram app instead.'}</div>
+      <div id="socDmS">${s ? socDmSuggHtml(t.id, s) : ''}</div>
+      <textarea id="socDmT" class="field-input" rows="3" placeholder="${open ? 'Write a reply, or press Suggest replies' : 'Reply window closed'}" ${open ? '' : 'disabled'} style="margin-top:6px;resize:vertical" oninput="socDm.drafts['${esc(t.id)}']=this.value;socDmCount()">${esc(socDm.drafts[t.id] || '')}</textarea>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px">
+        <button class="btn btn-sm" style="background:#C13584;color:#fff" ${open ? '' : 'disabled'} onclick="socDmSend('${esc(t.id)}',this)">Send</button>
+        <button class="btn btn-secondary btn-sm" onclick="socDmSuggest('${esc(t.id)}',this)">${s ? 'Suggest again' : 'Suggest replies'}</button>
+        <span id="socDmN" style="margin-left:auto;font-size:11px;color:var(--muted)"></span></div></div>`;
+}
+function socDmSuggHtml(id, s) {
+  return `<div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:4px">${s.source === 'ai' ? 'AI suggestions' : 'Suggestions'} · click one to use it, then edit if needed${s.note ? ' <span style="font-weight:400">(AI unavailable, showing ready-made replies)</span>' : ''}</div>
+    <div style="display:flex;flex-direction:column;gap:6px">${s.replies.map((r, k) => `<button onclick="socDmUse('${esc(id)}',${k})" style="text-align:left;border:1px solid var(--border);background:var(--surface,#fff);border-radius:8px;padding:8px 10px;font-size:12.5px;cursor:pointer;line-height:1.4"><b style="color:#C13584">${k + 1}.</b> ${esc(r)}</button>`).join('')}</div>`;
+}
+function socDmCount() { const t = $('socDmT'), n = $('socDmN'); if (!t || !n) return; const b = socDmBytes(t.value); n.textContent = b + ' / 1000'; n.style.color = b > 1000 ? '#c0392b' : 'var(--muted)'; }
+function socDmFilter(k) { socDm.filter = k; socDm.sel = null; socRenderMessages(); }
+function socDmOpen(id) { socDm.sel = id; socRenderMessages(); }
+function socDmThread(id) { return ((socDm.data || {}).threads || []).find(t => t.id === id); }
+async function socDmSuggest(id, btn) {
+  const t = socDmThread(id); if (!t) return;
+  const last = [...t.messages].reverse().find(m => !m.mine);
+  if (!last) return toast('There is no message from them to reply to yet', 'error');
+  btn.disabled = true; btn.textContent = 'Thinking…';
+  try {
+    const r = await socCall({ action: 'dm_suggest', user: t.username, last: last.text, messages: t.messages.map(m => ({ mine: m.mine, text: m.text })) });
+    socDm.sugg[id] = r; if ($('socDmS')) $('socDmS').innerHTML = socDmSuggHtml(id, r); btn.textContent = 'Suggest again';
+  } catch (e) { toast(e.message, 'error'); btn.textContent = 'Suggest replies'; }
+  btn.disabled = false;
+}
+function socDmUse(id, k) { const s = socDm.sugg[id], t = $('socDmT'); if (!s || !t || t.disabled) return; t.value = s.replies[k]; socDm.drafts[id] = t.value; socDmCount(); t.focus(); }
+async function socDmSend(id, btn) {
+  const t = socDmThread(id), box = $('socDmT'); if (!t || !box) return;
+  const text = box.value.trim(); if (!text) return toast('Write a message first, or pick a suggestion', 'error');
+  if (socDmBytes(text) > 1000) return toast('Instagram allows up to 1000 bytes per message. Shorten it a little.', 'error');
+  if (!(await socAsk('Send this message?', `<div style="font-size:12px;color:var(--muted)">To @${esc(t.username)} on Instagram, as @${esc(socDm.data.own)}:</div>
+      <div style="font-size:13.5px;margin-top:6px;padding:10px 12px;background:rgba(193,53,132,.07);border-radius:8px;white-space:pre-wrap">${esc(text)}</div>`, 'Send', '#C13584'))) return;
+  btn.disabled = true; btn.textContent = 'Sending…';
+  try {
+    await socCall({ action: 'dm_send', recipient_id: t.user_id, username: t.username, text });
+    t.messages.push({ id: '', at: new Date().toISOString(), text, mine: true, attachments: [] });
+    t.awaiting = false; t.request = false; t.updated = new Date().toISOString();
+    delete socDm.drafts[id]; delete socDm.sugg[id];
+    toast('Message sent', 'success'); socRenderMessages();
+  } catch (e) { toast('Not sent: ' + e.message, 'error'); btn.disabled = false; btn.textContent = 'Send'; }
+}
+async function socDmConnect(btn) {
+  const tok = ($('socDmTok') || {}).value || '', m = $('socDmMsg'); if (!tok.trim()) return;
+  btn.disabled = true; m.style.color = 'var(--muted)'; m.textContent = 'Checking with Instagram…';
+  try {
+    const r = await socCall({ action: 'dm_connect', token: tok.trim() });
+    socDmSt = await socCall({ action: 'dm_status' }); socDm.data = null;
+    toast('Messages connected for @' + r.username, 'success');
+    if (r.warning) toast(r.warning, 'error');
+    socRenderSetup();
+  } catch (e) { m.style.color = '#c0392b'; m.textContent = e.message; btn.disabled = false; }
+}
+async function socDmDisconnect() {
+  if (!(await socAsk('Disconnect messages?', 'One View will stop reading and sending Instagram messages. Posting and comments are not affected.', 'Disconnect', '#EF4444'))) return;
+  try { await socCall({ action: 'dm_disconnect' }); socDmSt = await socCall({ action: 'dm_status' }); socDm.data = null; socRenderSetup(); } catch (e) { toast(e.message, 'error'); }
+}
+function socDmSetupHtml() {
+  const st = socDmSt || {};
+  const steps = `<ol style="font-size:12px;color:var(--muted);margin:6px 0 8px 18px;padding:0;line-height:1.6">
+      <li>In the Instagram app on @${esc((socIg && socIg.username) || 'qnu_labs')}: Settings → Messages and story replies → Message controls → Connected tools → turn on <b>Allow access to messages</b>.</li>
+      <li>developers.facebook.com → My Apps → QNu One View → Use cases → the Instagram use case → Customize → Permissions: make sure <b>instagram_business_basic, instagram_business_manage_messages</b> (and instagram_business_manage_comments, instagram_business_content_publish) are added.</li>
+      <li>Same use case → API setup with Instagram login → Generate access tokens → Add account → log in as @${esc((socIg && socIg.username) || 'qnu_labs')} → copy the token.</li>
+      <li>Paste it below. It is sent straight to the server; never paste it in chat or email. One View renews it automatically every few weeks.</li></ol>`;
+  if (st.connected && st.via === 'instagram') return `<div style="font-weight:700;font-size:13px;margin-top:16px">Direct messages</div><div style="font-size:13px;margin-top:4px">On: messages use the main Instagram connection (@${esc(st.username)}).</div>`;
+  return `<div style="font-weight:700;font-size:13px;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">Direct messages and message requests</div>
+    ${st.connected ? `<div style="font-size:13px;margin:4px 0 8px">Connected for <b>@${esc(st.username)}</b>.</div><button class="btn btn-secondary btn-sm" onclick="socDmDisconnect()">Disconnect messages</button>
+      <details style="margin-top:10px"><summary style="cursor:pointer;font-size:13px;font-weight:600">Replace messages token</summary>${steps}` :
+      `<div style="font-size:13px;margin:4px 0">Not connected. Instagram only shares messages with an <b>Instagram-login</b> token (the business system-user token above cannot read messages without a Facebook Page).</div>${steps}`}
+    <label class="field-label">Instagram-login access token</label><input id="socDmTok" class="field-input" type="password" placeholder="Paste the token from API setup with Instagram login">
+    <div style="display:flex;gap:8px;margin-top:8px;align-items:center"><button class="btn btn-sm" style="background:#C13584;color:#fff" onclick="socDmConnect(this)">${st.connected ? 'Replace token' : 'Connect messages'}</button><span id="socDmMsg" style="font-size:12px"></span></div>
+    ${st.connected ? '</details>' : ''}`;
 }

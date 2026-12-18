@@ -318,7 +318,21 @@ async function socialAccount(channel) {
 }
 
 // ── Instagram (uses the connection from Social Media → Connections) ──
+// Instagram-login tokens last 60 days: refresh them during the daily sync so they never lapse
+async function refreshIgTokens() {
+  for (const ch of ["instagram", "instagram_dm"]) {
+    const a = await socialAccount(ch);
+    if (!a || !a.token || String(a.account_id || "").startsWith("fb|")) continue;
+    if (Date.now() - new Date(a.token_set_at || 0).getTime() < 20 * 86400e3) continue;
+    try {
+      const d = await (await fetch(`https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(a.token)}`)).json();
+      if (d.access_token) await rest("social_accounts", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify([{ channel: ch, account_id: a.account_id, username: a.username,
+        token: d.access_token, token_set_at: new Date().toISOString(), expires_at: new Date(Date.now() + (Number(d.expires_in) || 5184000) * 1000).toISOString() }]) });
+    } catch (_) { /* try again tomorrow */ }
+  }
+}
 async function syncInstagram(days) {
+  await refreshIgTokens();
   const a = await socialAccount("instagram");
   if (!a || !a.token) throw new Error("NOT_CONFIGURED: connect Instagram under Social Media → Connections");
   const fb = String(a.account_id || "").startsWith("fb|"), id = String(a.account_id).replace(/^fb\|/, "");

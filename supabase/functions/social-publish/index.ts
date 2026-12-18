@@ -182,11 +182,26 @@ function templateReplies(comment: string, user: string, channel: string) {
       "Thank you for the support. We are building quantum-safe security for India and the world, and there is more to come.",
       "Really appreciate this. Thank you for being part of the journey."];
   else r = ["Thank you for engaging with our post.", "Thanks for sharing your thoughts with us.", "Appreciate you taking the time to comment. Stay tuned for more from QNu Labs."];
+  if (channel === "instagram_dm") r = r.map((x) => x.replace(/Please send us a direct message with your details/g, "Please share your name, organisation and requirement here")
+    .replace(/Drop us a direct message and/g, "Share a little about your requirement here and").replace(/Message us directly with/g, "Share")
+    .replace(/Could you send us a direct message with the details/g, "Could you share the details here").replace(/please message us directly and/g, "please share the details here and")
+    .replace(/Please share the details with us in a direct message/g, "Please share the details with us here").replace(/Send us a direct message and/g, "Share your question in a little more detail and")
+    .replace(/please message us directly\./g, "please share a few more details.").replace(/Thank you for engaging with our post\./g, "Thank you for reaching out to QNu Labs.")
+    .replace(/Thanks for sharing your thoughts with us\./g, "Thanks for your message. How can we help?").replace(/Appreciate you taking the time to comment\. Stay tuned for more from QNu Labs\./g, "Thank you for getting in touch. Our team will get back to you shortly."));
   return r.map((x) => at + x);
 }
 async function aiReplies(o: { channel: string; post: string; comment: string; user: string; guide: string }) {
   const key = Deno.env.get("GEMINI_API_KEY"); if (!key) return null;
-  const prompt = [
+  const dm = o.channel === "instagram_dm";
+  const prompt = (dm ? [
+    "You reply to direct messages sent to the Instagram business account of QNu Labs.",
+    `Brand guidelines: ${o.guide}`,
+    "Write exactly 3 different replies to the latest message from the customer, using the conversation so far:",
+    "1. short and warm, 2. helpful and specific to what they asked, 3. a clear next step (for example sharing an email or asking for their requirement), only if it fits.",
+    "Rules: reply in the same language as the customer; keep each under 600 characters; no emojis, no hashtags, no @mentions; never invent facts, prices, dates, email addresses, phone numbers or promises; if details are needed, ask for them politely; if the message is spam or abusive, write polite neutral replies.",
+    `CONVERSATION (oldest first):\n${o.post.slice(0, 4000)}`,
+    `LATEST MESSAGE from ${o.user || "the customer"}:\n${o.comment.slice(0, 1000)}`,
+  ] : [
     `You write replies to comments on ${o.channel === "linkedin" ? "a LinkedIn company page" : "an Instagram business account"} for QNu Labs.`,
     `Brand guidelines: ${o.guide}`,
     "Write exactly 3 different replies to the comment below:",
@@ -196,7 +211,7 @@ async function aiReplies(o: { channel: string; post: string; comment: string; us
     `Rules: reply in the same language as the comment; ${o.channel === "instagram" ? `start each reply with @${o.user}; keep each under 220 characters` : "keep each under 400 characters; do not use @mentions"}; no emojis, no hashtags; never invent facts, prices, dates or promises; do not argue; if the comment is spam or abusive, write polite neutral replies.`,
     `POST:\n${o.post.slice(0, 1500)}`,
     `COMMENT by ${o.user || "a follower"}:\n${o.comment.slice(0, 1000)}`,
-  ].join("\n");
+  ]).join("\n");
   const models = [Deno.env.get("GEMINI_MODEL") || "gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.5-flash"];
   let last = "";
   for (const m of models) {
@@ -213,6 +228,78 @@ async function aiReplies(o: { channel: string; post: string; comment: string; us
     } catch (_) { last = "unreadable answer"; }
   }
   throw new Error("AI suggestion failed: " + last);
+}
+
+// ── Instagram direct messages (Instagram API with Instagram Login: graph.instagram.com, no Facebook Page needed) ──
+// Needs an Instagram-login token with instagram_business_basic + instagram_business_manage_messages.
+// If the main Instagram connection is a business system-user token, the messages token is kept separately (channel instagram_dm).
+const IGL = "https://graph.instagram.com/v24.0";
+async function dmAccount() {
+  const main = await account();
+  if (main && main.token && !String(main.account_id || "").startsWith("fb|")) return { a: main, channel: "instagram" };
+  const rows = await (await rest("social_accounts?channel=eq.instagram_dm&select=*")).json();
+  const a = Array.isArray(rows) && rows[0] ? rows[0] : null;
+  return { a, channel: "instagram_dm" };
+}
+async function dmToken(x: { a: any; channel: string }) {
+  const a = x.a, age = Date.now() - new Date(a.token_set_at || 0).getTime();
+  if (age < 20 * 86400e3) return a.token;
+  try {
+    const d = await (await fetch(`https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(a.token)}`)).json();
+    if (d.access_token) {
+      await rest("social_accounts", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify([{ channel: x.channel, account_id: a.account_id, username: a.username,
+        token: d.access_token, token_set_at: new Date().toISOString(), expires_at: new Date(Date.now() + (Number(d.expires_in) || 5184000) * 1000).toISOString() }]) });
+      return d.access_token;
+    }
+  } catch (_) { /* keep the old one */ }
+  return a.token;
+}
+async function igl(path: string, token: string, init: RequestInit = {}) {
+  const r = await fetch(`${IGL}/${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...((init.headers as Record<string, string>) || {}) } });
+  const d: any = await r.json().catch(() => ({}));
+  if (!r.ok || d.error) {
+    const m = (d.error && (d.error.error_user_msg || d.error.message)) || String(r.status);
+    if (/permission|not authorized|\(#10\)|\(#200\)|\(#3\)/i.test(m)) throw new Error("Instagram did not allow access to messages. Check that the messages token has instagram_business_manage_messages, and that Allow access to messages is on in the Instagram app (Settings → Messages and story replies → Message controls → Connected tools). (" + m + ")");
+    throw new Error("Instagram: " + m);
+  }
+  return d;
+}
+async function pool<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>) {
+  const out: R[] = new Array(items.length); let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]); } }));
+  return out;
+}
+const MSG_FIELDS = "id,created_time,from,to,message,attachments";
+async function dmMessages(convId: string, token: string, own: string) {
+  let msgs: any[] = [];
+  const d = await igl(`${convId}?fields=messages.limit(20){${MSG_FIELDS}}`, token).catch(() => null);
+  if (d && d.messages && Array.isArray(d.messages.data) && d.messages.data.some((m: any) => m.from)) msgs = d.messages.data;
+  else {
+    const ids = ((await igl(`${convId}?fields=messages`, token)).messages || {}).data || [];
+    msgs = (await pool(ids.slice(0, 20), 4, async (m: any) => await igl(`${m.id}?fields=${MSG_FIELDS}`, token).catch(() => null))).filter(Boolean);
+  }
+  return msgs.map((m: any) => {
+    const fromId = String((m.from && m.from.id) || ""), mine = fromId === own;
+    const att = ((m.attachments && m.attachments.data) || []).map((x: any) => (x.image_data && x.image_data.url) || (x.video_data && x.video_data.url) || x.file_url || "").filter(Boolean);
+    return { id: m.id, at: m.created_time, text: m.message || "", mine, from: (m.from && m.from.username) || "", from_id: fromId,
+      to_id: String((((m.to && m.to.data) || [])[0] || {}).id || ""), attachments: att };
+  }).sort((a: any, b: any) => String(a.at).localeCompare(String(b.at)));
+}
+async function dmProfile(igsid: string, token: string) {
+  try { return await igl(`${igsid}?fields=name,username,profile_pic,follower_count,is_user_follow_business,is_business_follow_user,is_verified_user`, token); }
+  catch (_) { try { return await igl(`${igsid}?fields=name,username,profile_pic,is_user_follow_business`, token); } catch (_) { return {}; } }
+}
+async function dmThread(conv: { id: string; updated_time?: string }, token: string, own: string) {
+  const msgs = await dmMessages(conv.id, token, own);
+  const other = (msgs.find((m: any) => !m.mine) || {}) as any;
+  const otherId = other.from_id || ((msgs.find((m: any) => m.mine) || {}) as any).to_id || "";
+  const p: any = otherId ? await dmProfile(otherId, token) : {};
+  const lastTheirs = [...msgs].reverse().find((m: any) => !m.mine), last = msgs[msgs.length - 1];
+  const weReplied = msgs.some((m: any) => m.mine);
+  return { id: conv.id, updated: conv.updated_time || (last && last.at) || "", user_id: otherId, username: p.username || other.from || "", name: p.name || "", pic: p.profile_pic || "",
+    followers: p.follower_count ?? null, follows_us: p.is_user_follow_business ?? null, we_follow: p.is_business_follow_user ?? null, verified: !!p.is_verified_user,
+    request: p.is_user_follow_business === false && !weReplied, awaiting: !!(last && !last.mine),
+    window_until: lastTheirs ? new Date(new Date(lastTheirs.at).getTime() + 24 * 3600e3).toISOString() : null, messages: msgs };
 }
 
 async function log(row: Record<string, unknown>) { await rest("social_post_log", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify([row]) }); }
@@ -304,6 +391,77 @@ Deno.serve(async (req) => {
       const permalink = urn ? `https://www.linkedin.com/feed/update/${urn}/` : "";
       await log({ post_id: body.post_id || null, channel: "linkedin", status: "posted", by_email: user.email, permalink });
       return json({ ok: true, permalink });
+    }
+    if (body.action === "dm_status") {
+      const x = await dmAccount();
+      return json({ connected: !!(x.a && x.a.token), via: x.channel, username: x.a ? x.a.username : "", ai: !!Deno.env.get("GEMINI_API_KEY") });
+    }
+    if (body.action === "dm_connect") {
+      let token = String(body.token || "").trim(); if (!token) return json({ error: "Paste the Instagram-login access token." }, 400);
+      const secret = Deno.env.get("IG_APP_SECRET");
+      let expires = new Date(Date.now() + 60 * 86400e3).toISOString();
+      if (secret) {
+        try {
+          const d = await (await fetch(`https://graph.instagram.com/access_token?grant_type=ig_exchange_token&client_secret=${encodeURIComponent(secret)}&access_token=${encodeURIComponent(token)}`)).json();
+          if (d.access_token) { token = d.access_token; expires = new Date(Date.now() + (Number(d.expires_in) || 5184000) * 1000).toISOString(); }
+        } catch (_) { /* use as given */ }
+      }
+      let me: any;
+      try { me = await igl("me?fields=user_id,username", token); }
+      catch (_) { return json({ error: "This is not an Instagram-login token. Generate it under the app's Instagram use case → API setup with Instagram login → Generate access tokens (it usually starts with IG)." }, 400); }
+      const main = await account();
+      if (main && main.username && me.username && String(main.username).toLowerCase() !== String(me.username).toLowerCase())
+        return json({ error: `This token is for @${me.username}, but One View posts as @${main.username}. Generate it while logged in as @${main.username}.` }, 400);
+      await rest("social_accounts", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify([{ channel: "instagram_dm",
+        account_id: String(me.user_id || me.id), username: me.username || "", token, token_set_at: new Date().toISOString(), expires_at: expires }]) });
+      try { await igl("me/conversations?platform=instagram&limit=1", token); }
+      catch (e) { return json({ ok: true, username: me.username, warning: String((e as Error).message || e) }); }
+      return json({ ok: true, username: me.username });
+    }
+    if (body.action === "dm_disconnect") { await rest("social_accounts?channel=eq.instagram_dm", { method: "DELETE" }); return json({ ok: true }); }
+    if (body.action === "dm_list") {
+      const x = await dmAccount(); if (!x.a || !x.a.token) return json({ error: "Messages are not connected yet: add the messages token under Social Media → Connections → Instagram." }, 400);
+      const token = await dmToken(x), own = String(x.a.account_id || "").replace(/^fb\|/, "");
+      const n = Math.min(Math.max(parseInt(body.limit, 10) || 20, 1), 40);
+      const list = ((await igl(`me/conversations?platform=instagram&limit=${n}`, token)).data || []) as any[];
+      const threads = await pool(list, 3, async (c: any) => { try { return await dmThread(c, token, own); } catch (e) { return { id: c.id, updated: c.updated_time, error: String((e as Error).message || e), messages: [] }; } });
+      threads.sort((a: any, b: any) => String(b.updated).localeCompare(String(a.updated)));
+      return json({ ok: true, own: x.a.username || "", ai: !!Deno.env.get("GEMINI_API_KEY"), threads });
+    }
+    if (body.action === "dm_thread") {
+      const x = await dmAccount(); if (!x.a || !x.a.token) return json({ error: "Messages are not connected yet." }, 400);
+      const token = await dmToken(x), own = String(x.a.account_id || "").replace(/^fb\|/, "");
+      return json({ ok: true, thread: await dmThread({ id: String(body.conversation_id || "") }, token, own) });
+    }
+    if (body.action === "dm_send") {
+      const x = await dmAccount(); if (!x.a || !x.a.token) return json({ error: "Messages are not connected yet." }, 400);
+      const text = String(body.text || "").trim(), to = String(body.recipient_id || "");
+      if (!text || !to) return json({ error: "Write a message first." }, 400);
+      if (new TextEncoder().encode(text).length > 1000) return json({ error: "Instagram allows up to 1000 bytes per message (about 1000 English characters). Shorten it or send it in two parts." }, 400);
+      const token = await dmToken(x), own = String(x.a.account_id || "").replace(/^fb\|/, "");
+      try {
+        const d = await igl(`${own}/messages`, token, { method: "POST", body: JSON.stringify({ recipient: { id: to }, message: { text } }) });
+        await log({ channel: "ig_dm", status: "posted", by_email: user.email, message: (`To @${String(body.username || to)}: ` + text).slice(0, 500) });
+        return json({ ok: true, id: d.message_id || "" });
+      } catch (e) {
+        let m = String((e as Error).message || e);
+        if (/outside of allowed window|24 hour|\(#10\)|2534022/i.test(m)) m = "Instagram only allows replies from apps within 24 hours of the person's last message. Reply from the Instagram app instead. (" + m + ")";
+        await log({ channel: "ig_dm", status: "failed", by_email: user.email, message: m.slice(0, 500) });
+        return json({ error: m }, 500);
+      }
+    }
+    if (body.action === "dm_suggest") {
+      const g = await (await rest("social_settings?key=eq.reply_guidelines&select=value")).json();
+      const guide = (Array.isArray(g) && g[0] && String(g[0].value || "").trim()) || DEFAULT_GUIDE;
+      const hist = (Array.isArray(body.messages) ? body.messages : []).slice(-10).map((m: any) => `${m.mine ? "QNu Labs" : (body.user || "Customer")}: ${String(m.text || "").slice(0, 600)}`).join("\n");
+      const lastTheirs = String(body.last || "");
+      const o = { channel: "instagram_dm", post: hist, comment: lastTheirs, user: String(body.user || ""), guide };
+      // Private messages go to the AI only when an admin has switched that on (free-tier AI may keep the text)
+      const on = await (await rest("social_settings?key=eq.ai_for_messages&select=value")).json();
+      if (!(Array.isArray(on) && on[0] && on[0].value === "on")) return json({ ok: true, source: "template", replies: templateReplies(lastTheirs, o.user, "instagram_dm") });
+      try { const ai = await aiReplies(o); if (ai) return json({ ok: true, source: "ai", model: ai.model, replies: ai.replies }); }
+      catch (e) { return json({ ok: true, source: "template", note: String((e as Error).message || e).slice(0, 200), replies: templateReplies(lastTheirs, o.user, "instagram_dm") }); }
+      return json({ ok: true, source: "template", replies: templateReplies(lastTheirs, o.user, "instagram_dm") });
     }
     if (body.action === "comments") {
       const ch = body.channel === "linkedin" ? "linkedin" : "instagram", limit = Math.min(Math.max(parseInt(body.limit, 10) || 12, 1), 30);
