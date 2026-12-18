@@ -2482,17 +2482,35 @@ async function dbRecipients() {
   const ov = document.createElement('div');
   ov.id = 'dbRecOv';
   ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow:auto';
-  ov.innerHTML = `<div style="background:var(--surface);border-radius:12px;max-width:640px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,.25)">
-    <div style="padding:16px 22px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
+  ov.innerHTML = `<style>
+    .dbr-t{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px}
+    .dbr-t th{background:var(--surface-2,#f5f6f8);color:var(--muted);font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;text-align:left;padding:9px 10px;border-bottom:1px solid var(--border)}
+    .dbr-t td{padding:10px;border-bottom:1px solid var(--border);vertical-align:middle}
+    .dbr-t tr:last-child td{border-bottom:none}
+    .dbr-t .c{text-align:center}.dbr-t .r{text-align:right}
+    .dbr-t input[type=checkbox]{width:16px;height:16px;accent-color:#FF4801;cursor:pointer}
+    .dbr-cc{width:100%;box-sizing:border-box;font-size:12px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface)}
+    .dbr-add{display:grid;grid-template-columns:1fr 200px auto;gap:8px;margin-top:14px}
+    .dbr-add input{box-sizing:border-box;width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:13px;background:var(--surface)}
+    @media(max-width:640px){.dbr-add{grid-template-columns:1fr}.dbr-t .hide-sm{display:none}}
+  </style>
+  <div style="background:var(--surface);border-radius:12px;max-width:860px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,.25);overflow:hidden">
+    <div style="padding:16px 22px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px">
       <div><div style="font-weight:800;font-size:16px">Daily brief recipients</div><div style="font-size:12px;color:var(--muted)">Sent every morning by 8:00 AM IST from the One View mailbox, with the Word file attached.</div></div>
       <button class="btn btn-secondary btn-xs" onclick="document.getElementById('dbRecOv').remove()">✕</button></div>
-    <div style="padding:16px 22px"><div id="dbRecList"><div class="loading-row"><span class="spinner"></span> Loading…</div></div>
-      <div style="display:flex;gap:8px;margin-top:14px">
-        <input id="dbRecEmail" class="input" placeholder="name@qnulabs.com" style="flex:1"/>
-        <input id="dbRecName" class="input" placeholder="Name (optional)" style="width:160px"/>
+    <div style="padding:16px 22px"><div id="dbRecList" style="border:1px solid var(--border);border-radius:10px;overflow:hidden"><div class="loading-row" style="padding:14px"><span class="spinner"></span> Loading…</div></div>
+      <div style="font-weight:700;font-size:13px;margin-top:16px">Add a recipient</div>
+      <div class="dbr-add">
+        <input id="dbRecEmail" placeholder="name@qnulabs.com" onkeydown="if(event.key==='Enter')dbRecAdd()"/>
+        <input id="dbRecName" placeholder="Name (optional)" onkeydown="if(event.key==='Enter')dbRecAdd()"/>
         <button class="btn btn-primary btn-sm" onclick="dbRecAdd()">Add</button></div>
-      <div style="font-size:11px;color:var(--muted);margin-top:8px">Only qnulabs.com addresses are accepted. “Alert” people also get a note if the brief did not generate. CC: addresses copied on that person's email (separate several with commas). Someone who clicks Unsubscribe in the email stops getting the brief at once and stays off until an admin or the CMO clicks Approve.</div>
+      <ul style="font-size:11.5px;color:var(--muted);margin:12px 0 0 16px;padding:0;line-height:1.6">
+        <li>Only qnulabs.com addresses are accepted.</li>
+        <li><b>Active:</b> gets the brief every morning. <b>Alert:</b> also gets a note if the brief did not generate.</li>
+        <li><b>CC:</b> addresses copied on that person's email; separate several with commas. Saved when you click outside the box.</li>
+        <li>Someone who clicks Unsubscribe in the email stops getting the brief at once and stays off until an admin or the CMO clicks Approve.</li></ul>
     </div></div>`;
+  ov.addEventListener('click', e => { if (e.target === ov) ov.remove(); });
   document.body.appendChild(ov);
   dbRecLoad();
 }
@@ -2501,13 +2519,18 @@ async function dbRecLoad() {
   try {
     const rows = await sbFetch('brief_recipients?order=created_at.asc&select=*') || [];
     _dbuRows = rows;
-    box.innerHTML = rows.length ? `<table class="table"><thead><tr><th>Email</th><th>Name</th><th title="Also copied on this person's brief">CC</th><th>Active</th><th>Alert</th><th></th></tr></thead><tbody>${rows.map(r => { const un = r.unsub_status === 'unsubscribed'; return `<tr>
-      <td>${rptEsc(r.email)}${un ? `<div style="font-size:11px;font-weight:700;color:#c0392b;margin-top:2px">Unsubscribed ${r.unsub_at ? dbuWhen(r.unsub_at) : ''}</div>` : ''}</td><td>${rptEsc(r.name || '')}</td>
-      <td><input class="input" style="min-width:150px;font-size:12px;padding:4px 6px" placeholder="cc1@qnulabs.com, cc2@…" value="${rptEsc(r.cc_emails || '')}" onchange="dbRecSetCc('${r.id}',this)"></td>
-      <td><input type="checkbox" ${r.active ? 'checked' : ''} ${un ? 'disabled title="Unsubscribed: approve first"' : ''} onchange="dbRecSet('${r.id}','active',this.checked)"></td>
-      <td><input type="checkbox" ${r.alert ? 'checked' : ''} onchange="dbRecSet('${r.id}','alert',this.checked)"></td>
-      <td style="white-space:nowrap">${un ? `<button class="btn btn-primary btn-xs" onclick="dbuApprove('${r.id}')">Approve</button> ` : ''}<button class="btn btn-secondary btn-xs" onclick="dbRecDel('${r.id}')">Remove</button></td></tr>`; }).join('')}</tbody></table>`
-      : '<div style="color:var(--muted);font-size:13px">No recipients yet. Add one below.</div>';
+    const act = rows.filter(r => r.active).length;
+    box.innerHTML = rows.length ? `<table class="dbr-t"><colgroup><col style="width:36%"><col style="width:34%"><col style="width:9%"><col style="width:9%"><col style="width:12%"></colgroup>
+      <thead><tr><th>Recipient</th><th title="Also copied on this person's brief">CC</th><th class="c">Active</th><th class="c">Alert</th><th class="r"></th></tr></thead><tbody>${rows.map(r => { const un = r.unsub_status === 'unsubscribed'; return `<tr>
+      <td><div style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${rptEsc(r.name || r.email.split('@')[0])}</div>
+        <div style="font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${rptEsc(r.email)}">${rptEsc(r.email)}</div>
+        ${un ? `<div style="font-size:11px;font-weight:700;color:#c0392b;margin-top:2px">Unsubscribed ${r.unsub_at ? dbuWhen(r.unsub_at) : ''}</div>` : ''}</td>
+      <td><input class="dbr-cc" placeholder="Add CC (optional)" value="${rptEsc(r.cc_emails || '')}" title="${rptEsc(r.cc_emails || 'Addresses copied on this person\'s brief, separated by commas')}" onchange="dbRecSetCc('${r.id}',this)"></td>
+      <td class="c"><input type="checkbox" ${r.active ? 'checked' : ''} ${un ? 'disabled title="Unsubscribed: approve first"' : 'title="Gets the brief every morning"'} onchange="dbRecSet('${r.id}','active',this.checked)"></td>
+      <td class="c"><input type="checkbox" ${r.alert ? 'checked' : ''} title="Also told if the brief did not generate" onchange="dbRecSet('${r.id}','alert',this.checked)"></td>
+      <td class="r" style="white-space:nowrap">${un ? `<button class="btn btn-primary btn-xs" onclick="dbuApprove('${r.id}')">Approve</button> ` : ''}<button class="btn btn-secondary btn-xs" onclick="dbRecDel('${r.id}')">Remove</button></td></tr>`; }).join('')}</tbody></table>
+      <div style="padding:8px 12px;font-size:11.5px;color:var(--muted);background:var(--surface-2,#f5f6f8);border-top:1px solid var(--border)">${rows.length} recipient${rows.length === 1 ? '' : 's'} · ${act} active</div>`
+      : '<div style="color:var(--muted);font-size:13px;padding:14px">No recipients yet. Add one below.</div>';
   } catch (e) { box.innerHTML = `<div style="color:#c0392b;font-size:13px">${rptEsc(e.message)}<br>Run daily_brief_mail.sql in Supabase first.</div>`; }
 }
 let _dbuRows = [];
