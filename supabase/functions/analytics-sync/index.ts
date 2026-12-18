@@ -1,6 +1,6 @@
 // analytics-sync: pulls GA4, Search Console, LinkedIn, YouTube and X numbers into Supabase tables.
 //
-// POST body: { action: "sync", source?: "all|ga4|gsc|linkedin|youtube|x", days?: 35 }
+// POST body: { action: "sync", source?: "all|ga4|gsc|linkedin|instagram|youtube|x|brevo", days?: 35 }
 //   service role (daily cron) or a signed-in admin / cmo ("Sync now" button).
 //
 // Secrets (Supabase, Edge Functions, Secrets):
@@ -197,8 +197,12 @@ async function syncGSC(days) {
 
 // ── LinkedIn (needs an approved Community Management API app) ──
 async function syncLinkedIn(days) {
-  const token = Deno.env.get("LINKEDIN_ACCESS_TOKEN"), org = Deno.env.get("LINKEDIN_ORG_ID");
-  if (!token || !org) throw new Error("NOT_CONFIGURED: LINKEDIN_ACCESS_TOKEN / LINKEDIN_ORG_ID not set");
+  let token = Deno.env.get("LINKEDIN_ACCESS_TOKEN"), org = Deno.env.get("LINKEDIN_ORG_ID");
+  if (!token || !org) {   // use the company-page connection made in Social Media → Connections
+    const a = await socialAccount("linkedin");
+    if (a && a.token) { token = a.token; org = a.account_id; }
+  }
+  if (!token || !org) throw new Error("NOT_CONFIGURED: connect LinkedIn under Social Media → Connections (waiting for LinkedIn's approval)");
   const ver = Deno.env.get("LINKEDIN_API_VERSION") || "202511";
   const H = { Authorization: `Bearer ${token}`, "LinkedIn-Version": ver, "X-Restli-Protocol-Version": "2.0.0" };
   const urn = `urn:li:organization:${org}`;
@@ -223,6 +227,88 @@ async function syncLinkedIn(days) {
     if (f.ok && fd.firstDegreeSize != null) await saveDaily("linkedin", [{ metric_date: ymd(new Date()), metric: "followers", value: num(fd.firstDegreeSize) }]);
   } catch (_) { /* optional */ }
   return `LinkedIn ok: ${(d.elements || []).length} days`;
+}
+
+// Connections saved by the Social Media module (public.social_accounts; only the server can read them)
+async function socialAccount(channel) {
+  const r = await rest(`social_accounts?channel=eq.${channel}&select=*`);
+  const rows = r.ok ? await r.json() : [];
+  return Array.isArray(rows) && rows[0] ? rows[0] : null;
+}
+
+// ── Instagram (uses the connection from Social Media → Connections) ──
+async function syncInstagram(days) {
+  const a = await socialAccount("instagram");
+  if (!a || !a.token) throw new Error("NOT_CONFIGURED: connect Instagram under Social Media → Connections");
+  const fb = String(a.account_id || "").startsWith("fb|"), id = String(a.account_id).replace(/^fb\|/, "");
+  const base = fb ? "https://graph.facebook.com/v23.0" : "https://graph.instagram.com/v23.0";
+  const get = async (path) => {
+    const r = await fetch(`${base}/${path}${path.includes("?") ? "&" : "?"}access_token=${encodeURIComponent(a.token)}`);
+    const d = await r.json(); if (!r.ok || d.error) throw new Error("Instagram: " + ((d.error && d.error.message) || r.status)); return d;
+  };
+  const today = ymd(new Date());
+  const me = await get(`${id}?fields=username,followers_count,follows_count,media_count`);
+  const daily = [{ metric_date: today, metric: "followers", value: num(me.followers_count) }, { metric_date: today, metric: "posts_total", value: num(me.media_count) }];
+  // posts in the window: likes and comments counted on the day each post was published
+  const since = daysAgo(days).getTime(), media = [];
+  let url = `${id}/media?fields=id,caption,media_type,timestamp,like_count,comments_count,permalink&limit=50`;
+  for (let page = 0; page < 6 && url; page++) {
+    const d = await get(url);
+    (d.data || []).forEach((m) => media.push(m));
+    const last = (d.data || []).slice(-1)[0];
+    url = d.paging && d.paging.next && last && new Date(last.timestamp).getTime() > since ? d.paging.next.replace(/^https:\/\/graph\.[a-z]+\.com\/v[\d.]+\//, "").replace(/[&?]access_token=[^&]+/, "") : "";
+  }
+  const byDay = {};
+  media.filter((m) => new Date(m.timestamp).getTime() >= since).forEach((m) => {
+    const dte = ymd(new Date(m.timestamp)), x = byDay[dte] = byDay[dte] || { posts: 0, likes: 0, comments: 0 };
+    x.posts++; x.likes += num(m.like_count); x.comments += num(m.comments_count);
+  });
+  Object.entries(byDay).forEach(([dte, x]) => ["posts", "likes", "comments"].forEach((k) => daily.push({ metric_date: dte, metric: k, value: x[k] })));
+  // reach and views need the insights permission: added when the token has it
+  let note = "";
+  try {
+    const until = Math.floor(Date.now() / 1000), from = Math.max(until - Math.min(days, 30) * 86400, until - 30 * 86400);
+    const ins = await get(`${id}/insights?metric=reach&period=day&since=${from}&until=${until}`);
+    ((ins.data || [])[0] || { values: [] }).values.forEach((v) => daily.push({ metric_date: ymd(new Date(v.end_time)), metric: "reach", value: num(v.value) }));
+  } catch (_) { note = " (reach needs the instagram_manage_insights permission)"; }
+  await saveDaily("instagram", daily);
+  const top = media.slice().sort((x, y) => (num(y.like_count) + num(y.comments_count)) - (num(x.like_count) + num(x.comments_count))).slice(0, 15)
+    .map((m, i) => ({ kind: "post", rank: i + 1, label: String(m.caption || m.media_type || "Post").replace(/\s+/g, " ").slice(0, 140), v1: num(m.like_count), v2: num(m.comments_count), v3: 0, v4: 0, url: m.permalink || "", period_end: today }));
+  await saveTop("instagram", ["post"], top);
+  return `Instagram ok: ${media.length} posts read${note}`;
+}
+
+// ── Brevo email campaigns ── secret BREVO_API_KEY
+async function syncBrevo(days) {
+  const key = Deno.env.get("BREVO_API_KEY");
+  if (!key) throw new Error("NOT_CONFIGURED: BREVO_API_KEY not set");
+  const H = { "api-key": key, accept: "application/json" };
+  const bget = async (path) => { const r = await fetch("https://api.brevo.com/v3/" + path, { headers: H }); const d = await r.json(); if (!r.ok) throw new Error("Brevo: " + (d.message || r.status)); return d; };
+  const end = new Date(), start = daysAgo(days), camps = [];
+  for (let off = 0; off < 1000; off += 100) {
+    const d = await bget(`emailCampaigns?status=sent&limit=100&offset=${off}&statistics=globalStats&startDate=${start.toISOString()}&endDate=${end.toISOString()}`);
+    (d.campaigns || []).forEach((c) => camps.push(c));
+    if (!d.campaigns || d.campaigns.length < 100) break;
+  }
+  const byDay = {}, today = ymd(new Date());
+  const st = (c) => (c.statistics && c.statistics.globalStats) || {};
+  camps.forEach((c) => {
+    const dte = ymd(new Date(c.sentDate || c.scheduledAt || c.modifiedAt)), g = st(c);
+    const x = byDay[dte] = byDay[dte] || { campaigns: 0, sent: 0, delivered: 0, opens: 0, clicks: 0, unsubscribes: 0, bounces: 0 };
+    x.campaigns++; x.sent += num(g.sent); x.delivered += num(g.delivered); x.opens += num(g.uniqueViews); x.clicks += num(g.uniqueClicks);
+    x.unsubscribes += num(g.unsubscriptions); x.bounces += num(g.hardBounces) + num(g.softBounces);
+  });
+  const daily = [];
+  Object.entries(byDay).forEach(([dte, x]) => Object.keys(x).forEach((k) => daily.push({ metric_date: dte, metric: k, value: x[k] })));
+  try { const c = await bget("contacts?limit=1"); daily.push({ metric_date: today, metric: "contacts", value: num(c.count) }); } catch (_) { /* optional */ }
+  await saveDaily("brevo", daily);
+  const top = camps.slice().sort((x, y) => new Date(y.sentDate || 0).getTime() - new Date(x.sentDate || 0).getTime()).slice(0, 25).map((c, i) => {
+    const g = st(c), del = num(g.delivered) || num(g.sent);
+    return { kind: "campaign", rank: i + 1, label: `${String(c.sentDate || "").slice(0, 10)} · ${String(c.name || c.subject || "Campaign").slice(0, 120)}`,
+      v1: num(g.sent), v2: del ? num(g.uniqueViews) / del : 0, v3: del ? num(g.uniqueClicks) / del : 0, v4: num(g.unsubscriptions), url: "", period_end: today };
+  });
+  await saveTop("brevo", ["campaign"], top);
+  return `Brevo ok: ${camps.length} campaigns`;
 }
 
 // ── YouTube ──
@@ -310,7 +396,7 @@ async function syncX(days) {
   return `X ok: ${tweets.length} posts`;
 }
 
-const SOURCES = { ga4: syncGA4, gsc: syncGSC, linkedin: syncLinkedIn, youtube: syncYouTube, x: syncX };
+const SOURCES = { ga4: syncGA4, gsc: syncGSC, linkedin: syncLinkedIn, instagram: syncInstagram, youtube: syncYouTube, x: syncX, brevo: syncBrevo };
 async function runSources(list, days) {
   const out = {};
   for (const s of list) {

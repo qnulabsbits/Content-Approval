@@ -1340,6 +1340,14 @@ const ANX_CFG = {
       { k: 'views', l: 'Views' }, { k: 'watch_minutes', l: 'Watch time (min)' }, { k: 'likes', l: 'Likes' }, { k: 'comments', l: 'Comments' },
       { k: 'subs_gained', l: 'New subscribers' }, { k: 'subscribers', l: 'Subscribers', agg: 'last' }, { k: 'views_total', l: 'Total channel views', agg: 'last' }],
     tops: [{ kind: 'video', t: 'Latest videos (by views)', c: ['Views', 'Likes', 'Comments'] }] },
+  instagram: { title: 'Instagram', metrics: [
+      { k: 'followers', l: 'Followers', agg: 'last' }, { k: 'posts', l: 'Posts published' }, { k: 'likes', l: 'Likes (on those posts)' },
+      { k: 'comments', l: 'Comments (on those posts)' }, { k: 'reach', l: 'Reach' }, { k: 'posts_total', l: 'Total posts', agg: 'last' }],
+    tops: [{ kind: 'post', t: 'Top posts (likes + comments)', c: ['Likes', 'Comments'] }] },
+  brevo: { title: 'Email (Brevo)', metrics: [
+      { k: 'campaigns', l: 'Campaigns sent' }, { k: 'sent', l: 'Emails sent' }, { k: 'delivered', l: 'Delivered' }, { k: 'opens', l: 'Unique opens' },
+      { k: 'clicks', l: 'Unique clicks' }, { k: 'unsubscribes', l: 'Unsubscribes' }, { k: 'bounces', l: 'Bounces' }, { k: 'contacts', l: 'Contacts', agg: 'last' }],
+    tops: [{ kind: 'campaign', t: 'Campaigns (latest first)', c: ['Sent', 'Open rate', 'Click rate', 'Unsubscribes'], f: ['n', 'pct', 'pct', 'n'] }] },
   x: { title: 'X (Twitter)', metrics: [
       { k: 'impressions', l: 'Impressions' }, { k: 'likes', l: 'Likes' }, { k: 'replies', l: 'Replies' },
       { k: 'reposts', l: 'Reposts' }, { k: 'posts', l: 'Posts' }, { k: 'followers', l: 'Followers', agg: 'last' }],
@@ -1358,7 +1366,7 @@ function anxBuild() {
   const card = pane.closest('.card'); if (!card || $('anxTabs')) return;
   const tabs = document.createElement('div');
   tabs.id = 'anxTabs'; tabs.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px';
-  tabs.innerHTML = [['wp', 'Whitepapers'], ['ga4', 'Website (GA4)'], ['gsc', 'Search (GSC)'], ['linkedin', 'LinkedIn'], ['youtube', 'YouTube'], ['x', 'X']]
+  tabs.innerHTML = [['wp', 'Whitepapers'], ['ga4', 'Website (GA4)'], ['gsc', 'Search (GSC)'], ['linkedin', 'LinkedIn'], ['instagram', 'Instagram'], ['x', 'X'], ['youtube', 'YouTube'], ['brevo', 'Email (Brevo)']]
     .map(([k, l]) => `<button class="btn btn-secondary btn-sm" data-anx="${k}" onclick="anxTab('${k}')">${l}</button>`).join('');
   card.parentNode.insertBefore(tabs, card);
   const box = document.createElement('div'); box.id = 'anxPane'; box.style.display = 'none';
@@ -1423,7 +1431,7 @@ function anxRender(src, cfg, daily, tops, last) {
   if (!daily.length) {
     const why = last && last.message ? esc(last.message) : 'No data has been pulled yet.';
     box.innerHTML = `<div class="card card-pad">${head}<div class="empty-state"><div class="empty-icon"></div><div class="empty-title">No ${esc(cfg.title)} data yet</div>
-      <div class="empty-sub">${why}<br>${src === 'linkedin' || src === 'x' ? 'This source needs API access to be approved and its secrets added in Supabase.' : src === 'youtube' ? 'Add the YouTube API key and channel id as secrets in Supabase, then press Sync now.' : 'Check the Google secrets in Supabase, then click Sync now.'}</div></div></div>`;
+      <div class="empty-sub">${why}<br>${src === 'instagram' ? 'Connect Instagram under Social Media → Connections, then press Sync now.' : src === 'linkedin' ? 'Waiting for LinkedIn to approve the app; then connect it under Social Media → Connections.' : src === 'x' ? 'X charges for reading analytics through its API (about $0.005 per read). Until X API credits are added, use the analytics inside X.' : src === 'brevo' ? 'Add the Brevo API key as the Supabase secret BREVO_API_KEY, then press Sync now.' : src === 'youtube' ? 'Add the YouTube API key and channel id as secrets in Supabase, then press Sync now.' : 'Check the Google secrets in Supabase, then click Sync now.'}</div></div></div>`;
     return;
   }
   const sel = _anxMetric[src] || cfg.metrics[0].k;

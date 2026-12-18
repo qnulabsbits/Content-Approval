@@ -17,12 +17,20 @@ Channel stats and the latest videos only need an API key. Daily views and watch 
 3. Secrets: `YT_API_KEY`, `YT_CHANNEL_ID`.
 4. Optional, for daily analytics: enable **YouTube Analytics API**, create an OAuth client (Web), and get a refresh token for the manager account with the scope `https://www.googleapis.com/auth/yt-analytics.readonly` (Google OAuth Playground works). Secrets: `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `YT_REFRESH_TOKEN`.
 
-## 3. LinkedIn (company page)
+## 3. Instagram
+Nothing extra: once Instagram is connected under Social Media → Connections, Sync now also reads followers, posts, likes and comments.
+Reach needs the extra permission instagram_manage_insights on the system-user token (Business Settings → System users → Generate new token).
+
+## 4. Brevo (email campaigns)
+Brevo → Settings (top right) → SMTP & API → API keys → Generate a new API key. Save it as the Supabase secret `BREVO_API_KEY`.
+Sync reads sent campaigns (sent, delivered, opens, clicks, unsubscribes, bounces) and the contact count.
+
+## 5. LinkedIn (company page)
 1. LinkedIn Developers: create an app linked to the QNu Labs page and request the **Community Management API** (page statistics). LinkedIn must approve this, which can take days or weeks.
 2. After approval, create an access token with `r_organization_social` and `rw_organization_admin` for a page admin. LinkedIn tokens expire (about 60 days), so renewal is a recurring job.
-3. Secrets: `LINKEDIN_ACCESS_TOKEN`, `LINKEDIN_ORG_ID` (the number in the page admin URL).
+3. Once approved, connect it under Social Media → Connections: Analytics uses the same connection (no extra secrets).
 
-## 4. X
+## 6. X
 1. developer.x.com: create a project and app. Reading posts needs a paid plan or credits.
 2. Authorize the account with OAuth 2.0 (scopes `tweet.read users.read offline.access`) and get the user access token.
 3. Secrets: `X_ACCESS_TOKEN`, `X_USER_ID`.
