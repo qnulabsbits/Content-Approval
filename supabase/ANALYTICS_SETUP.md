@@ -11,11 +11,10 @@ After adding secrets, open One View, Analytics, pick the tab and press **Sync no
 5. Secrets: `GOOGLE_SA_JSON` (the whole JSON file contents), `GA4_PROPERTY_ID` (digits only), `GSC_SITE_URL` (exactly as shown in Search Console, for example `sc-domain:qnulabs.com`).
 
 ## 2. YouTube
-Channel stats and the latest videos only need an API key. Daily views and watch time need one extra approval from a person who manages the channel.
-1. Same Google Cloud project: enable **YouTube Data API v3**, then Credentials, Create credentials, API key. Restrict the key to that API.
-2. Channel id: YouTube Studio, Settings, Channel, Advanced settings (starts with `UC`).
-3. Secrets: `YT_API_KEY`, `YT_CHANNEL_ID`.
-4. Optional, for daily analytics: enable **YouTube Analytics API**, create an OAuth client (Web), and get a refresh token for the manager account with the scope `https://www.googleapis.com/auth/yt-analytics.readonly` (Google OAuth Playground works). Secrets: `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `YT_REFRESH_TOKEN`.
+Free. Subscribers, total views, video count and the latest videos need only an API key; One View works out daily new views and subscribers from the change in totals between daily syncs.
+1. Google Cloud project qnu-labs-1732255683345: APIs & Services → Library → enable **YouTube Data API v3**. Then Credentials → Create credentials → API key → Edit → API restrictions → YouTube Data API v3 → Save.
+2. Secrets in Supabase (Edge Functions → Secrets): `YT_API_KEY` = the key, `YT_CHANNEL_ID` = the channel link, @handle or UC… id.
+3. Optional, for exact daily views and watch time: enable **YouTube Analytics API**, create an OAuth client (Web), and get a refresh token from a person who can pick the channel at Google sign-in, with the scope `https://www.googleapis.com/auth/yt-analytics.readonly`. Secrets: `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `YT_REFRESH_TOKEN`.
 
 ## 3. Instagram
 Nothing extra: once Instagram is connected under Social Media → Connections, Sync now also reads followers, posts, likes and comments.

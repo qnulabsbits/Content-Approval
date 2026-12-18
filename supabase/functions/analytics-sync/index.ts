@@ -410,12 +410,16 @@ async function syncBrevo(days) {
 // Part 1 (API key, public data): subscribers, total views, video count and the latest videos.
 // Part 2 (optional, needs YT_REFRESH_TOKEN from an account that manages the channel): daily views, watch time, likes, comments, new subscribers.
 async function syncYouTube(days) {
-  const key = Deno.env.get("YT_API_KEY"), ch = Deno.env.get("YT_CHANNEL_ID");
-  if (!key || !ch) throw new Error("NOT_CONFIGURED: YT_API_KEY / YT_CHANNEL_ID not set");
-  const cr = await fetch(`https://www.googleapis.com/youtube/v3/channels?part=statistics,contentDetails&id=${encodeURIComponent(ch)}&key=${encodeURIComponent(key)}`);
+  const key = Deno.env.get("YT_API_KEY"), raw = String(Deno.env.get("YT_CHANNEL_ID") || "").trim();
+  if (!key || !raw) throw new Error("NOT_CONFIGURED: YT_API_KEY / YT_CHANNEL_ID not set");
+  // YT_CHANNEL_ID can be the UC… id, the @handle, or the channel link
+  const idm = raw.match(/(UC[\w-]{22})/), hm = raw.match(/@([\w.\-]+)/);
+  const sel = idm ? `id=${idm[1]}` : `forHandle=${encodeURIComponent("@" + (hm ? hm[1] : raw.replace(/^.*\//, "")))}`;
+  const cr = await fetch(`https://www.googleapis.com/youtube/v3/channels?part=statistics,contentDetails,snippet&${sel}&key=${encodeURIComponent(key)}`);
   const c = await cr.json();
   if (!cr.ok) throw new Error("YouTube: " + ((c.error && c.error.message) || cr.status));
-  if (!c.items || !c.items.length) throw new Error("YouTube: channel id not found");
+  if (!c.items || !c.items.length) throw new Error("YouTube: channel not found for " + raw);
+  const ch = c.items[0].id;
   const st = c.items[0].statistics || {}, today = ymd(new Date());
   const daily = [{ metric_date: today, metric: "views_total", value: num(st.viewCount) }, { metric_date: today, metric: "videos", value: num(st.videoCount) }];
   if (!st.hiddenSubscriberCount) daily.push({ metric_date: today, metric: "subscribers", value: num(st.subscriberCount) });
@@ -452,10 +456,17 @@ async function syncYouTube(days) {
       (ad.rows || []).forEach((r) => names.forEach((m, i) => daily.push({ metric_date: r[0], metric: m, value: num(r[i + 1]) })));
       note = `, ${(ad.rows || []).length} days of analytics`;
     } catch (e) { note = ", daily analytics skipped (" + String(e.message || e).slice(0, 120) + ")"; }
-  } else note = ", daily analytics not set up (needs YT_REFRESH_TOKEN)";
+  } else {
+    // No analytics sign-in: work out today's new views and subscribers from the change in the channel totals since the last sync
+    const prev = async (m) => { const r = await rest(`analytics_daily?source=eq.youtube&metric=eq.${m}&metric_date=lt.${today}&order=metric_date.desc&limit=1&select=value`, { headers: { Prefer: "return=representation" } }); const j = r.ok ? await r.json() : []; return Array.isArray(j) && j[0] ? num(j[0].value) : null; };
+    const pv = await prev("views_total"), ps = await prev("subscribers");
+    if (pv != null) daily.push({ metric_date: today, metric: "views", value: Math.max(0, num(st.viewCount) - pv) });
+    if (ps != null && !st.hiddenSubscriberCount) daily.push({ metric_date: today, metric: "subs_gained", value: Math.max(0, num(st.subscriberCount) - ps) });
+    note = pv == null ? ", daily views start from tomorrow (worked out from the channel totals)" : ", daily views worked out from the channel totals";
+  }
   await saveDaily("youtube", daily);
   await saveTop("youtube", ["video"], top);
-  return `YouTube ok: ${vids} recent videos${note}`;
+  return `YouTube ok: ${(c.items[0].snippet || {}).title || ch}, ${vids} recent videos${note}`;
 }
 
 // ── X (needs a user-context token on a paid plan) ──
