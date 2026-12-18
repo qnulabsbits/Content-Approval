@@ -14,6 +14,13 @@ let hrEmailSettings = {};
 const HR_DEPARTMENTS = ['Engineering','Product','Marketing','Sales','Operations','HR','Finance','Legal','Design','Other'];
 const HR_WORK_MODES  = ['Onsite','Remote','Hybrid'];
 const HR_EMP_TYPES   = ['Full-time','Part-time','Contract','Internship'];
+// Webflow stores Work Mode and Employment Type as option IDs: show and save their names instead
+const HR_WF_OPTIONS = {
+  '790e2423f9b608de39dd9e713fadc31f':'Onsite', '2a32715329676fd10e5bc1ff0d72f39e':'Hybrid', '4b10b82fd5cd649b4b3ab836784eb26b':'Remote',
+  'b06fb6b01a9ebe4500032563b7efe2af':'Full-time', 'efdeb734c8630c1fdb63f08a627e943d':'Part-time', 'aaeeed9e897a46860e6fa6c60d3339f9':'Contract', 'd813e4f44adb4a55eb1eca259480d2f4':'Internship'
+};
+const hrOpt = v => HR_WF_OPTIONS[String(v || '')] || v || '';
+const hrIsOptId = v => /^[0-9a-f]{32}$/i.test(String(v || ''));
 
 
 // ── Live URL preview ──────────────────────────────────────────────
@@ -277,7 +284,8 @@ async function hrBulkDelete() {
   let done=0;
   for (const post of posts) {
     try {
-      if (post.webflow_item_id) {
+      const keepsLink = hrPosts.some(p => !posts.includes(p) && p.webflow_item_id === post.webflow_item_id);
+      if (post.webflow_item_id && !keepsLink) {
         await fetch(WEBFLOW_EDGE,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+SUPA_KEY,apikey:SUPA_KEY},
           body:JSON.stringify({action:'delete',item_id:post.webflow_item_id,collection:HR_WEBFLOW_COLLECTION,row:post})}).catch(()=>{});
       }
@@ -312,11 +320,11 @@ let _hrSyncBusy = false, _hrLastSync = null, _hrSyncErr = '', _hrAutoTimer = nul
 
 function hrFromWebflowItem(it) {
   const f = it.fields || {};
-  const t = v => { if (v == null) return ''; if (typeof v === 'object') return v.name || v.url || ''; v = String(v); return /^[0-9a-f]{24}$/i.test(v) ? '' : v; };
+  const t = v => { if (v == null) return ''; if (typeof v === 'object') return v.name || v.url || ''; v = String(v); if (HR_WF_OPTIONS[v]) return HR_WF_OPTIONS[v]; return /^[0-9a-f]{24}$/i.test(v) || hrIsOptId(v) ? '' : v; };
   const live = !it.isDraft && !!it.lastPublished;
   return {
     title: t(f.name) || it.name || 'Untitled job', slug: t(f.slug) || it.slug || slugify(t(f.name)),
-    job_id: t(f['job-id']), department: t(f.department), location: t(f.location), work_mode: t(f['work-mode']),
+    job_id: t(f['job-id']), department: t(f['department-2']) || t(f.department), location: t(f.location), work_mode: t(f['work-mode']),
     employment_type: t(f['employment-type']), experience: t(f.experience), short_description: t(f['short-description']),
     about_the_role: t(f['about-the-role']), responsibilities: t(f.responsibilities), qualifications: t(f.qualifications),
     benefits_and_culture: t(f['benefits-and-culture']), reports_to: t(f['reports-to']), team_size: t(f['team-size']),
@@ -350,21 +358,44 @@ async function hrSyncFromWebflow(manual) {
     const byId = {}, bySlug = {}, byName = {};
     d.items.forEach(it => { byId[it.id]=it; if(it.slug) bySlug[it.slug]=it; if(it.name) byName[norm(it.name)]=it; });
     const matched = new Set();
-    // (2) refresh status of jobs we already have
-    for (const p of hrPosts) {
-      const it = byId[p.webflow_item_id] || bySlug[slugify(p.title||'')] || byName[norm(p.title)];
-      if (!it) {
-        // removed in Webflow: only unlink on a manual sync, so a job posted a moment ago is never mistaken for a missing one
-        if (manual && p.webflow_item_id && p.posted_to_webflow) {
-          try { const w = { posted_to_webflow:false, webflow_status:null, webflow_item_id:null }; await dbUpdate('hr_posts', p.id, w); Object.assign(p, w); unlinked++; } catch(_) {}
+    let removedDup = 0;
+    // (0) the same Webflow job linked to more than one row here: keep one row, remove the extra rows from One View only
+    //     (never from Webflow). Keeps the row created in One View, otherwise the oldest.
+    const canFix = ['admin','hr','cmo'].includes(String(SESSION?.role||'').toLowerCase());
+    if (canFix) {
+      const groups = {};
+      hrPosts.forEach(p => { if (p.webflow_item_id) (groups[p.webflow_item_id] = groups[p.webflow_item_id] || []).push(p); });
+      for (const g of Object.values(groups)) {
+        if (g.length < 2) continue;
+        g.sort((x, y) => ((x.submitted_by_name === 'Imported from Webflow') - (y.submitted_by_name === 'Imported from Webflow')) || String(x.created_at).localeCompare(String(y.created_at)));
+        for (const dup of g.slice(1)) {
+          try { await sbFetch('hr_posts?id=eq.' + dup.id, { method: 'DELETE' }); hrPosts = hrPosts.filter(p => p !== dup); removedDup++; } catch (_) {}
         }
-        continue;
       }
-      matched.add(it.id);
+    }
+    // (2) refresh status of jobs we already have: first by their linked Webflow ID, then by slug or title for unlinked rows
+    const pairs = [];
+    for (const p of hrPosts) { const it = p.webflow_item_id && byId[p.webflow_item_id]; if (it) { pairs.push([p, it]); matched.add(it.id); } }
+    for (const p of hrPosts) {
+      if (pairs.some(x => x[0] === p)) continue;
+      let it = bySlug[slugify(p.title||'')] || byName[norm(p.title)];
+      if (it && matched.has(it.id)) it = null;           // already linked to another row: do not link a second one
+      if (it) { pairs.push([p, it]); matched.add(it.id); continue; }
+      // removed in Webflow: only unlink on a manual sync, so a job posted a moment ago is never mistaken for a missing one
+      if (manual && p.webflow_item_id && p.posted_to_webflow) {
+        try { const w = { posted_to_webflow:false, webflow_status:null, webflow_item_id:null }; await dbUpdate('hr_posts', p.id, w); Object.assign(p, w); unlinked++; } catch(_) {}
+      }
+    }
+    for (const [p, it] of pairs) {
       if (it.isArchived) continue;
       const live = !it.isDraft && !!it.lastPublished;
       const want = { posted_to_webflow:true, webflow_item_id:it.id, webflow_status: live?'live':'draft' };
-      if (p.posted_to_webflow!==true || p.webflow_item_id!==it.id || p.webflow_status!==want.webflow_status) {
+      const fresh = hrFromWebflowItem(it);
+      // fill fields that are empty here (or still hold a Webflow option code) from Webflow; never overwrite what HR typed
+      if (!p.department && fresh.department) want.department = fresh.department;
+      if ((!p.work_mode || hrIsOptId(p.work_mode)) && fresh.work_mode) want.work_mode = fresh.work_mode;
+      if ((!p.employment_type || hrIsOptId(p.employment_type)) && fresh.employment_type) want.employment_type = fresh.employment_type;
+      if (Object.keys(want).some(k => p[k] !== want[k])) {
         try { await dbUpdate('hr_posts', p.id, want); Object.assign(p, want); changed++; } catch(_) {}
       }
     }
@@ -373,11 +404,12 @@ async function hrSyncFromWebflow(manual) {
       if (matched.has(it.id) || it.isArchived) continue;
       if (hrPosts.some(p => p.webflow_item_id === it.id)) continue;
       try { await dbInsert('hr_posts', hrFromWebflowItem(it)); added++; }
-      catch (e) { failed++; console.warn('HR import from Webflow failed for', it.name, e.message); }
+      catch (e) { if (/duplicate key|23505/i.test(e.message)) continue;      // another tab or user imported it a moment ago
+        failed++; console.warn('HR import from Webflow failed for', it.name, e.message); }
     }
-    if (added) hrPosts = await sbFetch('hr_posts?order=created_at.desc&select=*') || hrPosts;
+    if (added || removedDup) hrPosts = await sbFetch('hr_posts?order=created_at.desc&select=*') || hrPosts;
     _hrLastSync = new Date(); _hrSyncErr = failed ? `${failed} job(s) could not be imported` : '';
-    const parts = [added && `${added} new`, changed && `${changed} updated`, unlinked && `${unlinked} removed in Webflow`].filter(Boolean);
+    const parts = [added && `${added} new`, changed && `${changed} updated`, unlinked && `${unlinked} removed in Webflow`, removedDup && `${removedDup} duplicate${removedDup === 1 ? '' : 's'} removed`].filter(Boolean);
     hrSyncUI(`Webflow sync ${_hrLastSync.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})}${parts.length ? ' · ' + parts.join(', ') : ' · up to date'}${_hrSyncErr ? ' · ' + _hrSyncErr : ''}`, !!_hrSyncErr);
     if (manual) toast(parts.length ? `Webflow sync: ${parts.join(', ')}.` : 'Already in sync with Webflow.', failed ? 'error' : 'success');
     else if (added) toast(`${added} new job posting(s) found in Webflow and added.`);
@@ -387,7 +419,7 @@ async function hrSyncFromWebflow(manual) {
     if (manual) toast('Webflow sync failed: '+e.message,'error');
   }
   _hrSyncBusy = false; hrSyncUI($('hrSyncStatus')?.textContent || '', !!_hrSyncErr);
-  if (manual || added || changed || unlinked) { renderHRStats(); renderHRTable(); }
+  if (manual || added || changed || unlinked || removedDup) { renderHRStats(); renderHRTable(); }
 }
 
 // Keep the list fresh without anyone clicking: every 3 minutes while HR is open, and when the tab is focused again
@@ -504,8 +536,8 @@ function renderHRTable() {
       <td style="font-weight:700">${esc(p.title||'-')}</td>
       <td style="font-size:12px">${esc(p.department||'-')}</td>
       <td style="font-size:12px">${esc(p.location||'-')}</td>
-      <td style="font-size:12px">${esc(p.work_mode||'-')}</td>
-      <td style="font-size:12px">${esc(p.employment_type||'-')}</td>
+      <td style="font-size:12px">${esc(hrOpt(p.work_mode)||'-')}</td>
+      <td style="font-size:12px">${esc(hrOpt(p.employment_type)||'-')}</td>
       <td style="font-size:12px;color:var(--muted)">${formatDate(p.posted_date||p.created_at)}</td>
       <td>${hrStatusBadge(st)}</td>
       <td><button onclick="hrViewApplications('${p.id}',event)" class="btn btn-secondary btn-xs"${appCount?'':' style="color:var(--muted)"'}>
@@ -613,8 +645,8 @@ async function openHRModal(id, e) {
     if (wrap) wrap.style.display = 'none';
   }
   set('hrfs_location',    post.location);
-  set('hrfs_work_mode',   post.work_mode);
-  set('hrfs_emp_type',    post.employment_type);
+  set('hrfs_work_mode',   hrOpt(post.work_mode));
+  set('hrfs_emp_type',    hrOpt(post.employment_type));
   set('hrfs_experience',  post.experience);
   set('hrfs_short_desc',  post.short_description);
   set('hrfs_reports_to',  post.reports_to);
@@ -875,7 +907,8 @@ async function hrDeletePost(id, e) {
   const post = hrPosts.find(p=>String(p.id)===String(id));
   if(!(await cConfirm(`Delete job posting <strong>${esc(post?.title||'this posting')}</strong>?<br><span style="font-size:12px;color:var(--muted)">This cannot be undone.</span>`,'Delete','#DC2626'))) return;
   try {
-    if(post?.webflow_item_id) {
+    const shared = post?.webflow_item_id && hrPosts.some(p => p !== post && p.webflow_item_id === post.webflow_item_id);
+    if(post?.webflow_item_id && !shared) {
       await fetch(WEBFLOW_EDGE,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+SUPA_KEY,apikey:SUPA_KEY},
         body:JSON.stringify({action:'delete',item_id:post.webflow_item_id,row:post})}).catch(()=>{});
     }
