@@ -289,6 +289,14 @@ async function dmConversations(x: DM, n: number) {
     } catch (e) { firstErr = firstErr || e; diag.push(`${t.split("?")[1].replace(/&?limit=\d+/, "") || "default"}: ${String((e as Error).message || e).slice(0, 160)}`); }
   }
   if (!anyOk && firstErr) throw firstErr;
+  if (!Object.keys(seen).length && x.fb) {
+    // nothing came back: show which permissions the stored token really has, and which Instagram accounts it is assigned to
+    try { const p = await dmCall(x, "me/permissions"); diag.push("token permissions: " + ((p.data || []).filter((r: any) => r.status === "granted").map((r: any) => r.permission).join(", ") || "none listed")); }
+    catch (e) { diag.push("token permissions: " + String((e as Error).message || e).slice(0, 120)); }
+    try { const a = await dmCall(x, "me/assigned_instagram_accounts"); diag.push("assigned Instagram accounts: " + ((a.data || []).map((r: any) => (r.username ? "@" + r.username + " " : "") + r.id).join(", ") || "none")); }
+    catch (e) { diag.push("assigned Instagram accounts: " + String((e as Error).message || e).slice(0, 120)); }
+    try { const m = await dmCall(x, "me?fields=id,name"); diag.push("token belongs to: " + (m.name || m.id)); } catch (_) { /* skip */ }
+  }
   return { list: Object.values(seen) as any[], diag };
 }
 const MSG_FIELDS = "id,created_time,from,to,message,attachments";
