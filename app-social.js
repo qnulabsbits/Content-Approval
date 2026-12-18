@@ -31,6 +31,7 @@ async function loadSocial() {
       <div class="page-actions" style="display:flex;gap:8px">
         <button class="btn btn-sm ${socTab === 'compose' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('compose')">Compose</button>
         <button class="btn btn-sm ${socTab === 'posts' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('posts')">Posts and activity log</button>
+        ${socCanPublish() ? `<button class="btn btn-sm ${socTab === 'comments' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('comments')">Comments</button>` : ''}
         ${socCanPublish() ? `<button class="btn btn-sm ${socTab === 'setup' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('setup')">Connections</button>` : ''}
       </div></div><div id="socBody"><div class="loading-row"><span class="spinner"></span> Loading…</div></div>`;
   try { (await sbFetch('social_settings?select=*') || []).forEach(r => socSettings[r.key] = r.value); } catch (e) { $('socBody').innerHTML = `<div class="card card-pad" style="color:#c0392b">The Social Media tables are not set up yet (${esc(e.message)}).</div>`; return; }
@@ -41,6 +42,7 @@ async function loadSocial() {
 function socShowTab(t) { socTab = t; loadSocial(); }
 function socRender() {
   if (socTab === 'posts') return socRenderPosts();
+  if (socTab === 'comments' && socCanPublish()) return socRenderComments();
   if (socTab === 'setup') return socRenderSetup();
   socRenderCompose();
 }
@@ -359,8 +361,8 @@ async function socRenderPosts() {
     const [posts, log] = await Promise.all([sbFetch('social_posts?select=*&order=updated_at.desc&limit=200'), sbFetch('social_post_log?select=*&order=at.desc&limit=500')]);
     socList = posts || [];
     const dt = v => v ? new Date(v).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
-    const lab = k => (SOC_CH.find(c => c[0] === k) || [0, k])[1];
-    const stCol = { posted: '#10B981', opened: '#F59E0B', failed: '#EF4444' }, stLab = { posted: 'Posted', opened: 'Opened to post', failed: 'Failed' };
+    const lab = k => (SOC_CH.find(c => c[0] === k) || [0, { ig_reply: 'Instagram comment reply', li_reply: 'LinkedIn comment reply' }[k] || k])[1];
+    const stCol = { posted: '#10B981', opened: '#F59E0B', failed: '#EF4444', deleted: '#6B7280' }, stLab = { posted: 'Posted', opened: 'Opened to post', failed: 'Failed', deleted: 'Deleted' };
     b.innerHTML = `<div class="card card-pad" style="margin-bottom:16px"><div style="font-weight:800;margin-bottom:8px">Posts</div>
       ${socList.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Updated</th><th>Title / text</th><th>Channels</th><th>Status</th><th>By</th><th></th></tr></thead><tbody>
       ${socList.map(p => `<tr><td style="white-space:nowrap">${dt(p.updated_at)}</td><td style="white-space:normal;max-width:420px"><b>${esc(p.title || '')}</b> ${esc(String(p.base_text || '').slice(0, 120))}</td>
@@ -388,7 +390,12 @@ function socRenderSetup() {
   $('socBody').innerHTML = `<div class="card card-pad" style="max-width:780px;margin-bottom:16px">
     <div style="font-weight:800;font-size:15px;color:#C13584">Instagram</div>
     ${ig.connected ? `<div style="margin:8px 0;font-size:13px">Connected as <b>@${esc(ig.username || '')}</b>. ${ig.expires_at ? 'The access key renews itself automatically; current key valid to ' + new Date(ig.expires_at).toLocaleDateString('en-IN') + '.' : 'The access key does not expire.'}</div>
-      <button class="btn btn-secondary btn-sm" onclick="socIgDisconnect()">Disconnect</button>`
+      <button class="btn btn-secondary btn-sm" onclick="socIgDisconnect()">Disconnect</button>
+      <details style="margin-top:10px"><summary style="cursor:pointer;font-size:13px;font-weight:600">Update token (for example to allow reading and replying to comments)</summary>
+        <div style="font-size:12px;color:var(--muted);margin:6px 0">Meta Business Settings → Users → System users → OneView Publisher → Generate new token → app QNu One View → tick <b>instagram_basic, instagram_content_publish, instagram_manage_comments, instagram_manage_insights</b> → Generate. Paste it here (never in chat).</div>
+        <label class="field-label">New access token</label><input id="socIgTok" class="field-input" type="password" placeholder="Paste the new token">
+        <label class="field-label" style="margin-top:8px">Instagram account ID</label><input id="socIgId" class="field-input" value="${esc(String(ig.account_id || '').replace(/^fb\|/, ''))}">
+        <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-primary btn-sm" onclick="socIgConnect(this)">Update token</button><span id="socIgMsg" style="font-size:12px"></span></div></details>`
       : `<div style="margin:8px 0;font-size:13px">Not connected. Until it is, Publish copies the caption, downloads the media and opens Instagram for you to post.</div>
       <label class="field-label">Access token</label><input id="socIgTok" class="field-input" type="password" placeholder="Paste the token from Meta (Instagram-login token or business system-user token)">
       <label class="field-label" style="margin-top:8px">Instagram account ID (needed for a business system-user token)</label><input id="socIgId" class="field-input" placeholder="e.g. 17841400000000000 (Business Settings → Accounts → Instagram accounts)">
@@ -407,6 +414,14 @@ function socRenderSetup() {
     <button class="btn btn-secondary btn-sm" style="margin-top:8px" onclick="socSaveSetting('linkedin_page_url', $('socLiUrl').value)">Save</button>
     <div style="font-weight:800;font-size:15px;margin-top:18px">X</div>
     <div style="font-size:13px;margin-top:6px">Publish opens X with the text ready in whichever X account is signed in on your browser. Posting from One View without that click needs paid X API credits.</div>
+  </div>
+  <div class="card card-pad" style="max-width:780px;margin-top:16px">
+    <div style="font-weight:800;font-size:15px">Comment replies</div>
+    <div style="font-size:13px;margin:6px 0">Suggested replies: <b>${socIg && socIg.ai ? 'written by AI (Gemini, free tier)' : 'ready-made answers'}</b>. ${socIg && socIg.ai ? '' : 'For replies written for each comment, create a free key at aistudio.google.com → Get API key, and add it in Supabase → Edge Functions → Secrets as <b>GEMINI_API_KEY</b>. On the free tier Google may use the text sent (public comments and our post) to improve its products.'}</div>
+    <label class="field-label">Reply guidelines (tone, what to say and avoid, where to send people)</label>
+    <textarea id="socGuide" class="field-input" rows="5" placeholder="Leave empty to use the built-in QNu Labs guidelines">${esc(socSettings.reply_guidelines || '')}</textarea>
+    <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-secondary btn-sm" onclick="socSaveSetting('reply_guidelines', $('socGuide').value)">Save guidelines</button>
+      <button class="btn btn-secondary btn-sm" onclick="socGuideDefault()">Show built-in guidelines</button></div>
   </div>`;
 }
 async function socLiConnect() {
@@ -423,7 +438,7 @@ async function socLiDisconnect() {
 async function socIgConnect(btn) {
   const t = $('socIgTok').value.trim(), m = $('socIgMsg'); if (!t) return;
   btn.disabled = true; m.style.color = 'var(--muted)'; m.textContent = 'Checking with Instagram…';
-  try { const r = await socCall({ action: 'ig_connect', token: t, ig_account_id: ($('socIgId') || {}).value || '' }); socIg = { connected: true, username: r.username };
+  try { const r = await socCall({ action: 'ig_connect', token: t, ig_account_id: ($('socIgId') || {}).value || '' }); socIg = Object.assign({}, socIg, { connected: true, username: r.username });
     toast('Instagram connected as @' + r.username + (r.account_type && r.account_type !== 'BUSINESS' ? ' (stories need a Business account)' : ''), 'success'); socRenderSetup(); }
   catch (e) { m.style.color = '#c0392b'; m.textContent = e.message; btn.disabled = false; }
 }
@@ -431,7 +446,145 @@ async function socIgDisconnect() {
   if (!(await socAsk('Disconnect Instagram?', 'One View will stop posting to Instagram until you connect it again.', 'Disconnect', '#EF4444'))) return;
   try { await socCall({ action: 'ig_disconnect' }); socIg = { connected: false }; socRenderSetup(); } catch (e) { toast(e.message, 'error'); }
 }
+async function socGuideDefault() { try { const r = await socCall({ action: 'guide_default' }); if (!$('socGuide').value.trim()) $('socGuide').value = r.guide; else socAsk('Built-in guidelines', esc(r.guide), 'Close'); } catch (e) { toast(e.message, 'error'); } }
 async function socSaveSetting(k, v) {
   try { await sbFetch('social_settings', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify([{ key: k, value: v }]) }); socSettings[k] = v; toast('Saved', 'success'); }
   catch (e) { toast('Could not save: ' + e.message, 'error'); }
+}
+
+/* ── Comments: read comments on our posts, reply from One View, with suggested replies ── */
+let socCm = { channel: 'instagram', data: null, filter: 'needs', sugg: {}, drafts: {}, idx: [], err: '', busyAll: false };
+function socCmNeeds(c) { return !c.own && !c.hidden && !c.state && !(c.replies || []).some(r => r.own); }
+function socAgo(v) {
+  if (!v) return '';
+  const s = (Date.now() - new Date(v).getTime()) / 1000;
+  if (s < 3600) return Math.max(1, Math.round(s / 60)) + ' min ago';
+  if (s < 86400) return Math.round(s / 3600) + ' h ago';
+  if (s < 86400 * 7) return Math.round(s / 86400) + ' d ago';
+  return new Date(v).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+async function socRenderComments(reload) {
+  const b = $('socBody');
+  if (!socCm.data || reload) {
+    b.innerHTML = '<div class="loading-row"><span class="spinner"></span> Reading comments…</div>';
+    socCm.err = ''; socCm.sugg = {}; socCm.idx = [];
+    try { socCm.data = await socCall({ action: 'comments', channel: socCm.channel, limit: 15 }); }
+    catch (e) { socCm.data = null; socCm.err = e.message; }
+  }
+  const d = socCm.data, chBtn = (k, l, col) => `<button class="btn btn-sm" style="${socCm.channel === k ? `background:${col};color:#fff` : ''}" onclick="socCmChannel('${k}')">${l}</button>`;
+  let all = 0, needs = 0;
+  if (d) d.posts.forEach(p => p.comments.forEach(c => { if (!c.own) all++; if (socCmNeeds(c)) needs++; }));
+  const top = `<div class="card card-pad" style="margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      ${chBtn('instagram', 'Instagram', '#C13584')}${chBtn('linkedin', 'LinkedIn', '#0A66C2')}
+      <span style="width:1px;height:22px;background:var(--border);margin:0 4px"></span>
+      <button class="btn btn-sm ${socCm.filter === 'needs' ? 'btn-primary' : 'btn-secondary'}" onclick="socCmFilter('needs')">Needs reply (${needs})</button>
+      <button class="btn btn-sm ${socCm.filter === 'all' ? 'btn-primary' : 'btn-secondary'}" onclick="socCmFilter('all')">All comments (${all})</button>
+      <span style="flex:1"></span>
+      ${needs ? `<button class="btn btn-secondary btn-sm" onclick="socCmSuggestAll(this)">Suggest replies for all ${needs}</button>` : ''}
+      <button class="btn btn-secondary btn-sm" onclick="socRenderComments(true)">Refresh</button>
+      ${d ? `<div style="width:100%;font-size:11px;color:var(--muted)">${d.ai ? 'Suggested replies are written by AI (Gemini) using your reply guidelines in Connections. Always read before posting.' : 'Suggested replies come from ready-made answers. Add a free Gemini key to get replies written for each comment (see Connections).'} Showing the latest 15 posts.</div>` : ''}</div>`;
+  if (!d) {
+    b.innerHTML = top + `<div class="card card-pad"><div class="empty-state"><div class="empty-title">Could not read comments</div><div class="empty-sub" style="max-width:640px;margin:0 auto">${esc(socCm.err || '')}</div></div></div>`;
+    return;
+  }
+  socCm.idx = [];
+  const posts = d.posts.map(p => {
+    const list = p.comments.filter(c => !c.own && (socCm.filter === 'all' || socCmNeeds(c)));
+    if (!list.length) return '';
+    return `<div class="card card-pad" style="margin-bottom:14px">
+      <div style="display:flex;gap:12px;align-items:flex-start;margin-bottom:10px">
+        ${p.image ? `<img src="${esc(p.image)}" alt="" style="width:64px;height:64px;object-fit:cover;border-radius:8px;flex:none" onerror="this.remove()">` : ''}
+        <div style="flex:1;min-width:0"><div style="font-size:13px;line-height:1.4;max-height:3.9em;overflow:hidden">${esc(String(p.text || '').slice(0, 300)) || '<i style="color:var(--muted)">No caption</i>'}</div>
+          <div style="font-size:11px;color:var(--muted);margin-top:4px">${socAgo(p.at)} · ${p.comments_count} comment${p.comments_count === 1 ? '' : 's'}${p.likes ? ' · ' + p.likes + ' likes' : ''}
+          ${p.link ? ` · <a href="${esc(p.link)}" target="_blank" rel="noopener" style="color:#FF4801">open post</a>` : ''}</div></div></div>
+      ${list.map(c => socCmCard(p, c)).join('')}</div>`;
+  }).join('');
+  b.innerHTML = top + (posts || `<div class="card card-pad"><div class="empty-state"><div class="empty-title">${socCm.filter === 'needs' ? 'All caught up' : 'No comments yet'}</div>
+    <div class="empty-sub">${socCm.filter === 'needs' ? 'Every comment on the latest posts has a reply, or was marked done.' : 'Comments on the latest posts will show here.'}</div></div></div>`);
+}
+function socCmCard(p, c) {
+  const i = socCm.idx.push({ p, c }) - 1, ig = socCm.channel === 'instagram';
+  const chip = (t, col) => `<span style="font-size:10px;font-weight:700;border-radius:20px;padding:2px 9px;color:${col};background:${col}1a">${t}</span>`;
+  const st = socCmNeeds(c) ? chip('Needs reply', '#B45309') : c.hidden || c.state === 'hidden' ? chip('Hidden', '#6B7280') : c.state === 'done' ? chip('Marked done', '#6B7280') : chip('Replied', '#10B981');
+  const reps = (c.replies || []).map(r => `<div style="margin:6px 0 0 18px;padding:7px 10px;border-left:3px solid ${r.own ? '#FF4801' : 'var(--border)'};background:${r.own ? 'rgba(255,72,1,.05)' : 'transparent'};border-radius:0 6px 6px 0;font-size:12.5px">
+      <b>${r.own ? 'QNu Labs (you)' : esc(ig ? '@' + r.user : r.user)}</b> <span style="color:var(--muted);font-size:11px">${socAgo(r.at)}</span>
+      ${r.own && ig ? `<button class="btn btn-xs btn-secondary" style="float:right" onclick="socCmDelete(${i},'${esc(r.id)}')">Delete</button>` : ''}<div style="margin-top:2px;white-space:pre-wrap">${esc(r.text)}</div></div>`).join('');
+  const s = socCm.sugg[i];
+  return `<div id="socCm${i}" style="border-top:1px solid var(--border);padding:12px 0">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:13px">${esc(ig ? '@' + c.user : c.user)}</b><span style="color:var(--muted);font-size:11px">${socAgo(c.at)}${c.likes ? ' · ' + c.likes + ' likes' : ''}</span>${st}
+      ${c.state_by && c.state ? `<span style="font-size:10px;color:var(--muted)">by ${esc(c.state_by)}</span>` : ''}</div>
+    <div style="font-size:13.5px;margin-top:4px;white-space:pre-wrap">${esc(c.text)}</div>${reps}
+    <div id="socCmS${i}" style="margin-top:8px">${s ? socCmSuggHtml(i, s) : ''}</div>
+    <textarea id="socCmT${i}" class="field-input" rows="2" placeholder="Write a reply, or press Suggest replies" style="margin-top:6px;resize:vertical" oninput="socCm.drafts[socCm.idx[${i}].c.id]=this.value">${esc(socCm.drafts[c.id] || '')}</textarea>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+      <button class="btn btn-primary btn-sm" onclick="socCmReply(${i},this)">Post reply</button>
+      <button class="btn btn-secondary btn-sm" onclick="socCmSuggest(${i},this)">${s ? 'Suggest again' : 'Suggest replies'}</button>
+      ${ig ? `<button class="btn btn-secondary btn-sm" onclick="socCmHide(${i},${c.hidden || c.state === 'hidden' ? 'false' : 'true'})">${c.hidden || c.state === 'hidden' ? 'Unhide' : 'Hide comment'}</button>` : ''}
+      <button class="btn btn-secondary btn-sm" onclick="socCmMark(${i},'${c.state === 'done' ? '' : 'done'}')">${c.state === 'done' ? 'Undo done' : 'No reply needed'}</button></div></div>`;
+}
+function socCmSuggHtml(i, s) {
+  return `<div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:4px">${s.source === 'ai' ? 'AI suggestions' : 'Suggestions'} · click one to use it, then edit if needed${s.note ? ` <span style="font-weight:400" title="${esc(s.note)}">(AI unavailable, showing ready-made replies)</span>` : ''}</div>
+    <div style="display:flex;flex-direction:column;gap:6px">${s.replies.map((r, k) => `<button onclick="socCmUse(${i},${k})" style="text-align:left;border:1px solid var(--border);background:var(--surface,#fff);border-radius:8px;padding:8px 10px;font-size:12.5px;cursor:pointer;line-height:1.4"><b style="color:#FF4801">${k + 1}.</b> ${esc(r)}</button>`).join('')}</div>`;
+}
+function socCmChannel(k) { if (socCm.channel === k) return; socCm.channel = k; socCm.data = null; socCm.drafts = {}; socRenderComments(true); }
+function socCmFilter(f) { socCm.filter = f; socRenderComments(); }
+async function socCmSuggest(i, btn) {
+  const x = socCm.idx[i]; if (!x) return;
+  if (btn) { btn.disabled = true; btn.textContent = 'Thinking…'; }
+  try {
+    const r = await socCall({ action: 'suggest_replies', channel: socCm.channel, post_text: x.p.text, comment: x.c.text, user: x.c.user });
+    socCm.sugg[i] = r; const el = $('socCmS' + i); if (el) el.innerHTML = socCmSuggHtml(i, r);
+    if (btn) btn.textContent = 'Suggest again';
+  } catch (e) { toast(e.message, 'error'); if (btn) btn.textContent = 'Suggest replies'; }
+  if (btn) btn.disabled = false;
+}
+async function socCmSuggestAll(btn) {
+  if (socCm.busyAll) return; socCm.busyAll = true; btn.disabled = true;
+  const todo = socCm.idx.map((x, i) => [x, i]).filter(([x, i]) => socCmNeeds(x.c) && !socCm.sugg[i]);
+  for (let n = 0; n < todo.length; n++) {
+    if (!$('socCm' + todo[n][1])) break;                    // left the tab
+    btn.textContent = `Suggesting ${n + 1} of ${todo.length}…`;
+    await socCmSuggest(todo[n][1]);
+    if (socCm.data && socCm.data.ai && n < todo.length - 1) await new Promise(r => setTimeout(r, 4500));   // stay inside the free AI limits
+  }
+  socCm.busyAll = false; btn.disabled = false; btn.textContent = 'Suggestions ready';
+}
+function socCmUse(i, k) {
+  const s = socCm.sugg[i], t = $('socCmT' + i); if (!s || !t) return;
+  t.value = s.replies[k]; socCm.drafts[socCm.idx[i].c.id] = t.value; t.focus();
+}
+async function socCmReply(i, btn) {
+  const x = socCm.idx[i], t = $('socCmT' + i); if (!x || !t) return;
+  const msg = t.value.trim(); if (!msg) return toast('Write a reply first, or pick a suggestion', 'error');
+  const ig = socCm.channel === 'instagram';
+  if (!(await socAsk('Post this reply?', `<div style="font-size:12px;color:var(--muted)">Replying on ${ig ? 'Instagram' : 'LinkedIn'} to ${esc(ig ? '@' + x.c.user : x.c.user)}:</div>
+      <div style="font-size:12.5px;margin:4px 0 10px;padding:8px 10px;border-left:3px solid var(--border);white-space:pre-wrap">${esc(x.c.text)}</div>
+      <div style="font-size:12px;color:var(--muted)">Your reply, posted publicly as ${esc(socCm.data.own || 'QNu Labs')}:</div>
+      <div style="font-size:13.5px;margin-top:4px;padding:10px 12px;background:rgba(255,72,1,.06);border-radius:8px;white-space:pre-wrap">${esc(msg)}</div>`, 'Post reply', ig ? '#C13584' : '#0A66C2'))) return;
+  btn.disabled = true; btn.textContent = 'Posting…';
+  try {
+    const r = await socCall({ action: 'reply', channel: socCm.channel, comment_id: x.c.id, message: msg, post_id: x.p.id, object: x.c.object || x.p.id, link: x.p.link, comment_text: x.c.text });
+    (x.c.replies = x.c.replies || []).push({ id: r.id || '', text: msg, user: socCm.data.own, at: new Date().toISOString(), own: true });
+    x.c.state = 'replied'; x.c.state_by = (typeof SESSION !== 'undefined' && SESSION && SESSION.email) || '';
+    delete socCm.drafts[x.c.id]; delete socCm.sugg[i];
+    toast('Reply posted', 'success'); socRenderComments();
+  } catch (e) { toast('Reply failed: ' + e.message, 'error'); btn.disabled = false; btn.textContent = 'Post reply'; }
+}
+async function socCmHide(i, hide) {
+  const x = socCm.idx[i]; if (!x) return;
+  if (hide && !(await socAsk('Hide this comment?', 'Hidden comments stay visible to the person who wrote them, but nobody else sees them on the post. You can unhide it later.', 'Hide', '#6B7280'))) return;
+  try { await socCall({ action: 'hide_comment', comment_id: x.c.id, hide }); x.c.hidden = hide; x.c.state = hide ? 'hidden' : ''; toast(hide ? 'Comment hidden' : 'Comment visible again', 'success'); socRenderComments(); }
+  catch (e) { toast(e.message, 'error'); }
+}
+async function socCmMark(i, status) {
+  const x = socCm.idx[i]; if (!x) return;
+  try { await socCall({ action: 'mark_comment', channel: socCm.channel, comment_id: x.c.id, status }); x.c.state = status; socRenderComments(); }
+  catch (e) { toast(e.message, 'error'); }
+}
+async function socCmDelete(i, rid) {
+  const x = socCm.idx[i]; if (!x) return;
+  if (!(await socAsk('Delete this reply?', 'The reply will be removed from Instagram.', 'Delete', '#EF4444'))) return;
+  try { const left = (x.c.replies || []).filter(r => r.own && r.id !== rid).length;
+    await socCall({ action: 'delete_reply', comment_id: rid, parent_id: left ? '' : x.c.id, channel: socCm.channel }); x.c.replies = (x.c.replies || []).filter(r => r.id !== rid); if (!x.c.replies.some(r => r.own) && x.c.state === 'replied') x.c.state = ''; toast('Reply deleted', 'success'); socRenderComments(); }
+  catch (e) { toast(e.message, 'error'); }
 }

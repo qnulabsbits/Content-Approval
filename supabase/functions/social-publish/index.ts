@@ -1,4 +1,5 @@
 // social-publish: posts to Instagram for One View's Social Media module (Instagram API with Instagram Login, no Facebook Page needed).
+// Comments: comments {channel}, reply, hide_comment, delete_reply, mark_comment, suggest_replies (Gemini when GEMINI_API_KEY is set, else templates).
 // Actions (Admin / CMO only): status, ig_connect {token}, ig_disconnect, ig_publish {kind: "post"|"story", media_url, media_type: "image"|"video", caption, post_id}
 // The Instagram token is kept in public.social_accounts (no client access) and refreshed automatically after 30 days.
 const SUPA_URL = Deno.env.get("SUPABASE_URL") || "";
@@ -93,6 +94,127 @@ function liText(t: string) {
     ? `{hashtag|\\#|${part.slice(1)}}` : part.replace(/[\\|{}@\[\]()<>#*_~]/g, (c) => "\\" + c)).join("");
 }
 
+// ── Comments: read, reply, hide, and suggested replies ──
+async function commentState(ids: string[]) {
+  const out: Record<string, any> = {}; if (!ids.length) return out;
+  for (let i = 0; i < ids.length; i += 80) {
+    const q = ids.slice(i, i + 80).map((x) => `"${x.replace(/"/g, "")}"`).join(",");
+    const rows = await (await rest(`social_comment_state?comment_id=in.(${encodeURIComponent(q)})&select=*`)).json();
+    if (Array.isArray(rows)) rows.forEach((r: any) => out[r.comment_id] = r);
+  }
+  return out;
+}
+async function setState(row: Record<string, unknown>) {
+  await rest("social_comment_state", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify([{ at: new Date().toISOString(), ...row }]) });
+}
+function permHelp(e: unknown, ch: string) {
+  const m = String((e as Error).message || e);
+  if (ch === "instagram" && /permission|not authorized|\(#10\)|\(#200\)|#3\b|capability/i.test(m))
+    return "Instagram did not allow reading or replying to comments with the current key. Make a new token for the OneView Publisher system user with instagram_manage_comments ticked (see Connections), then press Update token. (" + m + ")";
+  if (ch === "linkedin" && /403|permission|not enough|ACCESS_DENIED/i.test(m))
+    return "LinkedIn did not allow reading comments yet. This works once the Community Management API is approved and LinkedIn is connected. (" + m + ")";
+  return m;
+}
+async function igComments(limit: number) {
+  const a = await account(); if (!a || !a.token) throw new Error("Instagram is not connected yet.");
+  const token = await freshToken(a), uid = String(a.account_id).replace(/^fb\|/, ""), own = String(a.username || "").toLowerCase();
+  const media = (await igGet(`${uid}/media?fields=id,caption,permalink,timestamp,media_type,media_url,thumbnail_url,comments_count,like_count&limit=${limit}`, token)).data || [];
+  const posts = await Promise.all(media.map(async (m: any) => {
+    let comments: any[] = [];
+    if (Number(m.comments_count) > 0) {
+      const d = await igGet(`${m.id}/comments?fields=id,text,username,timestamp,like_count,hidden,replies{id,text,username,timestamp}&limit=50`, token);
+      comments = (d.data || []).map((c: any) => ({ id: c.id, text: c.text || "", user: c.username || "", at: c.timestamp, likes: c.like_count || 0, hidden: !!c.hidden,
+        own: String(c.username || "").toLowerCase() === own,
+        replies: ((c.replies && c.replies.data) || []).map((r: any) => ({ id: r.id, text: r.text || "", user: r.username || "", at: r.timestamp, own: String(r.username || "").toLowerCase() === own })) }));
+    }
+    return { id: m.id, text: m.caption || "", link: m.permalink || "", at: m.timestamp, image: m.media_type === "VIDEO" ? (m.thumbnail_url || "") : (m.media_url || ""),
+      comments_count: m.comments_count || 0, likes: m.like_count || 0, comments };
+  }));
+  return { own: a.username || "", posts };
+}
+async function liComments(limit: number) {
+  const a = await liAccount(); if (!a || !a.token) throw new Error("LinkedIn is not connected yet.");
+  const token = await liToken(a), org = `urn:li:organization:${a.account_id}`;
+  const list = await liJson(await li(`posts?author=${encodeURIComponent(org)}&q=author&count=${limit}&sortBy=LAST_MODIFIED`, token));
+  const who = (actor: string) => actor === org ? (a.username || "Our page") : "LinkedIn member";
+  const conv = (c: any) => ({ id: c.commentUrn || c.$URN || `urn:li:comment:(${c.object},${c.id})`, text: (c.message && c.message.text) || "", user: who(String(c.actor || "")),
+    at: c.created && c.created.time ? new Date(c.created.time).toISOString() : "", likes: (c.likesSummary && c.likesSummary.totalLikes) || 0, own: String(c.actor || "") === org, object: c.object || "" });
+  const posts = await Promise.all((list.elements || []).map(async (p: any) => {
+    const urn = String(p.id || "");
+    let comments: any[] = [];
+    try {
+      const d = await liJson(await li(`socialActions/${encodeURIComponent(urn)}/comments?count=50`, token));
+      comments = await Promise.all((d.elements || []).filter((c: any) => !c.parentComment).map(async (c: any) => {
+        const x: any = conv(c); x.replies = [];
+        try { const r = await liJson(await li(`socialActions/${encodeURIComponent(x.id)}/comments?count=50`, token)); x.replies = (r.elements || []).map(conv); } catch (_) { /* no replies */ }
+        return x;
+      }));
+    } catch (e) { if (/403/.test(String((e as Error).message))) throw e; }
+    return { id: urn, text: String(p.commentary || "").replace(/\{hashtag\|\\#\|([^}]+)\}/g, "#$1").replace(/\\(.)/g, "$1"), link: `https://www.linkedin.com/feed/update/${urn}/`,
+      at: p.publishedAt || p.createdAt ? new Date(p.publishedAt || p.createdAt).toISOString() : "", image: "", comments_count: comments.length, likes: 0, comments };
+  }));
+  return { own: a.username || "", posts };
+}
+
+// Suggested replies: Gemini (free tier, GEMINI_API_KEY secret) when set, otherwise written from templates
+const DEFAULT_GUIDE = "QNu Labs is an Indian quantum-safe security company (quantum key distribution, quantum random number generators, post-quantum cryptography). Voice: warm, confident, professional, never salesy. No emojis. Never quote prices, delivery dates or commitments. For sales, demos or partnerships invite them to send a direct message. For jobs point them to the careers page on our website. For complaints or negative comments stay calm, thank them, and offer to take it to a direct message.";
+function templateReplies(comment: string, user: string, channel: string) {
+  const c = comment.toLowerCase(), at = channel === "instagram" && user ? "@" + user + " " : "";
+  let r: string[];
+  if (/scam|fake|fraud|worst|useless|disappoint|terrible|not working|poor|complain|misleading|waste/.test(c))
+    r = ["We are sorry to hear this and would like to understand more. Could you send us a direct message with the details so we can look into it?",
+      "Thank you for telling us. We take this seriously; please message us directly and our team will get back to you.",
+      "We hear you, and we want to put this right. Please share the details with us in a direct message."];
+  else if (/\bjob|hiring|intern|career|opening|vacanc|resume|\bcv\b|fresher|apply/.test(c))
+    r = ["Thank you for your interest in working with us. Current openings are listed on the careers page of our website.",
+      "Glad to hear you would like to join QNu Labs. Please check the careers page on our website for open roles.",
+      "Thanks for reaching out. Keep an eye on our careers page for openings that match your skills."];
+  else if (/price|pricing|cost|quote|demo|buy|purchase|partner|collaborat|distribut|reseller|contact|interested|more info|details|\bdm\b/.test(c))
+    r = ["Thank you for your interest. Please send us a direct message with your details and our team will connect with you.",
+      "Great to hear from you. Drop us a direct message and the right person from our team will reach out.",
+      "Thanks for asking. Message us directly with a little about your requirement and we will take it forward."];
+  else if (/\?|\bhow\b|\bwhat\b|\bwhen\b|\bwhere\b|\bwhich\b|\bwhy\b|can you|does it|is it/.test(c))
+    r = ["Good question. Send us a direct message and our team will share the details with you.",
+      "Thanks for asking. We will be glad to explain more; please message us directly.",
+      "Happy to help with that. Drop us a direct message and we will get back to you soon."];
+  else if (/congrat|great|awesome|amazing|well done|proud|kudos|good work|impressive|excellent|nice|love|bravo|wow|fantastic|best wishes|all the best|superb|inspiring/.test(c))
+    r = ["Thank you so much for the kind words. It means a lot to the whole team.",
+      "Thank you for the support. We are building quantum-safe security for India and the world, and there is more to come.",
+      "Really appreciate this. Thank you for being part of the journey."];
+  else r = ["Thank you for engaging with our post.", "Thanks for sharing your thoughts with us.", "Appreciate you taking the time to comment. Stay tuned for more from QNu Labs."];
+  return r.map((x) => at + x);
+}
+async function aiReplies(o: { channel: string; post: string; comment: string; user: string; guide: string }) {
+  const key = Deno.env.get("GEMINI_API_KEY"); if (!key) return null;
+  const prompt = [
+    `You write replies to comments on ${o.channel === "linkedin" ? "a LinkedIn company page" : "an Instagram business account"} for QNu Labs.`,
+    `Brand guidelines: ${o.guide}`,
+    "Write exactly 3 different replies to the comment below:",
+    "1. short and warm,",
+    "2. helpful, adding one relevant point from the post,",
+    "3. a clear next step (for example a direct message), only if it fits; otherwise another warm reply.",
+    `Rules: reply in the same language as the comment; ${o.channel === "instagram" ? `start each reply with @${o.user}; keep each under 220 characters` : "keep each under 400 characters; do not use @mentions"}; no emojis, no hashtags; never invent facts, prices, dates or promises; do not argue; if the comment is spam or abusive, write polite neutral replies.`,
+    `POST:\n${o.post.slice(0, 1500)}`,
+    `COMMENT by ${o.user || "a follower"}:\n${o.comment.slice(0, 1000)}`,
+  ].join("\n");
+  const models = [Deno.env.get("GEMINI_MODEL") || "gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.5-flash"];
+  let last = "";
+  for (const m of models) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+      method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.7, responseMimeType: "application/json", responseSchema: { type: "ARRAY", items: { type: "STRING" } } } }),
+    });
+    const d: any = await r.json().catch(() => ({}));
+    if (!r.ok) { last = (d.error && d.error.message) || String(r.status); if (r.status === 404 || r.status === 400) continue; break; }
+    try {
+      const txt = d.candidates[0].content.parts.map((p: any) => p.text || "").join("");
+      const arr = JSON.parse(txt); if (Array.isArray(arr) && arr.length) return { replies: arr.slice(0, 3).map((x: unknown) => String(x).trim()), model: m };
+    } catch (_) { last = "unreadable answer"; }
+  }
+  throw new Error("AI suggestion failed: " + last);
+}
+
 async function log(row: Record<string, unknown>) { await rest("social_post_log", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify([row]) }); }
 
 Deno.serve(async (req) => {
@@ -103,7 +225,8 @@ Deno.serve(async (req) => {
   try {
     if (body.action === "status") {
       const a = await account();
-      return json({ instagram: a && a.token ? { connected: true, username: a.username, account_id: a.account_id, expires_at: a.expires_at } : { connected: false } });
+      const ai = !!Deno.env.get("GEMINI_API_KEY");
+      return json({ instagram: a && a.token ? { connected: true, username: a.username, account_id: a.account_id, expires_at: a.expires_at, ai } : { connected: false, ai } });
     }
     if (body.action === "ig_connect") {
       let token = String(body.token || "").trim(); if (!token) return json({ error: "Paste the Instagram access token." }, 400);
@@ -182,6 +305,68 @@ Deno.serve(async (req) => {
       await log({ post_id: body.post_id || null, channel: "linkedin", status: "posted", by_email: user.email, permalink });
       return json({ ok: true, permalink });
     }
+    if (body.action === "comments") {
+      const ch = body.channel === "linkedin" ? "linkedin" : "instagram", limit = Math.min(Math.max(parseInt(body.limit, 10) || 12, 1), 30);
+      try {
+        const r: any = ch === "linkedin" ? await liComments(limit) : await igComments(limit);
+        const ids: string[] = []; r.posts.forEach((p: any) => p.comments.forEach((c: any) => ids.push(c.id)));
+        const st = await commentState(ids);
+        r.posts.forEach((p: any) => p.comments.forEach((c: any) => { const s = st[c.id]; if (s) { c.state = s.status; c.state_by = s.by_email; c.state_at = s.at; } }));
+        return json({ ok: true, channel: ch, ai: !!Deno.env.get("GEMINI_API_KEY"), ...r });
+      } catch (e) { return json({ error: permHelp(e, ch) }, 500); }
+    }
+    if (body.action === "reply") {
+      const ch = body.channel === "linkedin" ? "linkedin" : "instagram", msg = String(body.message || "").trim(), cid = String(body.comment_id || "");
+      if (!msg || !cid) return json({ error: "Write a reply first." }, 400);
+      try {
+        let rid = "";
+        if (ch === "instagram") {
+          const a = await account(); if (!a || !a.token) return json({ error: "Instagram is not connected yet." }, 400);
+          rid = (await igPost(`${cid}/replies`, { message: msg.slice(0, 2200) }, await freshToken(a))).id || "";
+        } else {
+          const a = await liAccount(); if (!a || !a.token) return json({ error: "LinkedIn is not connected yet." }, 400);
+          const token = await liToken(a), org = `urn:li:organization:${a.account_id}`;
+          const r = await li(`socialActions/${encodeURIComponent(cid)}/comments`, token, { method: "POST",
+            body: JSON.stringify({ actor: org, object: String(body.object || body.post_id || ""), parentComment: cid, message: { text: msg.slice(0, 1250) } }) });
+          const d = await liJson(r); rid = d.commentUrn || d.id || r.headers.get("x-restli-id") || "";
+        }
+        await setState({ comment_id: cid, channel: ch, post_ref: String(body.post_id || ""), status: "replied", reply_text: msg, comment_text: String(body.comment_text || "").slice(0, 2000), by_email: user.email });
+        await log({ channel: ch === "linkedin" ? "li_reply" : "ig_reply", status: "posted", by_email: user.email, permalink: String(body.link || ""), message: ("Reply: " + msg).slice(0, 500) });
+        return json({ ok: true, id: rid });
+      } catch (e) {
+        await log({ channel: ch === "linkedin" ? "li_reply" : "ig_reply", status: "failed", by_email: user.email, permalink: String(body.link || ""), message: String((e as Error).message || e).slice(0, 500) });
+        return json({ error: permHelp(e, ch) }, 500);
+      }
+    }
+    if (body.action === "hide_comment") {
+      const a = await account(); if (!a || !a.token) return json({ error: "Instagram is not connected yet." }, 400);
+      try { await igPost(String(body.comment_id), { hide: body.hide === false ? "false" : "true" }, await freshToken(a)); }
+      catch (e) { return json({ error: permHelp(e, "instagram") }, 500); }
+      await setState({ comment_id: String(body.comment_id), channel: "instagram", status: body.hide === false ? "" : "hidden", by_email: user.email });
+      return json({ ok: true });
+    }
+    if (body.action === "delete_reply") {
+      const a = await account(); if (!a || !a.token) return json({ error: "Instagram is not connected yet." }, 400);
+      const r = await fetch(`${IG}/${encodeURIComponent(String(body.comment_id))}?access_token=${encodeURIComponent(await freshToken(a))}`, { method: "DELETE" });
+      const d: any = await r.json().catch(() => ({})); if (!r.ok || d.error) return json({ error: permHelp(new Error((d.error && d.error.message) || String(r.status)), "instagram") }, 500);
+      await log({ channel: "ig_reply", status: "deleted", by_email: user.email, message: "Reply deleted" });
+      if (body.parent_id) await setState({ comment_id: String(body.parent_id), channel: "instagram", status: "", by_email: user.email });
+      return json({ ok: true });
+    }
+    if (body.action === "mark_comment") {
+      await setState({ comment_id: String(body.comment_id), channel: body.channel === "linkedin" ? "linkedin" : "instagram", status: body.status === "done" ? "done" : "", by_email: user.email });
+      return json({ ok: true });
+    }
+    if (body.action === "suggest_replies") {
+      const ch = body.channel === "linkedin" ? "linkedin" : "instagram";
+      const o = { channel: ch, post: String(body.post_text || ""), comment: String(body.comment || ""), user: String(body.user || "").replace(/^@/, ""), guide: "" };
+      const g = await (await rest("social_settings?key=eq.reply_guidelines&select=value")).json();
+      o.guide = (Array.isArray(g) && g[0] && String(g[0].value || "").trim()) || DEFAULT_GUIDE;
+      try { const ai = await aiReplies(o); if (ai) return json({ ok: true, source: "ai", model: ai.model, replies: ai.replies }); }
+      catch (e) { return json({ ok: true, source: "template", note: String((e as Error).message || e).slice(0, 200), replies: templateReplies(o.comment, o.user, ch) }); }
+      return json({ ok: true, source: "template", replies: templateReplies(o.comment, o.user, ch) });
+    }
+    if (body.action === "guide_default") return json({ ok: true, guide: DEFAULT_GUIDE });
     if (body.action === "ig_disconnect") { await rest("social_accounts?channel=eq.instagram", { method: "DELETE" }); return json({ ok: true }); }
     if (body.action === "ig_publish") {
       const a = await account(); if (!a || !a.token) return json({ error: "Instagram is not connected yet." }, 400);
