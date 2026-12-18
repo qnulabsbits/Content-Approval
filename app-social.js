@@ -630,7 +630,9 @@ async function socRenderMessages(reload) {
         <span style="margin-left:auto;font-size:10.5px;color:var(--muted);white-space:nowrap">${socAgo(t.updated)}</span></div>
         <div style="font-size:12px;color:${t.awaiting ? 'var(--text)' : 'var(--muted)'};font-weight:${t.awaiting ? 600 : 400};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${last.mine ? 'You: ' : ''}${esc(last.text || (last.attachments && last.attachments.length ? 'Sent an attachment' : ''))}</div></div>
       ${t.awaiting ? '<span style="width:8px;height:8px;border-radius:50%;background:#C13584;flex:none"></span>' : ''}</div>`;
-  }).join('') || `<div style="padding:24px;text-align:center;font-size:13px;color:var(--muted)">${socDm.filter === 'requests' ? 'No message requests.' : socDm.filter === 'awaiting' ? 'Nothing waiting for a reply.' : 'No conversations yet.'}</div>`;
+  }).join('') || `<div style="padding:24px;text-align:center;font-size:13px;color:var(--muted)">${socDm.filter === 'requests' ? 'No message requests.' : socDm.filter === 'awaiting' ? 'Nothing waiting for a reply.' : 'No conversations yet.'}
+    ${!th.length && d.diag ? `<div style="margin-top:10px;font-size:10.5px;text-align:left;background:var(--surface-2,#f4f5f7);border-radius:6px;padding:8px">Check: ${d.diag.map(esc).join('<br>')}</div>` : ''}
+    ${d.threads.some(t => t.error) ? `<div style="margin-top:8px;font-size:10.5px;color:#c0392b;text-align:left">${esc(d.threads.find(t => t.error).error)}</div>` : ''}</div>`;
   const t = th.find(x => x.id === socDm.sel);
   b.innerHTML = `<div class="card card-pad" style="margin-bottom:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       ${f('all', 'All')}${f('requests', 'Message requests')}${f('awaiting', 'Awaiting reply')}<span style="flex:1"></span>

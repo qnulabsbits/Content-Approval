@@ -276,10 +276,20 @@ async function pool<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>) {
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]); } }));
   return out;
 }
+// Tries each form of the conversations call and keeps the first that returns anything; diag says what each one gave.
 async function dmConversations(x: DM, n: number) {
-  if (!x.fb) return ((await dmCall(x, `me/conversations?platform=instagram&limit=${n}`)).data || []) as any[];
-  try { return ((await dmCall(x, `${x.igId}/conversations?limit=${n}`)).data || []) as any[]; }
-  catch (e) { try { return ((await dmCall(x, `${x.igId}/conversations?platform=instagram&limit=${n}`)).data || []) as any[]; } catch (_) { throw e; } }
+  const tries = x.fb ? [`${x.igId}/conversations?platform=instagram&limit=${n}`, `${x.igId}/conversations?limit=${n}`, `${x.igId}/conversations?platform=instagram&folder=pending&limit=${n}`]
+    : [`me/conversations?platform=instagram&limit=${n}`, `me/conversations?limit=${n}`];
+  const diag: string[] = []; let firstErr: unknown = null, anyOk = false, seen: Record<string, any> = {};
+  for (const t of tries) {
+    try {
+      const d = await dmCall(x, t); const rows = (d.data || []) as any[]; anyOk = true;
+      diag.push(`${t.split("?")[1].replace(/&?limit=\d+/, "") || "default"}: ${rows.length}`);
+      rows.forEach((r) => { if (r && r.id && !seen[r.id]) seen[r.id] = r; });
+    } catch (e) { firstErr = firstErr || e; diag.push(`${t.split("?")[1].replace(/&?limit=\d+/, "") || "default"}: ${String((e as Error).message || e).slice(0, 160)}`); }
+  }
+  if (!anyOk && firstErr) throw firstErr;
+  return { list: Object.values(seen) as any[], diag };
 }
 const MSG_FIELDS = "id,created_time,from,to,message,attachments";
 async function dmMessages(x: DM, convId: string) {
@@ -438,10 +448,10 @@ Deno.serve(async (req) => {
     if (body.action === "dm_list") {
       const x = await dmAccount(); if (!x) return json({ error: "Instagram is not connected yet." }, 400);
       const n = Math.min(Math.max(parseInt(body.limit, 10) || 20, 1), 40);
-      const list = await dmConversations(x, n);
+      const { list, diag } = await dmConversations(x, n);
       const threads = await pool(list, 3, async (c: any) => { try { return await dmThread(x, c); } catch (e) { return { id: c.id, updated: c.updated_time, error: String((e as Error).message || e), messages: [] }; } });
       threads.sort((a: any, b: any) => String(b.updated).localeCompare(String(a.updated)));
-      return json({ ok: true, own: x.a.username || "", ai: !!Deno.env.get("GEMINI_API_KEY"), threads });
+      return json({ ok: true, own: x.a.username || "", ai: !!Deno.env.get("GEMINI_API_KEY"), threads, diag: [`via ${x.fb ? "business token" : "Instagram-login token"} (${x.base.replace("https://", "")})`, ...diag] });
     }
     if (body.action === "dm_thread") {
       const x = await dmAccount(); if (!x) return json({ error: "Instagram is not connected yet." }, 400);
