@@ -347,6 +347,8 @@ async function hrSyncFromWebflow(manual) {
   _hrSyncBusy = true; hrSyncUI('Syncing with Webflow…');
   let changed = 0, added = 0, failed = 0, unlinked = 0;
   try {
+    // start from the latest rows in the database, not from when this page was opened (another person may have synced since)
+    if (!hrActive) { try { hrPosts = await sbFetch('hr_posts?order=created_at.desc&select=*') || hrPosts; } catch (_) {} }
     const r = await fetch(WEBFLOW_EDGE, {
       method:'POST',
       headers:{'Content-Type':'application/json',Authorization:'Bearer '+SUPA_KEY,apikey:SUPA_KEY},
@@ -691,7 +693,13 @@ function closeHRFS() {
 }
 
 // ── Save edits ────────────────────────────────────────────────────
+let _hrSaving = false;
 async function hrSaveEdits(quiet) {
+  if (_hrSaving) return false;                      // a second click while the first save is still running
+  _hrSaving = true;
+  try { return await hrSaveEditsInner(quiet); } finally { _hrSaving = false; }
+}
+async function hrSaveEditsInner(quiet) {
   const get=(id)=>$(id)?.value?.trim()||'';
   const getRich=(id)=>$(id)?.innerHTML||'';
   const title = get('hrfs_title');
@@ -748,7 +756,13 @@ async function hrSaveEdits(quiet) {
 }
 
 // ── Post to Webflow ───────────────────────────────────────────────
+let _hrPosting = false;
 async function hrPost() {
+  if (_hrPosting) return;                            // ignore double clicks: they created duplicate jobs before
+  _hrPosting = true;
+  try { await hrPostInner(); } finally { _hrPosting = false; }
+}
+async function hrPostInner() {
   // hrActive is null for a brand-new job; hrSaveEdits creates the row and sets hrActive
   const ok = await hrSaveEdits(true);
   if (!ok) return;
