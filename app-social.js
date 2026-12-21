@@ -32,12 +32,12 @@ async function loadSocial() {
         <button class="btn btn-sm ${socTab === 'compose' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('compose')">Compose</button>
         <button class="btn btn-sm ${socTab === 'posts' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('posts')">Posts and activity log</button>
         ${socCanPublish() ? `<button class="btn btn-sm ${socTab === 'comments' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('comments')">Comments</button>` : ''}
-        ${socCanPublish() ? `<button class="btn btn-sm ${socTab === 'messages' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('messages')">Messages</button>` : ''}
+        ${socCanPublish() && SOC_SHOW_MESSAGES ? `<button class="btn btn-sm ${socTab === 'messages' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('messages')">Messages</button>` : ''}
         ${socCanPublish() ? `<button class="btn btn-sm ${socTab === 'setup' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('setup')">Connections</button>` : ''}
       </div></div><div id="socBody"><div class="loading-row"><span class="spinner"></span> Loading…</div></div>`;
   try { (await sbFetch('social_settings?select=*') || []).forEach(r => socSettings[r.key] = r.value); } catch (e) { $('socBody').innerHTML = `<div class="card card-pad" style="color:#c0392b">The Social Media tables are not set up yet (${esc(e.message)}).</div>`; return; }
   if (socCanPublish() && socIg === null) { try { socIg = (await socCall({ action: 'status' })).instagram; } catch (_) { socIg = { connected: false, error: true }; } }
-  if (socCanPublish() && socDmSt === null && socTab === 'setup') { try { socDmSt = await socCall({ action: 'dm_status' }); } catch (_) { socDmSt = { connected: false }; } }
+  if (SOC_SHOW_MESSAGES && socCanPublish() && socDmSt === null && socTab === 'setup') { try { socDmSt = await socCall({ action: 'dm_status' }); } catch (_) { socDmSt = { connected: false }; } }
   if (socCanPublish() && socLi === null) { try { socLi = await socCall({ action: 'li_status' }); } catch (_) { socLi = { connected: false, error: true }; } }
   socRender();
 }
@@ -45,7 +45,7 @@ function socShowTab(t) { socTab = t; loadSocial(); }
 function socRender() {
   if (socTab === 'posts') return socRenderPosts();
   if (socTab === 'comments' && socCanPublish()) return socRenderComments();
-  if (socTab === 'messages' && socCanPublish()) return socRenderMessages();
+  if (socTab === 'messages' && socCanPublish() && SOC_SHOW_MESSAGES) return socRenderMessages();
   if (socTab === 'setup') return socRenderSetup();
   socRenderCompose();
 }
@@ -404,7 +404,7 @@ function socRenderSetup() {
       <label class="field-label" style="margin-top:8px">Instagram account ID (needed for a business system-user token)</label><input id="socIgId" class="field-input" placeholder="e.g. 17841400000000000 (Business Settings → Accounts → Instagram accounts)">
       <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-primary btn-sm" onclick="socIgConnect(this)">Connect</button><span id="socIgMsg" style="font-size:12px"></span></div>
       <div style="font-size:11px;color:var(--muted);margin-top:6px">The token is sent straight to the server and stored where only the server can read it. Never paste it in chat or email.</div>`}
-    ${socDmSetupHtml()}
+    ${SOC_SHOW_MESSAGES ? socDmSetupHtml() : ''}
   </div>
   <div class="card card-pad" style="max-width:780px">
     <div style="font-weight:800;font-size:15px;color:#0A66C2">LinkedIn company page</div>
@@ -422,7 +422,7 @@ function socRenderSetup() {
   <div class="card card-pad" style="max-width:780px;margin-top:16px">
     <div style="font-weight:800;font-size:15px">Comment replies</div>
     <div style="font-size:13px;margin:6px 0">Suggested replies: <b>${socIg && socIg.ai ? 'written by AI (Gemini, free tier)' : 'ready-made answers'}</b>. ${socIg && socIg.ai ? '' : 'For replies written for each comment, create a free key at aistudio.google.com → Get API key, and add it in Supabase → Edge Functions → Secrets as <b>GEMINI_API_KEY</b>. On the free tier Google may use the text sent (public comments and our post) to improve its products.'}</div>
-    <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:8px 0 10px;cursor:pointer"><input type="checkbox" ${socSettings.ai_for_messages === 'on' ? 'checked' : ''} onchange="socSaveSetting('ai_for_messages', this.checked ? 'on' : '')" style="margin-top:3px"><span>Also use AI for <b>direct message</b> suggestions. Off by default: messages are private, and on Gemini's free tier Google may keep and use the text sent. When off, messages get ready-made suggestions.</span></label>
+    ${SOC_SHOW_MESSAGES ? `<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:8px 0 10px;cursor:pointer"><input type="checkbox" ${socSettings.ai_for_messages === 'on' ? 'checked' : ''} onchange="socSaveSetting('ai_for_messages', this.checked ? 'on' : '')" style="margin-top:3px"><span>Also use AI for <b>direct message</b> suggestions. Off by default: messages are private, and on Gemini's free tier Google may keep and use the text sent. When off, messages get ready-made suggestions.</span></label>` : ''}
     <label class="field-label">Reply guidelines (tone, what to say and avoid, where to send people)</label>
     <textarea id="socGuide" class="field-input" rows="5" placeholder="Leave empty to use the built-in QNu Labs guidelines">${esc(socSettings.reply_guidelines || '')}</textarea>
     <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-secondary btn-sm" onclick="socSaveSetting('reply_guidelines', $('socGuide').value)">Save guidelines</button>
@@ -595,6 +595,8 @@ async function socCmDelete(i, rid) {
 }
 
 /* ── Instagram direct messages: inbox, message requests, replies with suggestions ── */
+// Messages are hidden until Meta grants Advanced Access for instagram_manage_messages (App Review); set to true then.
+const SOC_SHOW_MESSAGES = false;
 let socDm = { data: null, filter: 'all', sel: null, sugg: {}, drafts: {}, err: '' }, socDmSt = null;
 function socDmBytes(t) { return new TextEncoder().encode(t || '').length; }
 function socDmLeft(th) {
