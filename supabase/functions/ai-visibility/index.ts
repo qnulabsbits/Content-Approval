@@ -111,6 +111,8 @@ async function collect() {
       try {
         const p = await bd(`/datasets/v3/progress/${job.snapshot}`);
         const st = String((p && p.status) || "");
+        job.bd = st; job.checked = new Date().toISOString(); job.lastError = ""; changed = true;
+        if (p && (p.records != null || p.errors != null)) job.progress = { records: p.records ?? null, errors: p.errors ?? null };
         if (st === "failed" || st === "canceled") { job.status = "failed"; job.error = String(p.error_message || st); changed = true; continue; }
         if (st !== "ready") { if (Date.now() - new Date(job.at || run.started_at).getTime() > 6 * 3600e3) { job.status = "failed"; job.error = "Timed out after 6 hours"; changed = true; } continue; }
         job.progress = { records: p.records ?? null, errors: p.errors ?? null };
@@ -170,7 +172,8 @@ Deno.serve(async (req) => {
       }
       const running = await rj("ai_vis_runs?status=eq.running&select=id,started_at,jobs&limit=1");
       return json({ ok: true, configured: !!Deno.env.get("BRIGHTDATA_API_KEY"), account, canRun: admin, settings: s, estimate: estimate(s),
-        running: running && running[0] ? { id: running[0].id, started_at: running[0].started_at, jobs: (running[0].jobs || []).map((j: any) => ({ engine: j.engine, status: j.status, count: j.count || 0, error: j.error || j.lastError || "", note: j.note || "" })) } : null });
+        running: running && running[0] ? { id: running[0].id, started_at: running[0].started_at, jobs: (running[0].jobs || []).map((j: any) => ({ engine: j.engine, status: j.status, count: j.count || 0, error: j.error || "", lastError: j.lastError || "", note: j.note || "",
+          bd: j.bd || "", checked: j.checked || "", at: j.at || running[0].started_at, inputs: (j.inputs || []).length, progress: j.progress || null })) } : null });
     }
     if (action === "collect") return json({ ok: true, ...(await collect()) });
     if (!admin) return json({ error: "Only Admin or CMO can change or run the AI mentions check." }, 403);
