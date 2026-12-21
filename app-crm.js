@@ -221,7 +221,7 @@ function crmRefresh(k) {
         return `<td style="white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis" title="${d}">${d}</td>`;
       }).join('')}</tr>`).join('')
     : `<tr><td colspan="${t.fields.length}" style="text-align:center;padding:32px;color:var(--muted)">No ${t.noun} match the current filters</td></tr>`;
-  $(id('count')).textContent = `${f.length.toLocaleString('en-IN')} of ${t.rows.length.toLocaleString('en-IN')} ${t.noun}`;
+  $(id('count')).innerHTML = `${f.length.toLocaleString('en-IN')} of ${t.rows.length.toLocaleString('en-IN')} ${t.noun}${k === 'conv' ? crmConvHiddenNote() : ''}`;
   $(id('pg')).textContent = `Page ${t.page} of ${pages}`;
   $(id('prev')).disabled = t.page <= 1;
   $(id('next')).disabled = t.page >= pages;
@@ -316,7 +316,66 @@ function crmBuildConvRows() {
     Lead_Created: '', Converted_On: d.Created_Time || '', Deal_Name: d.Deal_Name || '', Stage: d.Stage || '', Amount_In_Crores: d.Amount_In_Crores ?? '',
     Deal_Owner: d.Owner?.name || '', Lead_Conversion_Time: d.Lead_Conversion_Time }));
   rows.sort((a, b) => String(b.Converted_On).localeCompare(String(a.Converted_On)));
-  return rows;
+  return crmConvClean(rows);
+}
+
+/* Converted tab only, and only in One View (nothing changes in Zoho):
+   - leave out our own entries: an @qnulabs.com e-mail, or a person whose name has "test" in it
+   - show each person once: rows with the same e-mail, or the same name at the same company, are one person.
+     The row kept is the one linked to a deal (and with a value set in One View), then the most recent move to deal. */
+const CRM_CONV_INTERNAL_RE = /@(?:[a-z0-9-]+\.)*qnulabs\.com\s*$/i, CRM_CONV_TEST_RE = /(^|[^a-z])test/i;
+function crmConvWhy(r) {
+  const mails = [r.Email, r._lead?.Email, r._lead?.Secondary_Email, r._deal?.Email].filter(Boolean).map(String);
+  if (mails.some(m => CRM_CONV_INTERNAL_RE.test(m.trim()))) return 'QNu Labs e-mail';
+  const names = [r.Lead_Name, r._lead?.First_Name, r._lead?.Last_Name, r._noLead ? r._deal?.Contact_Name?.name : ''].filter(Boolean).map(String);
+  if (names.some(n => CRM_CONV_TEST_RE.test(n))) return 'Test name';
+  return '';
+}
+function crmConvClean(rows) {
+  const norm = v => String(v || '').toLowerCase().replace(/[^a-z0-9@.]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const internal = [], dups = [], kept = [], seen = new Map();
+  rows.forEach(r => { const why = crmConvWhy(r); if (why) internal.push({ r, why }); });
+  const out = new Set(internal.map(x => x.r));
+  const score = r => (r._deal ? 4 : 0) + (r._lead ? 2 : 0) + ((typeof crmPipeOv !== 'undefined' && crmPipeOv[r.id]) ? 1 : 0);
+  rows.filter(r => !out.has(r))
+    .sort((a, b) => score(b) - score(a) || String(b.Converted_On).localeCompare(String(a.Converted_On)))
+    .forEach(r => {
+      const keys = [];
+      const mail = norm(r.Email); if (mail.includes('@')) keys.push('e:' + mail);
+      const nm = norm(r.Lead_Name), co = norm(r.Company);
+      if (nm.length > 2 && co) keys.push('n:' + nm + '|' + co);
+      const hit = keys.map(k => seen.get(k)).find(Boolean);
+      if (hit) { dups.push({ r, same: hit }); return; }
+      keys.forEach(k => seen.set(k, r)); kept.push(r);
+    });
+  kept.sort((a, b) => String(b.Converted_On).localeCompare(String(a.Converted_On)));
+  CRM_T.conv.hidden = { internal, dups };
+  return kept;
+}
+function crmConvHiddenNote() {
+  const h = CRM_T.conv.hidden; if (!h || !(h.internal.length + h.dups.length)) return '';
+  const parts = [];
+  if (h.dups.length) parts.push(`${h.dups.length} duplicate${h.dups.length === 1 ? '' : 's'}`);
+  if (h.internal.length) parts.push(`${h.internal.length} QNu Labs / test entr${h.internal.length === 1 ? 'y' : 'ies'}`);
+  return ` · ${parts.join(' and ')} not shown <a href="#" onclick="crmConvHiddenOpen();return false" style="color:var(--accent,#FF4801)">see list</a>`;
+}
+function crmConvHiddenOpen() {
+  const h = CRM_T.conv.hidden || { internal: [], dups: [] };
+  const dt = v => v ? formatDateTime(v) : '-';
+  const row = (r, extra) => `<tr><td>${esc(r.Lead_Name || '-')}</td><td>${esc(r.Company || '-')}</td><td>${esc(r.Email || '-')}</td><td>${esc(r.Deal_Name || '-')}</td><td style="white-space:nowrap">${dt(r.Converted_On)}</td><td>${extra}</td></tr>`;
+  const head = '<tr><th>Lead / Contact</th><th>Company</th><th>Email</th><th>Deal</th><th>Moved to deal on</th><th>Why not shown</th></tr>';
+  const ov = document.createElement('div'); ov.id = 'crmConvHidden';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:flex-start;justify-content:center;padding:50px 16px;overflow:auto';
+  ov.onclick = e => { if (e.target === ov) ov.remove(); };
+  ov.innerHTML = `<div style="background:var(--surface);border-radius:12px;max-width:1000px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,.25)">
+    <div style="padding:16px 22px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px"><div><div style="font-weight:800;font-size:16px">Not shown in Converted</div><div style="font-size:12px;color:var(--muted)">Hidden in One View only. Nothing is changed or deleted in Zoho CRM.</div></div><button class="btn btn-secondary btn-xs" onclick="document.getElementById('crmConvHidden').remove()">✕</button></div>
+    <div style="padding:16px 22px;font-size:12px">
+      ${h.dups.length ? `<div style="font-weight:800;font-size:13px;margin-bottom:4px">Duplicates (${h.dups.length})</div><div style="color:var(--muted);margin-bottom:8px">Same e-mail, or same name at the same company, as a row that is shown. The row shown is the one linked to a deal, then the latest.</div>
+        <div style="overflow-x:auto;margin-bottom:18px"><table>${head}${h.dups.map(({ r, same }) => row(r, `Same person as the row for ${esc(same.Lead_Name || same.Email || '-')}${same.Deal_Name ? ' (' + esc(same.Deal_Name) + ')' : ''}`)).join('')}</table></div>` : ''}
+      ${h.internal.length ? `<div style="font-weight:800;font-size:13px;margin-bottom:4px">QNu Labs and test entries (${h.internal.length})</div><div style="color:var(--muted);margin-bottom:8px">An @qnulabs.com e-mail, or "test" in the person's name.</div>
+        <div style="overflow-x:auto"><table>${head}${h.internal.map(({ r, why }) => row(r, why)).join('')}</table></div>` : ''}
+    </div></div>`;
+  document.body.appendChild(ov);
 }
 
 /* ═══ Pipeline value (Converted tab): segment guess, editable approximate values, totals ═══
