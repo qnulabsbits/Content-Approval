@@ -12,6 +12,12 @@
 //   YT_API_KEY, YT_CHANNEL_ID  (YouTube Data API key + channel id UC...: subscribers, total views, recent videos)
 //   YT_REFRESH_TOKEN (optional, plus the GOOGLE_OAUTH_CLIENT_ID/SECRET above): daily views, watch time, likes, comments from YouTube Analytics
 //   X_ACCESS_TOKEN, X_USER_ID
+//   PSI_API_KEY (optional): Google PageSpeed Insights key for the speed part of the SEO site check (works without, with a lower daily quota)
+//   SEO_SITE_URL (optional): website for the SEO site check, default https://www.qnulabs.com
+//
+// Also: { action: "seo_report", from, to }  and  { action: "seo_audit", max? }  for any signed-in user (SEO & AI search tab).
+
+import { seoReport, seoAudit } from "./seo.ts";
 
 const SUPA_URL = Deno.env.get("SUPABASE_URL") || "";
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -52,6 +58,11 @@ async function isAdmin(token) {
 async function isUser(token) {
   if (!token) return false;
   try { const r = await fetch(`${SUPA_URL}/auth/v1/user`, { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${token}` } }); if (!r.ok) return false; const u = await r.json(); return !!(u && u.id); } catch (_) { return false; }
+}
+
+async function userId(token) {
+  if (!token) return "";
+  try { const r = await fetch(`${SUPA_URL}/auth/v1/user`, { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${token}` } }); if (!r.ok) return ""; const u = await r.json(); return (u && u.id) || ""; } catch (_) { return ""; }
 }
 
 // ── helpers ──
@@ -601,6 +612,31 @@ Deno.serve(async (req) => {
       if (body.source === "youtube") return json({ ok: true, ...(await reportYouTube(from, to)) });
       return json({ error: "Live reports are available for GA4, Search Console and YouTube." }, 400);
     } catch (e) { return json({ error: String((e && e.message) || e) }, 500); }
+  }
+  if (body.action === "seo_report" || body.action === "seo_audit") {  // read-only: SEO & AI search tab
+    const uid = service ? "" : await userId(token);
+    if (!service && !uid) return json({ error: "Unauthorized" }, 401);
+    try {
+      const site = Deno.env.get("GSC_SITE_URL");
+      if (body.action === "seo_report") {
+        const from = String(body.from || ""), to = String(body.to || "");
+        if (!okDate(from) || !okDate(to) || from > to) return json({ error: "Pick a valid date range." }, 400);
+        if (!site) return json({ error: "Search Console is not set up (GSC_SITE_URL)." }, 400);
+        const gt = await gscToken(), prop = Deno.env.get("GA4_PROPERTY_ID");
+        const at = prop ? await googleToken() : "";
+        return json({ ok: true, ...(await seoReport((b) => gscQuery(gt, site, b), prop ? (b) => ga4Report(at, prop, b) : null, from, to)) });
+      }
+      const web = (Deno.env.get("SEO_SITE_URL") || "https://www.qnulabs.com").replace(/\/$/, "");
+      const topPages = async () => {
+        if (!site) return [];
+        const rows = await gscQuery(await gscToken(), site, { startDate: ymd(daysAgo(30)), endDate: ymd(daysAgo(2)), dimensions: ["page"], rowLimit: 200 });
+        return rows.sort((a, b) => b.impressions - a.impressions).map((r) => r.keys[0]);
+      };
+      const result = await seoAudit({ site: web, max: parseInt(body.max, 10) || 25, topPages, psiKey: Deno.env.get("PSI_API_KEY") || "" });
+      const sr = await rest("seo_audits", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify([{ site: web, score: result.score, data: result, run_by: uid || null }]) });
+      const saved = sr.ok ? (await sr.json())[0] : null;
+      return json({ ok: true, id: saved ? saved.id : null, saved: !!saved, ...result });
+    } catch (e) { return json({ error: String((e && e.message) || e).replace(/^NOT_CONFIGURED: /, "") }, 500); }
   }
   if (!service && !(await isAdmin(token))) return json({ error: "Unauthorized" }, 401);
   // ── Connect YouTube (Admin / CMO) ──

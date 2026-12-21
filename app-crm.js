@@ -1373,7 +1373,7 @@ function anxBuild() {
   const card = pane.closest('.card'); if (!card || $('anxTabs')) return;
   const tabs = document.createElement('div');
   tabs.id = 'anxTabs'; tabs.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px';
-  tabs.innerHTML = [['wp', 'Whitepapers'], ['ga4', 'Website (GA4)'], ['gsc', 'Search (GSC)'], ['linkedin', 'LinkedIn'], ['instagram', 'Instagram'], ['x', 'X'], ['youtube', 'YouTube'], ['brevo', 'Email (Brevo)']]
+  tabs.innerHTML = [['wp', 'Whitepapers'], ['ga4', 'Website (GA4)'], ['gsc', 'Search (GSC)'], ['seo', 'SEO & AI search'], ['linkedin', 'LinkedIn'], ['instagram', 'Instagram'], ['x', 'X'], ['youtube', 'YouTube'], ['brevo', 'Email (Brevo)']]
     .map(([k, l]) => `<button class="btn btn-secondary btn-sm" data-anx="${k}" onclick="anxTab('${k}')">${l}</button>`).join('');
   card.parentNode.insertBefore(tabs, card);
   const box = document.createElement('div'); box.id = 'anxPane'; box.style.display = 'none';
@@ -1391,7 +1391,7 @@ function anxTab(k) {
   const pane = $('crmAnalyticsPane'), card = pane && pane.closest('.card'), box = $('anxPane');
   if (k === 'wp') { if (card) card.style.display = ''; if (box) box.style.display = 'none'; return; }
   if (card) card.style.display = 'none';
-  if (box) { box.style.display = ''; anxLoad(k); }
+  if (box) { box.style.display = ''; if (k === 'seo') { if (typeof seoLoad === 'function') seoLoad(); } else anxLoad(k); }
 }
 
 async function anxLoad(src) {

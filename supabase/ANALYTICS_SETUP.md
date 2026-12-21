@@ -39,3 +39,10 @@ Sync reads sent campaigns (sent, delivered, opens, clicks, unsubscribes, bounces
 3. Secrets: `X_ACCESS_TOKEN`, `X_USER_ID`.
 
 The daily sync runs at 06:30 IST (`analytics_cron.sql`). Numbers are read-only copies in One View; nothing is written back to any platform.
+
+## 7. SEO & AI search (Analytics → SEO & AI search)
+Uses the same Google secrets as GA4 and Search Console; nothing new is required.
+- **AI search**: Google AI Overviews / AI Mode impressions, clicks, countries and pages (Search Console API `scope: generativeAi`, data from 18 May 2026) and GA4 visits from AI assistants (ChatGPT, Gemini, Perplexity, Claude, Copilot…).
+- **Google search**: clicks, impressions, CTR, position, brand vs non-brand, ranking spread, search terms that improved / declined / are new, pages, countries, devices.
+- **Website check**: reads qnulabs.com (robots.txt, sitemap, llms.txt, AI crawler access, titles, descriptions, H1, canonical, schema, alt text, content) and mobile speed from PageSpeed Insights. Optional secret `PSI_API_KEY` (a free Google API key with "PageSpeed Insights API" enabled) makes the speed part reliable. Optional `SEO_SITE_URL` (default https://www.qnulabs.com).
+- **Reports**: monthly slide reports saved in `seo_reports`; screenshots go to the public `seo-reports` bucket. Open a report and press "Save as PDF / Print" (Chrome: Destination → Save as PDF, Background graphics on).
