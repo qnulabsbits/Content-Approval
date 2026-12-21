@@ -89,6 +89,18 @@ Deno.serve(async (req) => {
     if (a === "campaigns") {
       const lim = Math.min(Math.max(parseInt(body.limit, 10) || 50, 1), 100), off = Math.max(parseInt(body.offset, 10) || 0, 0);
       const st = ["draft", "sent", "queued", "suspended", "inProcess", "archive"].includes(body.status) ? `&status=${body.status}` : "";
+      const iso = (v: unknown) => { const t = new Date(String(v || "")); return isNaN(t.getTime()) ? "" : t.toISOString(); };
+      const sd = iso(body.startDate), ed = iso(body.endDate);
+      if (sd && ed) {
+        // sent between two dates (Brevo filters on the sent date): fetch them all so the totals are complete
+        const out: any[] = [];
+        for (let o = 0; o < 2000; o += 100) {
+          const d = await bv(`emailCampaigns?type=classic&status=sent&statistics=globalStats&limit=100&offset=${o}&sort=desc&excludeHtmlContent=true&startDate=${encodeURIComponent(sd)}&endDate=${encodeURIComponent(ed)}`);
+          (d.campaigns || []).forEach((c: any) => out.push(c));
+          if (!d.campaigns || d.campaigns.length < 100) break;
+        }
+        return json({ ok: true, count: out.length, campaigns: out.map(lite), ranged: true });
+      }
       const d = await bv(`emailCampaigns?type=classic&statistics=globalStats&limit=${lim}&offset=${off}&sort=desc&excludeHtmlContent=true${st}`);
       return json({ ok: true, count: d.count || 0, campaigns: (d.campaigns || []).map(lite) });
     }

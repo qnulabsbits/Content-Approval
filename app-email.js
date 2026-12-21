@@ -3,6 +3,7 @@
    Talks only to the brevo Edge Function; the Brevo key never reaches the browser.
 ═══════════════════════════════════════════════════════════════ */
 const EML_FN = SUPA_URL + '/functions/v1/brevo';
+let emlFrom = '', emlTo = '', emlPre = 'all';   // date filter (sent date), '' = all time
 let emlTab = 'campaigns', emlOv = null, emlCamps = [], emlCount = 0, emlFilter = 'all', emlQ = '', emlListOpen = null, emlTemplates = null;
 let emlDraft = null, emlHtmlMode = false, emlPrevTimer = null, emlPrevMobile = false, emlTested = {};
 const EML_ADDR = 'QuNu Labs Private Limited · Centenary Building, East Wing, 2nd Floor, No. 28, M.G. Road, Bengaluru 560025, India';
@@ -58,18 +59,29 @@ async function emlRenderCampaigns(reload, more) {
   if (reload) { b.innerHTML = '<div class="loading-row"><span class="spinner"></span> Loading campaigns…</div>'; emlCamps = []; }
   try {
     if (reload || more) {
-      const r = await emlCall({ action: 'campaigns', status: emlFilter === 'all' ? '' : emlFilter, limit: 50, offset: emlCamps.length });
+      const ranged = emlFrom && emlTo && (emlFilter === 'all' || emlFilter === 'sent');
+      const r = await emlCall(ranged ? { action: 'campaigns', startDate: new Date(emlFrom + 'T00:00:00+05:30').toISOString(), endDate: new Date(emlTo + 'T23:59:59+05:30').toISOString() }
+        : { action: 'campaigns', status: emlFilter === 'all' ? '' : emlFilter, limit: 50, offset: emlCamps.length });
       emlCamps = emlCamps.concat(r.campaigns); emlCount = r.count;
     }
   } catch (e) { b.innerHTML = `<div class="card card-pad" style="color:#c0392b">${esc(e.message)}</div>`; return; }
   const f = (k, l) => `<button class="btn btn-xs ${emlFilter === k ? 'btn-primary' : 'btn-secondary'}" onclick="emlFilter='${k}';emlRenderCampaigns(true)">${l}</button>`;
-  const q = emlQ.toLowerCase(), rows = emlCamps.filter(c => !q || (c.name + ' ' + c.subject).toLowerCase().includes(q));
-  const sent = emlCamps.filter(c => c.status === 'sent'), tot = k => sent.reduce((s, c) => s + (c.stats[k] || 0), 0);
+  const inRange = c => { if (!emlFrom || !emlTo) return true; const v = String(c.sentDate || c.scheduledAt || c.modifiedAt || '').slice(0, 10); return v >= emlFrom && v <= emlTo; };
+  const q = emlQ.toLowerCase(), rows = emlCamps.filter(c => inRange(c) && (!q || (c.name + ' ' + c.subject).toLowerCase().includes(q)));
+  const iso = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const pb = (k, l) => `<button class="btn btn-xs ${emlPre === k ? 'btn-primary' : 'btn-secondary'}" onclick="emlPreset('${k}')">${l}</button>`;
+  const dateBar = `<div class="card card-pad" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:14px;padding:10px 14px">
+      <b style="font-size:12.5px;margin-right:4px">Sent between</b>${pb('all', 'All time')}${pb('7', 'Last 7 days')}${pb('30', 'Last 30 days')}${pb('month', 'This month')}${pb('last', 'Last month')}${pb('fy', 'This FY')}
+      <input type="date" id="emlFrom" class="field-input" value="${emlFrom}" style="width:auto;font-size:12px;padding:4px 6px"><span style="font-size:12px;color:var(--muted)">to</span>
+      <input type="date" id="emlTo" class="field-input" value="${emlTo}" max="${iso(new Date())}" style="width:auto;font-size:12px;padding:4px 6px">
+      <button class="btn btn-secondary btn-xs" onclick="emlApplyDates()">Apply</button></div>`;
+  const sent = emlCamps.filter(c => c.status === 'sent' && inRange(c)), tot = k => sent.reduce((s, c) => s + (c.stats[k] || 0), 0);
+  const fmtD = v => new Date(v + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
   const dl = tot('delivered') || tot('sent');
-  b.innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-bottom:14px">
+  b.innerHTML = dateBar + `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-bottom:14px">
       ${[['Campaigns sent', emlN(sent.length)], ['Emails sent', emlN(tot('sent'))], ['Open rate', emlPct(tot('opens'), dl)], ['Click rate', emlPct(tot('clicks'), dl)], ['Unsubscribes', emlN(tot('unsubscribes'))], ['Bounces', emlN(tot('bounces'))]]
         .map(x => `<div class="card card-pad" style="padding:12px 14px"><div style="font-size:11px;color:var(--muted);font-weight:600">${x[0]}</div><div style="font-size:22px;font-weight:800">${x[1]}</div></div>`).join('')}</div>
-    <div style="font-size:11px;color:var(--muted);margin:-6px 0 12px">Totals above are for the ${sent.length} sent campaign${sent.length === 1 ? '' : 's'} loaded below.</div>
+    <div style="font-size:11px;color:var(--muted);margin:-6px 0 12px">Totals above are for the ${sent.length} campaign${sent.length === 1 ? '' : 's'} sent ${emlFrom && emlTo ? `from ${fmtD(emlFrom)} to ${fmtD(emlTo)}` : 'in the campaigns loaded below'}.</div>
     <div class="card card-pad">
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:10px">${f('all', 'All')}${f('draft', 'Drafts')}${f('queued', 'Scheduled')}${f('sent', 'Sent')}
         <input class="field-input" placeholder="Search name or subject" value="${esc(emlQ)}" oninput="emlQ=this.value;emlRenderCampaigns()" style="margin-left:auto;max-width:260px;font-size:12px;padding:6px 8px">
@@ -83,7 +95,22 @@ async function emlRenderCampaigns(reload, more) {
         <td style="text-align:right">${c.status === 'sent' ? emlPct(c.stats.clicks, d) : '–'}</td><td style="text-align:right">${c.status === 'sent' ? emlN(c.stats.unsubscribes) : '–'}</td>
         <td style="text-align:right">${c.status === 'sent' ? emlN(c.stats.bounces) : '–'}</td></tr>`; }).join('') || `<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:24px">No campaigns${emlFilter !== 'all' ? ' with this status' : ''}.</td></tr>`}
       </tbody></table></div>
-      ${emlCamps.length < emlCount ? `<div style="text-align:center;margin-top:10px"><button class="btn btn-secondary btn-sm" onclick="emlRenderCampaigns(false,true)">Load more (${emlCamps.length} of ${emlCount})</button></div>` : ''}</div>`;
+      ${emlCamps.length < emlCount && !(emlFrom && emlTo && (emlFilter === 'all' || emlFilter === 'sent')) ? `<div style="text-align:center;margin-top:10px"><button class="btn btn-secondary btn-sm" onclick="emlRenderCampaigns(false,true)">Load more (${emlCamps.length} of ${emlCount})</button></div>` : ''}</div>`;
+}
+function emlPreset(k) {
+  const now = new Date(), y = now.getFullYear(), m = now.getMonth(), iso = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  emlPre = k; emlTo = iso(now);
+  if (k === 'all') { emlFrom = ''; emlTo = ''; }
+  else if (k === 'month') emlFrom = iso(new Date(y, m, 1));
+  else if (k === 'last') { emlFrom = iso(new Date(y, m - 1, 1)); emlTo = iso(new Date(y, m, 0)); }
+  else if (k === 'fy') emlFrom = iso(new Date(m >= 3 ? y : y - 1, 3, 1));
+  else emlFrom = iso(new Date(now.getTime() - (parseInt(k, 10) - 1) * 86400e3));
+  emlRenderCampaigns(true);
+}
+function emlApplyDates() {
+  const f = $('emlFrom').value, t = $('emlTo').value;
+  if (!f || !t || f > t) return toast('Pick a start date before the end date', 'error');
+  emlFrom = f; emlTo = t; emlPre = ''; emlRenderCampaigns(true);
 }
 async function emlOpen(id) {
   socModal('Campaign', '<div class="loading-row"><span class="spinner"></span> Loading…</div>', '');
