@@ -472,7 +472,7 @@ async function emlRenderLog() {
 }
 
 /* ── CRM leads from email campaigns: Zoho leads matched by email to the Brevo emails they got before becoming a lead ── */
-let emlLd = { pre: '90', from: '', to: '', win: 30, rows: null, filter: 'all', camp: null, q: '', busy: false, msg: '', camps: null };
+let emlLd = { pre: '90', from: '', to: '', win: 30, rows: null, filter: 'credited', camp: null, q: '', busy: false, msg: '', camps: null };
 const emlIstDay = v => v ? new Date(v).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) : '';
 function emlLdPreset(k) {
   const now = new Date(), y = now.getFullYear(), m = now.getMonth(), iso = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -482,16 +482,25 @@ function emlLdPreset(k) {
   else if (k === 'fy') emlLd.from = iso(new Date(m >= 3 ? y : y - 1, 3, 1));
   else emlLd.from = iso(new Date(now.getTime() - (parseInt(k, 10) - 1) * 86400e3));
 }
+const EML_KIND = { clicked: ['Clicked', '#10B981'], opened: ['Opened', '#2563EB'], received: ['Received', '#F59E0B'], none: ['No campaign email', '#6B7280'], notin: ['Not in Brevo', '#9CA3AF'], error: ['Not checked', '#c0392b'] };
+const emlLdMatch = (r, f) => f === 'all' ? true : f === 'from' ? (r.kind === 'clicked' || r.kind === 'opened') : f === 'credited' ? ['clicked', 'opened', 'received'].includes(r.kind)
+  : f === 'none' ? ['none', 'notin', 'error'].includes(r.kind) : r.kind === f;
+function emlLdList() { const L = emlLd, q = (L.q || '').trim().toLowerCase();
+  return (L.rows || []).filter(r => (!L.camp || r.camp === L.camp) && emlLdMatch(r, L.filter || 'credited') && (!q || (r.name + ' ' + r.company + ' ' + r.email + ' ' + r.owner + ' ' + r.source).toLowerCase().includes(q))); }
 function emlRenderLeads() {
   if (!emlLd.from) emlLdPreset(emlLd.pre || '90');
+  if (!emlLd.filter) emlLd.filter = 'credited';
   const b = $('emlBody'), L = emlLd;
   const pb = (k, l) => `<button class="btn btn-xs ${L.pre === k ? 'btn-primary' : 'btn-secondary'}" onclick="emlLdPreset('${k}');emlLd.camp=null;emlLeadsRun()">${l}</button>`;
+  const wb = d => `<button class="btn btn-xs ${L.win === d ? 'btn-primary' : 'btn-secondary'}" onclick="emlLd.win=${d};if(emlLd.raw){emlLdAttribute();}emlRenderLeads()">${d} days</button>`;
   const fmtD = v => v ? new Date(v + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
-  let html = `<div class="card card-pad" style="margin-bottom:14px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-      <b style="font-size:12.5px;margin-right:4px">Leads created</b>${pb('30', 'Last 30 days')}${pb('90', 'Last 90 days')}${pb('month', 'This month')}${pb('last', 'Last month')}${pb('fy', 'This FY')}
-      <input type="date" class="field-input" value="${L.from}" onchange="emlLd.from=this.value;emlLd.pre=''" style="width:auto;font-size:12px;padding:4px 6px"><span style="font-size:12px;color:var(--muted)">to</span>
-      <input type="date" class="field-input" value="${L.to}" onchange="emlLd.to=this.value;emlLd.pre=''" style="width:auto;font-size:12px;padding:4px 6px">
-      <button class="btn btn-secondary btn-xs" ${L.busy ? 'disabled' : ''} onclick="emlLeadsRun()">${L.busy ? 'Checking…' : 'Check'}</button></div>`;
+  let html = `<div class="card card-pad" style="margin-bottom:14px">
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><b style="font-size:12.5px;margin-right:4px;min-width:130px">Leads created</b>
+        ${pb('30', 'Last 30 days')}${pb('90', 'Last 90 days')}${pb('month', 'This month')}${pb('last', 'Last month')}${pb('fy', 'This FY')}
+        <input type="date" class="field-input" value="${L.from}" onchange="emlLd.from=this.value;emlLd.pre=''" style="width:auto;font-size:12px;padding:4px 6px"><span style="font-size:12px;color:var(--muted)">to</span>
+        <input type="date" class="field-input" value="${L.to}" onchange="emlLd.to=this.value;emlLd.pre=''" style="width:auto;font-size:12px;padding:4px 6px">
+        <button class="btn btn-primary btn-xs" ${L.busy ? 'disabled' : ''} onclick="emlLeadsRun()">${L.busy ? 'Checking…' : 'Check'}</button></div>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px"><b style="font-size:12.5px;margin-right:4px;min-width:130px">Count an email sent</b>${wb(7)}${wb(14)}${wb(30)}${wb(60)}<span style="font-size:12px;color:var(--muted)">before the lead was created</span></div></div>`;
   if (L.busy || !L.rows) {
     b.innerHTML = html + `<div class="card card-pad" style="text-align:center;padding:40px 20px">${L.busy ? `<span class="spinner"></span><div style="margin-top:10px;font-size:13px;color:var(--muted)">${esc(L.msg)}</div>`
       : `<div style="font-size:13px;color:var(--muted)">Press Check to see how many Zoho leads came from your email campaigns.</div>`}</div>`;
@@ -499,29 +508,65 @@ function emlRenderLeads() {
   }
   const nm = id => ((L.camps || []).find(c => c.id === id) || {}).name || ('Campaign ' + id);
   const sentOn = r => ((L.camps || []).find(c => c.id === r.camp) || {}).sentDate || r.evAt;
-  const from = L.rows.filter(r => (r.kind === 'clicked' || r.kind === 'opened') && (!L.camp || r.camp === L.camp));
+  const base = L.rows.filter(r => !L.camp || r.camp === L.camp), cnt = f => base.filter(r => emlLdMatch(r, f)).length;
+  const fromN = cnt('from');
+  // the one number: leads that opened or clicked a campaign email first
   html += `<div class="card card-pad" style="margin-bottom:14px;display:flex;gap:20px;align-items:center;flex-wrap:wrap">
-      <button onclick="emlLd.show=!emlLd.show;emlRenderLeads()" title="Click to see who" style="border:2px solid ${L.show ? '#FF4801' : 'var(--border)'};background:${L.show ? 'rgba(255,72,1,.06)' : 'var(--surface,#fff)'};border-radius:14px;padding:16px 26px;cursor:pointer;text-align:left;min-width:220px">
+      <button onclick="emlLd.filter='from';emlRenderLeads()" title="Show these leads" style="border:2px solid ${L.filter === 'from' ? '#FF4801' : 'var(--border)'};background:${L.filter === 'from' ? 'rgba(255,72,1,.06)' : 'var(--surface,#fff)'};border-radius:14px;padding:16px 26px;cursor:pointer;text-align:left;min-width:220px">
         <div style="font-size:12px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.04em">${L.camp ? 'Leads from this campaign' : 'Leads from email campaigns'}</div>
-        <div style="font-size:44px;font-weight:800;line-height:1.1;color:#FF4801">${emlN(from.length)}</div>
-        <div style="font-size:12px;color:var(--muted)">${L.show ? 'Click to hide the list' : 'Click to see who'}</div></button>
+        <div style="font-size:44px;font-weight:800;line-height:1.1;color:#FF4801">${emlN(fromN)}</div>
+        <div style="font-size:12px;color:var(--muted)">opened or clicked first · click to see them</div></button>
       <div style="flex:1;min-width:260px;font-size:13px;line-height:1.6">
-        Out of <b>${emlN(L.rows.length + (L.noEmail || 0))}</b> leads created in Zoho from <b>${fmtD(L.from)}</b> to <b>${fmtD(L.to)}</b>, <b>${emlN(from.length)}</b> opened or clicked ${L.camp ? `the campaign <b>${esc(nm(L.camp))}</b>` : 'one of your Brevo campaign emails'} in the ${L.win} days before becoming a lead.
-        ${L.camp ? `<div><button class="btn btn-secondary btn-xs" style="margin-top:6px" onclick="emlLd.camp=null;emlRenderLeads()">Show all campaigns</button></div>` : ''}
-        <div style="font-size:11.5px;color:var(--muted);margin-top:4px">Matched by email address. ${L.took != null ? `Checked in ${L.took} s.` : ''}</div></div></div>`;
-  if (L.show) {
-    const list = from.slice().sort((a, b) => String(sentOn(b)).localeCompare(String(sentOn(a))));
-    html += `<div class="card card-pad"><div style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><b style="margin-right:auto">${emlN(list.length)} lead${list.length === 1 ? '' : 's'} from email campaigns</b>
-        <button class="btn btn-secondary btn-xs" onclick="emlLeadsCsv()">Export CSV</button></div>
-      <div style="overflow:auto;max-height:600px"><table class="table"><thead><tr><th>Campaign</th><th>Campaign sent on</th><th>Name</th><th>Email</th><th>Became a lead on</th><th>What they did</th></tr></thead><tbody>
-      ${list.map(r => `<tr><td><a href="#" onclick="event.preventDefault();emlOpen(${r.camp})" style="color:#FF4801;font-weight:600">${esc(nm(r.camp))}</a></td>
-        <td style="font-size:12.5px;white-space:nowrap">${esc(emlWhen(sentOn(r)))}</td>
-        <td style="font-weight:600">${esc(r.name || '–')}${r.company ? `<div style="font-size:11.5px;color:var(--muted);font-weight:400">${esc(r.company)}</div>` : ''}</td>
-        <td style="font-size:12.5px">${esc(r.email)}</td><td style="font-size:12.5px;white-space:nowrap">${esc(emlWhen(r.created))}</td>
-        <td style="font-size:12px">${r.kind === 'clicked' ? '<b style="color:#10B981">Clicked</b>' : '<b style="color:#2563EB">Opened</b>'}</td></tr>`).join('')
-        || '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:18px">No leads came from an email campaign in these dates.</td></tr>'}</tbody></table></div></div>`;
+        Out of <b>${emlN(L.rows.length + (L.noEmail || 0))}</b> leads created in Zoho from <b>${fmtD(L.from)}</b> to <b>${fmtD(L.to)}</b>, <b>${emlN(fromN)}</b> opened or clicked ${L.camp ? `the campaign <b>${esc(nm(L.camp))}</b>` : 'one of your Brevo campaign emails'} in the ${L.win} days before becoming a lead.
+        <div style="font-size:11.5px;color:var(--muted);margin-top:4px">Matched by email address. Each lead is credited to the latest email it clicked, else opened, else received. ${L.took != null ? `Checked in ${L.took} s.` : ''}</div>
+        ${L.camp ? `<button class="btn btn-secondary btn-xs" style="margin-top:6px" onclick="emlLd.camp=null;emlRenderLeads()">Show all campaigns</button>` : ''}</div></div>`;
+  const tile = (l, v, s, f) => `<div class="card card-pad" style="padding:12px 14px;cursor:pointer;${L.filter === f ? 'border:2px solid #FF4801;' : ''}" onclick="emlLd.filter='${f}';emlRenderLeads()">
+      <div style="font-size:11px;color:var(--muted);font-weight:600">${l}</div><div style="font-size:22px;font-weight:800">${v}</div>${s ? `<div style="font-size:11px;color:var(--muted)">${s}</div>` : ''}</div>`;
+  const cred = cnt('credited');
+  html += `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-bottom:14px">
+      ${tile('Leads checked', emlN(base.length), L.camp ? '' : `${emlN(L.noEmail || 0)} more had no email`, 'all')}
+      ${tile('After a campaign email', emlN(cred), emlPct(cred, base.length) + ' of leads checked', 'credited')}
+      ${tile('Clicked first', emlN(cnt('clicked')), '', 'clicked')}${tile('Opened first', emlN(cnt('opened')), '', 'opened')}${tile('Received only', emlN(cnt('received')), '', 'received')}
+      ${tile('No campaign email', emlN(cnt('none')), cnt('notin') ? `${emlN(cnt('notin'))} not in Brevo at all` : '', 'none')}</div>`;
+  if (!L.camp) {
+    const by = {};
+    L.rows.filter(r => r.camp).forEach(r => { const x = by[r.camp] = by[r.camp] || { clicked: 0, opened: 0, received: 0 }; x[r.kind]++; });
+    const camps = Object.keys(by).map(Number).sort((a, c) => (by[c].clicked + by[c].opened + by[c].received) - (by[a].clicked + by[a].opened + by[a].received));
+    html += `<div class="card card-pad" style="margin-bottom:14px"><div style="font-weight:700;margin-bottom:8px">Leads by campaign <span style="font-weight:400;font-size:11.5px;color:var(--muted)">(click a row to see only that campaign)</span></div>
+      <div style="overflow:auto;max-height:320px"><table class="table"><thead><tr><th>Campaign</th><th>Sent</th><th style="text-align:right">Clicked, then lead</th><th style="text-align:right">Opened, then lead</th><th style="text-align:right">Received, then lead</th><th style="text-align:right">Total</th></tr></thead><tbody>
+      ${camps.map(id => `<tr style="cursor:pointer" onclick="emlLd.camp=${id};emlLd.filter='credited';emlRenderLeads()">
+        <td style="font-weight:600">${esc(nm(id))}</td><td style="font-size:12px;white-space:nowrap">${esc(emlWhen(((L.camps || []).find(c => c.id === id) || {}).sentDate))}</td>
+        <td style="text-align:right">${emlN(by[id].clicked)}</td><td style="text-align:right">${emlN(by[id].opened)}</td><td style="text-align:right">${emlN(by[id].received)}</td>
+        <td style="text-align:right;font-weight:800">${emlN(by[id].clicked + by[id].opened + by[id].received)}</td></tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:18px">No lead in these dates got a campaign email first.</td></tr>'}</tbody></table></div></div>`;
   }
+  const list = emlLdList();
+  const chip = k => { const x = EML_KIND[k] || [k, '#6B7280']; return `<span style="font-size:10.5px;font-weight:700;border-radius:20px;padding:2px 9px;color:${x[1]};background:${x[1]}1a;white-space:nowrap">${x[0]}</span>`; };
+  const fName = { all: 'All leads checked', from: 'Opened or clicked first', credited: 'After a campaign email', clicked: 'Clicked first', opened: 'Opened first', received: 'Received only', none: 'No campaign email' }[L.filter];
+  html += `<div class="card card-pad"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><b style="margin-right:auto">${emlN(list.length)} lead${list.length === 1 ? '' : 's'} <span style="font-weight:400;font-size:12px;color:var(--muted)">· ${esc(fName)}${L.camp ? ' · ' + esc(nm(L.camp)) : ''}</span></b>
+      ${L.camp || L.filter !== 'credited' ? `<button class="btn btn-secondary btn-xs" onclick="emlLd.camp=null;emlLd.filter='credited';emlRenderLeads()">Show all</button>` : ''}
+      <input id="emlLdQ" class="field-input" placeholder="Search name, company, email, owner" value="${esc(L.q || '')}" oninput="emlLd.q=this.value;emlLdRows()" style="max-width:260px;font-size:12px;padding:6px 8px">
+      <button class="btn btn-secondary btn-xs" onclick="emlLeadsCsv()">Export CSV</button></div>
+    <div style="overflow:auto;max-height:620px"><table class="table"><thead><tr><th>Lead</th><th>Email</th><th>Created</th><th>Lead source</th><th>Status</th><th>Owner</th><th>Campaign email before the lead</th></tr></thead><tbody id="emlLdRows">${emlLdRowsHtml(list, chip, nm, sentOn)}</tbody></table></div></div>`;
   b.innerHTML = html;
+}
+function emlLdRowsHtml(list, chip, nm, sentOn) {
+  return list.slice(0, 500).map(r => `<tr><td><div style="font-weight:600">${esc(r.name || '–')}</div><div style="font-size:11.5px;color:var(--muted)">${esc(r.company || '')}</div></td>
+      <td style="font-size:12.5px">${esc(r.email)}</td><td style="font-size:12.5px;white-space:nowrap">${esc(emlWhen(r.created))}</td><td style="font-size:12.5px">${esc(r.source || '')}</td>
+      <td style="font-size:12.5px">${esc(r.status || '')}</td><td style="font-size:12.5px">${esc(r.owner || '')}</td>
+      <td style="font-size:12.5px">${chip(r.kind)}${r.camp ? ` <a href="#" onclick="event.preventDefault();emlOpen(${r.camp})" style="color:#FF4801">${esc(nm(r.camp))}</a>
+        <div style="font-size:11.5px;color:var(--muted)">sent ${esc(emlWhen(sentOn(r)))} · ${r.gap < 1 ? 'same day as the lead' : Math.round(r.gap) + ' day' + (Math.round(r.gap) === 1 ? '' : 's') + ' before the lead'}${r.url ? ' · ' + esc(r.url.replace(/^https?:\/\//, '').slice(0, 60)) : ''}</div>` : ''}</td></tr>`).join('')
+    + (list.length > 500 ? '<tr><td colspan="7" style="text-align:center;color:var(--muted);font-size:12px">First 500 shown; Export CSV has all.</td></tr>' : '')
+    || '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:18px">No leads here.</td></tr>';
+}
+// search: only the rows change, so the box keeps its focus
+function emlLdRows() {
+  clearTimeout(window._emlLdT);
+  window._emlLdT = setTimeout(() => {
+    const L = emlLd, box = $('emlLdRows'); if (!box) return;
+    const nm = id => ((L.camps || []).find(c => c.id === id) || {}).name || ('Campaign ' + id), sentOn = r => ((L.camps || []).find(c => c.id === r.camp) || {}).sentDate || r.evAt;
+    const chip = k => { const x = EML_KIND[k] || [k, '#6B7280']; return `<span style="font-size:10.5px;font-weight:700;border-radius:20px;padding:2px 9px;color:${x[1]};background:${x[1]}1a;white-space:nowrap">${x[0]}</span>`; };
+    box.innerHTML = emlLdRowsHtml(emlLdList(), chip, nm, sentOn);
+  }, 200);
 }
 async function emlLeadsRun() {
   const L = emlLd; if (L.busy) return;
@@ -593,17 +638,17 @@ function emlLdAttribute() {
 }
 function emlLeadsCsv() {
   const L = emlLd, c = id => (L.camps || []).find(x => x.id === id) || {};
-  const cols = ['Campaign', 'Campaign sent on', 'Name', 'Company', 'Email', 'Became a lead on', 'What they did'];
+  const cols = ['Lead', 'Company', 'Email', 'Created', 'Lead source', 'Status', 'Owner', 'Result', 'Campaign', 'Campaign sent on', 'Days before lead', 'Link clicked'];
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-  const rows = (L.rows || []).filter(r => (r.kind === 'clicked' || r.kind === 'opened') && (!L.camp || r.camp === L.camp));
-  const lines = [cols.join(',')].concat(rows.map(r => [c(r.camp).name || ('Campaign ' + r.camp), emlWhen(c(r.camp).sentDate || r.evAt), r.name, r.company, r.email, emlWhen(r.created), r.kind === 'clicked' ? 'Clicked' : 'Opened'].map(q).join(',')));
+  const lines = [cols.join(',')].concat(emlLdList().map(r => [r.name, r.company, r.email, emlWhen(r.created), r.source, r.status, r.owner, (EML_KIND[r.kind] || [r.kind])[0],
+    r.camp ? (c(r.camp).name || ('Campaign ' + r.camp)) : '', r.camp ? emlWhen(c(r.camp).sentDate || r.evAt) : '', r.gap == null ? '' : Math.round(r.gap), r.url].map(q).join(',')));
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv' }));
-  a.download = `leads-from-email-campaigns-${L.from}-to-${L.to}.csv`; a.click();
+  a.download = `email-campaign-leads-${L.from}-to-${L.to}.csv`; a.click();
 }
 // from a campaign's details: check the leads created in the days after it was sent
 function emlLeadsForCampaign(id, sent) {
   socModalClose();
   const d = emlIstDay(sent), end = new Date(new Date(sent).getTime() + emlLd.win * 86400e3), today = emlIstDay(new Date());
-  emlLd.from = d; emlLd.to = emlIstDay(end) > today ? today : emlIstDay(end); emlLd.pre = ''; emlLd.camp = id; emlLd.filter = 'all'; emlLd.show = true;
+  emlLd.from = d; emlLd.to = emlIstDay(end) > today ? today : emlIstDay(end); emlLd.pre = ''; emlLd.camp = id; emlLd.filter = 'credited';
   emlShow('leads'); emlLeadsRun();
 }
