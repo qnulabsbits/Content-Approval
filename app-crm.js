@@ -1343,7 +1343,7 @@ const ANX_CFG = {
       { k: 'comments', l: 'Comments' }, { k: 'shares', l: 'Shares' }, { k: 'followers', l: 'Followers', agg: 'last' }], tops: [] },
   youtube: { title: 'YouTube', metrics: [
       { k: 'views', l: 'Views' }, { k: 'watch_minutes', l: 'Watch time (min)' }, { k: 'likes', l: 'Likes' }, { k: 'comments', l: 'Comments' },
-      { k: 'subs_gained', l: 'New subscribers' }, { k: 'subscribers', l: 'Subscribers', agg: 'last' }, { k: 'views_total', l: 'Total channel views', agg: 'last' }],
+      { k: 'subs_gained', l: 'New subscribers' }, { k: 'subscribers', l: 'Subscribers', agg: 'last' }, { k: 'views_total', l: 'Total channel views', agg: 'last' }, { k: 'videos', l: 'Videos on channel', agg: 'last' }],
     tops: [{ kind: 'video', t: 'Latest videos (by views)', c: ['Views', 'Likes', 'Comments'] }] },
   instagram: { title: 'Instagram', metrics: [
       { k: 'followers', l: 'Followers', agg: 'last' }, { k: 'posts', l: 'Posts published' }, { k: 'likes', l: 'Likes (on those posts)' },
@@ -1471,7 +1471,7 @@ function anxRender(src, cfg, daily, tops, last, live, totals) {
         ${anxCanSync() && !live ? `<button class="btn btn-secondary btn-sm" onclick="anxSync('${src}')">Sync now</button>` : ''}</div>`;
   const head = `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
       <div><div style="font-weight:800;font-size:16px">${esc(cfg.title)}</div>
-        <div style="font-size:12px;color:var(--muted)">${fmtD(_anxFrom)} to ${fmtD(_anxTo)} · ${live ? 'live from Google' + (src === 'gsc' ? ' (Search Console data is about 2 days behind)' : '') : (last ? 'last sync ' + esc(new Date(last.ran_at).toLocaleString('en-IN')) : 'not synced yet')}</div></div>
+        <div style="font-size:12px;color:var(--muted)">${fmtD(_anxFrom)} to ${fmtD(_anxTo)} · ${live ? 'live from Google' + (src === 'gsc' ? ' (Search Console data is about 2 days behind)' : '') : (last ? 'last sync ' + esc(new Date(last.ran_at).toLocaleString('en-IN')) + (last.status && last.status !== 'ok' ? ` · <span style="color:#c0392b">${esc(last.status)}: ${esc(String(last.message || '').slice(0, 160))}</span>` : '') : 'not synced yet')}</div></div>
       ${dateBar}</div>
     ${src === 'gsc' ? `<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap"><input id="anxPageQ" class="field-input" value="${esc(_anxPage)}" placeholder="Search a page or link, e.g. /blog/post-quantum or a full URL" style="flex:1;min-width:260px" onkeydown="if(event.key==='Enter')anxSetPage(this.value)">
       <button class="btn btn-primary btn-sm" onclick="anxSetPage($('anxPageQ').value)">Search</button>${_anxPage ? `<button class="btn btn-secondary btn-sm" onclick="anxSetPage('')">Clear</button>` : ''}
@@ -1483,8 +1483,17 @@ function anxRender(src, cfg, daily, tops, last, live, totals) {
       <div class="empty-sub">${why}<br>${src === 'instagram' ? 'Connect Instagram under Social Media → Connections, then press Sync now.' : src === 'linkedin' ? 'Waiting for LinkedIn to approve the app; then connect it under Social Media → Connections.' : src === 'x' ? 'X charges for reading analytics through its API (about $0.005 per read). Until X API credits are added, use the analytics inside X.' : src === 'brevo' ? 'Add the Brevo API key as the Supabase secret BREVO_API_KEY, then press Sync now.' : src === 'youtube' ? 'Add the Supabase secrets YT_API_KEY (a Google API key with YouTube Data API v3 on) and YT_CHANNEL_ID (the channel link, @handle or UC… id), then press Sync now.' : 'Check the Google secrets in Supabase, then click Sync now.'}</div></div></div>`;
     return;
   }
-  const sel = _anxMetric[src] || cfg.metrics[0].k;
-  const cards = cfg.metrics.map(m => {
+  // saved sources: show only the tiles that have figures (e.g. YouTube watch time needs a channel sign-in)
+  const metrics = live ? cfg.metrics : (cfg.metrics.filter(m => m.agg === 'ctr' || daily.some(r => r.metric === m.k)).length ? cfg.metrics.filter(m => m.agg === 'ctr' || daily.some(r => r.metric === m.k)) : cfg.metrics);
+  const sel = metrics.some(m => m.k === _anxMetric[src]) ? _anxMetric[src] : metrics[0].k;
+  let cover = '';
+  if (!live) {
+    const first = daily[0].metric_date, lastD = daily[daily.length - 1].metric_date, inRange = daily.some(r => r.metric_date >= ca && r.metric_date < cb);
+    if (!inRange || first > ca) cover = `<div style="background:#FFF7ED;border:1px solid #FED7AA;border-radius:8px;padding:9px 12px;font-size:12.5px;margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <span>${esc(cfg.title)} figures are saved by One View once a day from the first sync, so they start on <b>${fmtD(first)}</b>${lastD !== first ? ` (latest ${fmtD(lastD)})` : ''}.${inRange ? ' Days before that are empty.' : ' The dates picked have no saved figures yet.'}</span>
+      ${inRange ? '' : `<button class="btn btn-primary btn-xs" onclick="anxPreset('28')">Show last 28 days</button>`}</div>`;
+  }
+  const cards = metrics.map(m => {
     const kind = m.agg || 'sum';
     let cur, prv;
     if (kind === 'ctr') {
@@ -1492,28 +1501,35 @@ function anxRender(src, cfg, daily, tops, last, live, totals) {
       cur = i ? c / i : null; prv = pi ? pc / pi : null;
     } else { cur = anxAgg(daily, m.k, ca, cb, kind); prv = anxAgg(daily, m.k, pa, ca, kind); }
     if (totals && totals.cur && totals.cur[m.k] != null) { cur = totals.cur[m.k]; prv = totals.prv && totals.prv[m.k] != null ? totals.prv[m.k] : null; }
+    let asOf = '';
+    if (kind === 'last' && cur == null) {
+      // running totals (followers, subscribers, total views): show the latest known value, with its date
+      const all = daily.filter(r => r.metric === m.k);
+      const upto = all.filter(r => r.metric_date < cb), pick = (upto.length ? upto : all).slice(-1)[0];
+      if (pick) { cur = Number(pick.value); asOf = `<div style="font-size:10.5px;color:var(--muted)">as of ${fmtD(pick.metric_date)}</div>`; }
+    }
     let delta = '';
     if (cur != null && prv != null && prv !== 0) {
       const p = (cur - prv) / Math.abs(prv) * 100, good = m.k === 'position' ? p < 0 : p >= 0;
       delta = `<div style="font-size:11px;font-weight:700;color:${good ? '#1a7f37' : '#c0392b'}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p).toFixed(1)}% vs previous ${nDays} days</div>`;
     }
     return `<div onclick="anxPick('${src}','${m.k}')" style="cursor:pointer;border:2px solid ${m.k === sel ? '#FF4801' : 'var(--border)'};border-radius:8px;padding:12px 14px;background:${m.k === sel ? 'rgba(255,72,1,.07)' : 'var(--surface)'}">
-      <div style="font-size:11px;color:var(--muted);font-weight:600">${esc(m.l)}</div><div style="font-size:24px;font-weight:800;margin-top:2px">${anxFmt(cur, m.fmt)}</div>${delta}</div>`;
+      <div style="font-size:11px;color:var(--muted);font-weight:600">${esc(m.l)}</div><div style="font-size:24px;font-weight:800;margin-top:2px">${anxFmt(cur, m.fmt)}</div>${delta}${asOf}</div>`;
   }).join('');
-  const sm = cfg.metrics.find(m => m.k === sel) || cfg.metrics[0];
+  const sm = metrics.find(m => m.k === sel) || metrics[0];
   const series = daily.filter(r => r.metric === sm.k && r.metric_date >= ca && r.metric_date < cb).map(r => [r.metric_date, Number(r.value)]);
   let topsHtml = '';
   cfg.tops.forEach(t => {
     const rows = tops.filter(x => x.kind === t.kind);
     if (!rows.length) return;
     const fm = t.f || t.c.map(() => 'n');
-    topsHtml += `<div class="card card-pad" style="margin-top:14px"><div style="font-weight:700;margin-bottom:8px">${esc(t.t)} <span style="font-weight:400;font-size:11px;color:var(--muted)">(${live ? fmtD(_anxFrom) + ' to ' + fmtD(_anxTo) : 'last 28 days'} · ${rows.length} rows)</span></div>
+    topsHtml += `<div class="card card-pad" style="margin-top:14px"><div style="font-weight:700;margin-bottom:8px">${esc(t.t)} <span style="font-weight:400;font-size:11px;color:var(--muted)">(${live ? fmtD(_anxFrom) + ' to ' + fmtD(_anxTo) : 'from the last sync'} · ${rows.length} rows)</span></div>
       <div style="overflow:auto;max-height:460px"><table class="table"><thead><tr><th>${t.kind === 'post' ? 'Post' : 'Item'}</th>${t.c.map(c => `<th style="text-align:right">${c}</th>`).join('')}</tr></thead><tbody>
       ${rows.map(r => `<tr><td style="max-width:420px;overflow:hidden;text-overflow:ellipsis">${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener" style="color:#FF4801">${esc(r.label)}</a>` : esc(r.label)}</td>
         ${['v1', 'v2', 'v3', 'v4'].slice(0, t.c.length).map((k, i) => `<td style="text-align:right">${anxFmt(Number(r[k]), fm[i] === 'n' ? '' : fm[i])}</td>`).join('')}</tr>`).join('')}
       </tbody></table></div></div>`;
   });
-  box.innerHTML = `<div class="card card-pad">${head}
+  box.innerHTML = `<div class="card card-pad">${head}${cover}
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-bottom:16px">${cards}</div>
     <div style="font-weight:700;font-size:13px;margin-bottom:6px">${esc(sm.l)} · daily</div>${anxChart(series, sm.fmt)}</div>${topsHtml}`;
 }
