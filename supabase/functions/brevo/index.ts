@@ -71,7 +71,16 @@ async function allPages(path: string, key: string, per: number, max: number) {
   pages.forEach((p: any) => (p[key] || []).forEach((x: any) => out.push(x)));
   return out;
 }
-const allLists = () => allPages("contacts/lists?sort=desc", "lists", 50, 2000);
+// Brevo's "all lists" call now returns 0 for the contact counts, so each list's own details are read (side by side) for the real numbers
+async function allLists() {
+  const lists = await allPages("contacts/lists?sort=desc", "lists", 50, 2000);
+  const det = await pool(lists, 10, (l: any) => bv(`contacts/lists/${l.id}`).catch(() => null));
+  return lists.map((l: any, i: number) => {
+    const d: any = det[i] || {};
+    const total = Number(d.totalSubscribers ?? 0) || Number(l.uniqueSubscribers ?? 0) || Number(l.totalSubscribers ?? 0);
+    return { ...l, totalSubscribers: total, totalBlacklisted: Number(d.totalBlacklisted ?? l.totalBlacklisted ?? 0), uniqueSubscribers: Number(d.uniqueSubscribers ?? l.uniqueSubscribers ?? 0) };
+  });
+}
 const lite = (c: any) => {
   const g = (c.statistics && c.statistics.globalStats) || {};
   return { id: c.id, name: c.name, subject: c.subject, status: c.status, type: c.type, sentDate: c.sentDate || null, scheduledAt: c.scheduledAt || null,
@@ -97,7 +106,7 @@ Deno.serve(async (req) => {
       return json({ ok: true, canSend: canSend(u), me: u.email,
         account: acct.error ? null : { company: acct.companyName || "", email: acct.email || "", plan: plan.map((p: any) => ({ type: p.type, credits: p.credits, creditsType: p.creditsType, endDate: p.endDate || null })) },
         senders: (senders.senders || []).filter((s: any) => s.active !== false).map((s: any) => ({ id: s.id, name: s.name, email: s.email })),
-        lists: lists.map((l: any) => ({ id: l.id, name: l.name, total: l.totalSubscribers ?? l.uniqueSubscribers ?? 0, blacklisted: l.totalBlacklisted || 0, folderId: l.folderId })) });
+        lists: lists.map((l: any) => ({ id: l.id, name: l.name, total: l.totalSubscribers || 0, blacklisted: l.totalBlacklisted || 0, folderId: l.folderId })) });
     }
     if (a === "campaigns") {
       const lim = Math.min(Math.max(parseInt(body.limit, 10) || 50, 1), 100), off = Math.max(parseInt(body.offset, 10) || 0, 0);
