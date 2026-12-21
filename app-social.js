@@ -612,7 +612,8 @@ async function socRenderMessages(reload) {
   const d = socDm.data;
   if (!d) {
     b.innerHTML = `<div class="card card-pad"><div class="empty-state"><div class="empty-title">Could not read messages</div><div class="empty-sub" style="max-width:640px;margin:0 auto">${esc(socDm.err)}</div>
-      <button class="btn btn-secondary btn-sm" style="margin-top:12px" onclick="socShowTab('setup')">Open Connections</button></div></div>`;
+      <div style="display:flex;gap:8px;justify-content:center;margin-top:12px"><button class="btn btn-primary btn-sm" onclick="socRenderMessages(true)">Refresh</button>
+      <button class="btn btn-secondary btn-sm" onclick="socShowTab('setup')">Open Connections</button></div></div></div>`;
     return;
   }
   const th = d.threads.filter(t => !t.error);
