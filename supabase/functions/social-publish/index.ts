@@ -25,13 +25,19 @@ async function adminUser(token: string) {
     return role === "admin" || role === "cmo" ? { id: u.id, email: String(u.email || "").toLowerCase() } : null;
   } catch (_) { return null; }
 }
+// Meta error text plus its code numbers, so a block or missing access can be told apart
+function metaErr(d: any, status: number) {
+  const e = d && d.error; if (!e) return String(status);
+  const codes = [e.code != null ? "code " + e.code : "", e.error_subcode ? "subcode " + e.error_subcode : "", e.type || ""].filter(Boolean).join(", ");
+  return (e.error_user_msg || e.message || String(status)) + (codes ? ` [${codes}]` : "");
+}
 async function igGet(path: string, token: string) {
   const r = await fetch(`${IG}/${path}${path.includes("?") ? "&" : "?"}access_token=${encodeURIComponent(token)}`);
-  const d = await r.json(); if (!r.ok || d.error) throw new Error("Instagram: " + ((d.error && d.error.message) || r.status)); return d;
+  const d = await r.json(); if (!r.ok || d.error) throw new Error("Instagram: " + metaErr(d, r.status)); return d;
 }
 async function igPost(path: string, params: Record<string, string>, token: string) {
   const r = await fetch(`${IG}/${path}`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ ...params, access_token: token }) });
-  const d = await r.json(); if (!r.ok || d.error) throw new Error("Instagram: " + ((d.error && (d.error.error_user_msg || d.error.message)) || r.status)); return d;
+  const d = await r.json(); if (!r.ok || d.error) throw new Error("Instagram: " + metaErr(d, r.status)); return d;
 }
 async function account() {
   const rows = await (await rest("social_accounts?channel=eq.instagram&select=*")).json();
@@ -264,7 +270,7 @@ async function igl(path: string, token: string, init: RequestInit = {}, base = I
   const r = await fetch(`${base}/${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...((init.headers as Record<string, string>) || {}) } });
   const d: any = await r.json().catch(() => ({}));
   if (!r.ok || d.error) {
-    const m = (d.error && (d.error.error_user_msg || d.error.message)) || String(r.status);
+    const m = metaErr(d, r.status);
     if (/permission|not authorized|\(#10\)|\(#200\)|\(#3\)|2534041/i.test(m)) throw new Error("Instagram did not allow access to messages. Make a new OneView Publisher token with instagram_manage_messages ticked and paste it under Connections → Instagram → Update token, and check that Allow access to messages is on in the Instagram app. (" + m + ")");
     throw new Error("Instagram: " + m);
   }
