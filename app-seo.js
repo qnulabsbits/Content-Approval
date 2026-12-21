@@ -23,6 +23,7 @@ const SEO_WORK_CHIPS = ['Keyword research', 'Content structure', 'Old blog optim
 
 const _seoIso = (d) => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
 let seoSub = 'ai', seoPre = '28', seoTo = _seoIso(Date.now() - 2 * 86400e3), seoFrom = _seoIso(Date.now() - 29 * 86400e3);
+const seoAudOpen = new Set();
 let seoData = null, seoErr = '', seoBusy = false, seoQF = 'top', seoAud = null, seoAudBusy = false, seoAudPF = '', seoReps = null, seoEd = null;
 const seoCache = {};
 
@@ -359,21 +360,78 @@ function seoRenderAudit() {
         .map(([l, v, ok]) => `<div style="display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px solid var(--border)"><span style="color:var(--muted)">${l}</span><b style="color:${ok ? '#1a7f37' : '#c0392b'}">${v}</b></div>`).join('')}
       ${sp.field ? `<div style="margin-top:8px;font-size:12px"><b>Real visitors (Chrome data):</b> ${esc(String(sp.field.category || '').toLowerCase())} · LCP ${sp.field.lcp != null ? sp.field.lcp.toFixed(1) + ' s' : '–'} · INP ${sp.field.inp != null ? sp.field.inp + ' ms' : '–'} · CLS ${sp.field.cls != null ? sp.field.cls.toFixed(2) : '–'}</div>` : '<div style="margin-top:8px;font-size:11.5px;color:var(--muted)">Not enough real-visitor data from Chrome; these are lab numbers.</div>'}</div></div>`
       : seoNote(`Speed could not be measured this time: ${esc(sp.error || 'no answer')}. Google's free PageSpeed service has a small shared quota; adding a free PageSpeed API key as the Supabase secret PSI_API_KEY makes it reliable.`, 'warn')}</div></div>`;
-  // pages
+  // pages: click "to fix" (or an orange number) to open what exactly is wrong on that page
   const pf = (k, l) => `<button class="btn btn-xs ${seoAudPF === k ? 'btn-primary' : 'btn-secondary'}" onclick="seoAudPF='${k}';seoRenderAudit()">${l}</button>`;
   const pages = (a.pages || []).filter(p => !seoAudPF || (seoAudPF === 'issues' ? p.issues.length : p.kind === seoAudPF));
-  h += `<div class="card card-pad">${seoH('Pages checked', 'hover over a number or "to fix" for details')}<div style="display:flex;gap:6px;margin-bottom:8px">${pf('', 'All')}${pf('issues', 'With issues')}${pf('article', 'Blog / articles')}</div>
-    ${seoTable([{ t: 'Page' }, { t: 'Status', a: 1 }, { t: 'Title', a: 1 }, { t: 'Description', a: 1 }, { t: 'H1', a: 1 }, { t: 'Words', a: 1 }, { t: 'Schema' }, { t: 'No alt', a: 1 }, { t: 'Issues' }],
-      pages.map(p => [seoLink(p.url), p.status === 200 ? '200' : `<b style="color:#c0392b">${p.status || 'error'}</b>`,
-        `<span title="${esc(p.title)}" style="color:${!p.titleLen || p.titleLen > 60 || p.titleLen < 30 ? '#B45309' : 'inherit'}">${p.titleLen}</span>`,
-        `<span title="${esc(p.desc)}" style="color:${!p.descLen || p.descLen > 160 || p.descLen < 70 ? '#B45309' : 'inherit'}">${p.descLen}</span>`,
-        `<span title="${esc(p.h1)}" style="color:${p.h1Count !== 1 ? '#c0392b' : 'inherit'}">${p.h1Count}</span>`, seoI(p.words),
-        `<span style="font-size:11px">${esc((p.schema || []).filter(t => !/^(ListItem|PostalAddress|Question|Answer|ImageObject|Person|Brand)$/.test(t)).slice(0, 4).join(', ') || '–')}</span>`,
-        p.imgs ? `${p.noAlt}/${p.imgs}` : '–',
-        (p.issues || []).length ? `<span title="${esc((p.issues || []).map(id => { const x = (a.issues || []).find(i => i.id === id); return '• ' + (x ? x.title : id); }).join('\n'))}" style="cursor:help;font-size:11.5px;font-weight:700;color:#B45309;border-bottom:1px dotted">${p.issues.length} to fix</span>` : '<span style="color:#1a7f37;font-weight:700;font-size:11.5px">OK</span>']), { max: 520 })}
-    <div style="font-size:11px;color:var(--muted);margin-top:6px">Title 30–60 characters, description 70–160, one H1 per page. "No alt" counts photos and graphics without alt text (icons are not counted).</div></div>`;
+  const orange = (bad) => bad ? 'color:#B45309;cursor:pointer;border-bottom:1px dotted' : '';
+  const th = (t, r) => `<th style="${r ? 'text-align:right;' : ''}white-space:nowrap">${t}</th>`;
+  const rowsHtml = pages.map(p => {
+    const k = esc(p.url), open = seoAudOpen.has(p.url), tg = `onclick="seoAudToggle('${k}')"`, n = (p.issues || []).length;
+    const tBad = !p.titleLen || p.titleLen > 60 || p.titleLen < 30, dBad = !p.descLen || p.descLen > 160 || p.descLen < 70;
+    let r = `<tr style="${open ? 'background:#FFFBF5' : ''}"><td style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${seoLink(p.url)}</td>
+      <td style="text-align:right">${p.status === 200 ? '200' : `<b style="color:#c0392b">${p.status || 'error'}</b>`}</td>
+      <td style="text-align:right"><span title="${esc(p.title)}" style="${orange(tBad)}" ${tBad ? tg : ''}>${p.titleLen}</span></td>
+      <td style="text-align:right"><span title="${esc(p.desc)}" style="${orange(dBad)}" ${dBad ? tg : ''}>${p.descLen}</span></td>
+      <td style="text-align:right"><span title="${esc(p.h1)}" style="${p.h1Count !== 1 ? 'color:#c0392b;cursor:pointer;border-bottom:1px dotted' : ''}" ${p.h1Count !== 1 ? tg : ''}>${p.h1Count}</span></td>
+      <td style="text-align:right">${seoI(p.words)}</td>
+      <td><span style="font-size:11px">${esc((p.schema || []).filter(t => !/^(ListItem|PostalAddress|Question|Answer|ImageObject|Person|Brand)$/.test(t)).slice(0, 4).join(', ') || '–')}</span></td>
+      <td style="text-align:right">${p.imgs ? `<span style="${orange(p.noAlt)}" ${p.noAlt ? tg : ''}>${p.noAlt}/${p.imgs}</span>` : '–'}</td>
+      <td style="white-space:nowrap">${n ? `<button class="btn btn-xs ${open ? 'btn-primary' : 'btn-secondary'}" style="${open ? '' : 'color:#B45309;'}font-weight:700" ${tg}>${n} to fix ${open ? '▲' : '▼'}</button>` : '<span style="color:#1a7f37;font-weight:700;font-size:11.5px">OK</span>'}</td></tr>`;
+    if (open && n) r += `<tr><td colspan="9" style="background:#FFFBF5;padding:4px 14px 14px;white-space:normal">${seoPageIssues(p, a)}</td></tr>`;
+    return r;
+  }).join('');
+  h += `<div class="card card-pad">${seoH('Pages checked', 'press "to fix" on a page to see exactly what is wrong there')}<div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">${pf('', 'All')}${pf('issues', 'With issues')}${pf('article', 'Blog / articles')}
+      <span style="flex:1"></span><button class="btn btn-xs btn-secondary" onclick="seoAudAll(true)">Open all</button><button class="btn btn-xs btn-secondary" onclick="seoAudAll(false)">Close all</button></div>
+    ${pages.length ? `<div style="overflow:auto;max-height:640px"><table class="table" style="font-size:12.5px"><thead><tr>${th('Page')}${th('Status', 1)}${th('Title', 1)}${th('Description', 1)}${th('H1', 1)}${th('Words', 1)}${th('Schema')}${th('No alt', 1)}${th('Issues')}</tr></thead><tbody>${rowsHtml}</tbody></table></div>` : '<div style="color:var(--muted);font-size:12.5px">No pages in this group.</div>'}
+    <div style="font-size:11px;color:var(--muted);margin-top:6px">Title 30–60 characters, description 70–160, one H1 per page. "No alt" counts photos and graphics without alt text (icons are not counted). Orange or red numbers can be clicked too.</div></div>`;
   body.innerHTML = h;
   if (seoAudBusy) seoRunAuditBusy();
+}
+function seoAudToggle(u) { if (seoAudOpen.has(u)) seoAudOpen.delete(u); else seoAudOpen.add(u); const y = window.scrollY; seoRenderAudit(); window.scrollTo(0, y); }
+function seoAudAll(on) { const a = seoAud && seoAud.data; seoAudOpen.clear(); if (on && a) (a.pages || []).filter(p => (p.issues || []).length && (!seoAudPF || (seoAudPF === 'issues' || p.kind === seoAudPF))).forEach(p => seoAudOpen.add(p.url)); const y = window.scrollY; seoRenderAudit(); window.scrollTo(0, y); }
+// What exactly is wrong on one page, in plain words
+function seoIssueOnPage(id, p) {
+  const q = (t) => `“${esc(t)}”`, desc = p.descLen > 200 ? esc(p.desc) + '…' : esc(p.desc);
+  const schema = (p.schema || []).filter(t => !/^(ListItem|PostalAddress|Question|Answer|ImageObject|Brand)$/.test(t)).join(', ');
+  switch (id) {
+    case 'status': return p.status === 200 ? 'The link redirects to another address.' : `The page answered with code ${esc(p.status || 'no answer')}${p.error ? ' (' + esc(p.error) + ')' : ''}.`;
+    case 'noindex': return 'The page tells Google not to index it (noindex), so it cannot appear in search or AI answers.';
+    case 'canonical_missing': return 'No canonical link found in the page head.';
+    case 'canonical_other': return 'The canonical link points to a different address, so Google treats that address as the main one.';
+    case 'slow': return 'The server took over 1.5 seconds to send this page.';
+    case 'mixed': return 'An image or script on the page loads over http:// instead of https://.';
+    case 'lang': return 'The page does not say which language it is in.';
+    case 'title_missing': return 'The page has no title.';
+    case 'title_long': return `Title is <b>${p.titleLen}</b> characters (Google shows about 60): ${q(p.title)}`;
+    case 'title_short': return `Title is only <b>${p.titleLen}</b> characters: ${q(p.title)}`;
+    case 'title_dup': return `Another checked page has the same title: ${q(p.title)}`;
+    case 'desc_missing': return 'The page has no meta description, so Google writes its own snippet.';
+    case 'desc_long': return `Description is <b>${p.descLen}</b> characters (Google shows about 160): “${desc}”`;
+    case 'desc_short': return `Description is only <b>${p.descLen}</b> characters: “${desc}”`;
+    case 'desc_dup': return `Another checked page has the same description: “${desc}”`;
+    case 'h1_missing': return 'No H1 heading found.';
+    case 'h1_multi': return `The page has <b>${p.h1Count}</b> H1 headings${p.h1 ? `; the first is ${q(p.h1)}` : '.'}`;
+    case 'og_missing': return 'The Open Graph title or image is missing, so shared links may show without a proper preview.';
+    case 'thin': return `Only <b>${seoI(p.words)}</b> words of text on the page.`;
+    case 'article_date': return 'No publish or update date found (looked for datePublished / dateModified in the schema, article date tags and a &lt;time&gt; tag).';
+    case 'article_author': return 'No author name found on the page or in its schema.';
+    case 'schema_none': return 'No structured data (JSON-LD) found on the page.';
+    case 'schema_invalid': return 'A structured data block on the page has a syntax error and cannot be read.';
+    case 'schema_article': return `Structured data found: ${esc(schema || 'none')}, but no Article / BlogPosting type.`;
+    case 'ai_headings': return `${seoI(p.words)} words with no H2 or H3 subheadings.`;
+    case 'ai_lists': return `${seoI(p.words)} words with no bullet list or table.`;
+    case 'ai_questions': return 'None of the subheadings is phrased as a question people ask.';
+    case 'img_alt': return `<b>${p.noAlt}</b> of ${p.imgs} photos or graphics have no alt text.`;
+    default: return '';
+  }
+}
+function seoPageIssues(p, a) {
+  const order = { high: 0, medium: 1, low: 2 };
+  const list = (p.issues || []).map(id => { const x = (a.issues || []).find(i => i.id === id) || { id, sev: 'low', title: id, fix: '' }; return x; }).sort((x, y) => order[x.sev] - order[y.sev]);
+  return `<div style="display:flex;flex-direction:column;gap:8px;margin-top:6px">${list.map(x => { const [l, c, bg] = SEO_SEV[x.sev] || SEO_SEV.low;
+    return `<div style="display:grid;grid-template-columns:70px 1fr;gap:10px;align-items:start;font-size:12.5px;line-height:1.5;background:#fff;border:1px solid var(--border);border-radius:8px;padding:8px 10px">
+      <span style="font-size:10.5px;font-weight:800;color:${c};background:${bg};border-radius:20px;padding:2px 8px;text-align:center">${l}</span>
+      <div><b>${esc(x.title)}</b><div style="margin-top:2px">${seoIssueOnPage(x.id, p) || ''}</div>${x.fix ? `<div style="color:var(--muted);margin-top:2px"><b style="color:var(--text)">How to fix:</b> ${esc(x.fix)}</div>` : ''}</div></div>`; }).join('')}</div>`;
 }
 function seoRunAuditBusy() { const el = $('seoAudRun'); if (el) el.innerHTML = '<span class="spinner"></span> Check running…'; }
 
