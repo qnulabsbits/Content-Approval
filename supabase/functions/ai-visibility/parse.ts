@@ -7,16 +7,19 @@ export const ENGINES = {
   ai_mode: { name: "Google AI Mode", dataset: "gd_mcswdt6z2elth3zqr2" },
   gemini: { name: "Gemini", dataset: "gd_mbz66arm2mf9cu856y" },
 };
-// Bright Data's Gemini scraper does not serve European countries
-const EUROPE = new Set("AL AD AT BY BE BA BG HR CY CZ DK EE FI FR DE GR HU IS IE IT XK LV LI LT LU MT MD MC ME NL MK NO PL PT RO SM RS SK SI ES SE CH UA GB VA".split(" "));
-export const supports = (engine, cc) => !(engine === "gemini" && EUROPE.has(String(cc).toUpperCase()));
+// Countries Bright Data serves for each AI tool (github.com/brightdata/answer-engines-country-codes)
+const COUNTRIES = {
+  chatgpt: new Set("AD AE AF AG AI AL AM AO AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BM BN BO BQ BR BS BT BW BZ CA CD CF CG CH CI CK CL CM CO CR CV CW CY DE DJ DK DM DO DZ EC EE EG ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GT GU GW GY HN HR HT HU ID IE IL IM IN IS IT JE JM JO JP KE KG KH KM KN KR KW KY KZ LA LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MP MQ MR MT MU MV MW MX MY MZ NC NE NG NI NL NO NP NR NZ OM PA PE PF PG PH PK PL PR PT PW QA RE RO RS RW SA SB SC SE SG SI SK SL SM SN SO SR SS ST SV SX SZ TC TD TG TH TJ TL TM TN TO TR TT TV TW TZ UA UG US UY UZ VA VC VG VI VN VU WF WS XK YE YT ZA ZM ZW".split(" ")),
+  gemini: new Set("AE AF AG AL AM AO AR AS AU AZ BA BB BD BH BI BJ BN BO BR BS BT BW BZ CA CD CF CG CI CM CO CR CV DJ DM DO DZ EC EG ET FJ FM FO GA GD GE GH GM GN GQ GT GU GW GY HN HT KE KG KH KM KN KR KW KZ LA LS LC LK LR LY MA MD ME MG MH MK ML MM MN MP MR MU MV MW MX MY MZ NA NE NG NI NP NZ OM PA PE PG PH PK PY QA RS RW SA SB SC SG SN SO SR SS ST SV SZ TD TG TH TJ TL TN TO TR TT TW TZ UA UG UY UZ VC VE VI VN VU WS XK YE ZA ZM ZW JP IN US AX AD AI AW AT JE BM BQ BG BF CL CK HR CW CY DK EE FK FI FR GF PF DE GB GR GL GG HU IS ID IO IE IM IL IT JM KI LV LI LT LU MT MQ YT JO MC NR NL NO PW PM PT PR RE RO BL NC SH SI SK SX CH TM VG MF TV TC SL ES BE KY CZ GP GI HK MO SE SM PL WF".split(" ")),
+};
+export const supports = (engine, cc) => !COUNTRIES[engine] || COUNTRIES[engine].has(String(cc).toUpperCase());
 
 export function buildInputs(engine, prompts, countries) {
   const out = [];
   prompts.forEach((p, pi) => countries.forEach((c, ci) => {
     if (!supports(engine, c)) return;
     const index = pi * 100 + ci + 1, cc = String(c).toUpperCase();
-    if (engine === "chatgpt") out.push({ url: "https://chatgpt.com/", prompt: p, country: cc.toLowerCase(), web_search: true, index });
+    if (engine === "chatgpt") out.push({ url: "https://chatgpt.com/", prompt: p, country: cc, web_search: true, index });
     else if (engine === "gemini") out.push({ url: "https://gemini.google.com/", prompt: p, country: cc, index });
     else if (engine === "ai_mode") out.push({ url: "https://www.google.com/search?udm=50&q=" + encodeURIComponent(p).replace(/%20/g, "+"), prompt: p, country: cc, hl: "en", index });
     else if (engine === "ai_overview") out.push({ url: "https://www.google.com/", keyword: p, language: "en", country: cc, start_page: 1, end_page: 1 });   // matched back by keyword + country

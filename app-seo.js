@@ -489,6 +489,12 @@ async function aivRunNow() {
   catch (e) { toast(e.message, 'error'); }
   aivBusy = false; seoLoadMentions();
 }
+async function aivRetry(id) {
+  if (aivBusy) return; aivBusy = true;
+  try { const r = await aivCall({ action: 'retry_failed', id }); toast(r.retried ? `Asked Bright Data again for ${r.retried} AI tool${r.retried === 1 ? '' : 's'}` : 'Nothing to retry', 'success'); aivRows = null; }
+  catch (e) { toast(e.message, 'error'); }
+  aivBusy = false; seoLoadMentions();
+}
 async function aivDelete(id) {
   const ok = typeof socAsk === 'function' ? await socAsk('Delete this check', 'Delete this AI mentions check and its answers?', 'Delete', '#c0392b') : confirm('Delete this check?');
   if (!ok) return;
@@ -515,14 +521,17 @@ function seoRenderMentions() {
     ${st.account && st.account.status && String(st.account.status).toLowerCase() !== 'active' ? seoNote(`<b>Bright Data says the account is not active</b> (status: ${esc(st.account.status)}${st.account.reason ? ', ' + esc(st.account.reason) : ''}). Checks will fail until the account is activated in Bright Data.`, 'bad') : ''}
     ${st.account && st.account.status && String(st.account.status).toLowerCase() === 'active' ? `<div style="font-size:11.5px;color:#1a7f37;margin-top:6px">Bright Data account active.</div>` : ''}
     ${st.configured === false ? seoNote(`<b>One step to switch this on:</b> create a free Bright Data account (brightdata.com, 5,000 answers a month free, no card), create an API key in its Account settings, and add it in Supabase → Edge Functions → Secrets as <code>BRIGHTDATA_API_KEY</code>. Then press "Run check now".`, 'warn') : ''}
-    ${st.running ? seoNote(`<span class="spinner"></span> <b>Check running</b> since ${esc(new Date(st.running.started_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }))}: ${st.running.jobs.map(j => `${esc((AIV_ENG[j.engine] || [j.engine])[0])} ${j.status === 'done' ? `✓ ${j.count}` : j.status === 'failed' ? `<span style="color:#c0392b">failed${j.error ? ' (' + esc(j.error.slice(0, 120)) + ')' : ''}</span>` : '…'}`).join(' · ')}. This page checks again every 30 seconds.`) : ''}</div>`;
+    ${st.running ? seoNote(`<span class="spinner"></span> <b>Check running</b> since ${esc(new Date(st.running.started_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }))}: ${st.running.jobs.map(j => `${esc((AIV_ENG[j.engine] || [j.engine])[0])} ${j.status === 'done' ? `✓ ${j.count}${!j.count && j.note ? ` <span style="color:#B45309" title="${esc(j.note)}">(no answers returned)</span>` : ''}` : j.status === 'failed' ? `<span style="color:#c0392b">failed${j.error ? ' (' + esc(j.error.slice(0, 160)) + ')' : ''}</span>` : '…'}`).join(' · ')}. This page checks again every 30 seconds.
+      ${can && st.running.jobs.some(j => j.status === 'failed' || (j.status === 'done' && !j.count)) ? `<button class="btn btn-secondary btn-xs" style="margin-left:6px" onclick="aivRetry(${st.running.id})">Retry the failed AI tools</button>` : ''}`) : ''}</div>`;
   if (aivEditOpen || (!(aivRuns || []).length && can)) h += aivSettingsCard(s, can);
   if (!run) { body.innerHTML = h + (!(aivRuns || []).length ? `<div class="card card-pad"><div class="empty-state"><div class="empty-title">No checks yet</div><div class="empty-sub">${st.configured ? 'Press "Run check now". Results appear here in 5–30 minutes.' : 'Add the Bright Data key, then run the first check.'}</div></div></div>` : ''); return; }
   if (!sm) { body.innerHTML = h + `<div class="card card-pad">${run.status === 'failed' ? seoNote('This check failed: ' + esc(run.error || 'unknown error'), 'bad') : '<div class="loading-row"><span class="spinner"></span> Answers are still coming in…</div>'}
-    ${can ? `<button class="btn btn-secondary btn-xs" style="color:#c0392b" onclick="aivDelete(${run.id})">Delete this check</button>` : ''}</div>`; return; }
+    ${can && run.status !== 'running' ? `<button class="btn btn-primary btn-xs" onclick="aivRetry(${run.id})">Retry the failed AI tools</button> ` : ''}${can ? `<button class="btn btn-secondary btn-xs" style="color:#c0392b" onclick="aivDelete(${run.id})">Delete this check</button>` : ''}</div>`; return; }
   const by = sm.byEngine || {}, engs = Object.keys(by).filter(e => by[e].answers || by[e].errors);
   const totM = engs.reduce((a, e) => a + by[e].mentioned, 0), totC = engs.reduce((a, e) => a + by[e].cited, 0), totErr = engs.reduce((a, e) => a + by[e].errors, 0);
   const topComp = (sm.competitors || []).find(c => c.n);
+  const failedE = Object.entries(by).filter(([, b]) => !b.answers).map(([e]) => (AIV_ENG[e] || [e])[0]);
+  if (failedE.length && run.status !== 'running') h += seoNote(`No answers from ${esc(failedE.join(', '))} in this check. ${can ? `<button class="btn btn-primary btn-xs" onclick="aivRetry(${run.id})">Retry the failed AI tools</button>` : ''}`, 'warn');
   h += `<div class="card card-pad" style="margin-bottom:14px">${seoH(`Results · check of ${esc(new Date(run.started_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }))}`, `${seoI(sm.total)} answers${totErr ? ` · ${totErr} could not be read` : ''}`)}
     ${seoGrid(seoTile('Answers checked', seoI(sm.total), '', `${(run.config && run.config.prompts || []).length} questions · ${(run.config && run.config.countries || []).length} countries`)
       + seoTile('Answers mentioning us', seoI(totM), '', sm.total ? seoP(totM / sm.total, 0) + ' of answers' : '')

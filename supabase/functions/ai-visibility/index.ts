@@ -113,8 +113,11 @@ async function collect() {
         const st = String((p && p.status) || "");
         if (st === "failed" || st === "canceled") { job.status = "failed"; job.error = String(p.error_message || st); changed = true; continue; }
         if (st !== "ready") { if (Date.now() - new Date(job.at || run.started_at).getTime() > 6 * 3600e3) { job.status = "failed"; job.error = "Timed out after 6 hours"; changed = true; } continue; }
+        job.progress = { records: p.records ?? null, errors: p.errors ?? null };
         const recs = await bd(`/datasets/v3/snapshot/${job.snapshot}?format=json`);
-        const list = Array.isArray(recs) ? recs : (recs && recs.data) || [];
+        if (!Array.isArray(recs) && recs && typeof recs === "object" && !Array.isArray(recs.data) && /build|not ready|running|progress/i.test(String(recs.status || recs.message || ""))) continue;   // not downloadable yet
+        const list = Array.isArray(recs) ? recs : (recs && Array.isArray(recs.data)) ? recs.data : [];
+        if (!list.length) job.note = (typeof recs === "string" ? recs : JSON.stringify(recs)).slice(0, 240);
         const rows = list.map((rec: any) => ({ run_id: run.id, ...parseRecord(job.engine, rec, metaFor(rec, job.inputs || []), { brandRe, domain: cfg.domain, competitors }) }));
         for (let i = 0; i < rows.length; i += 200) await rj("ai_vis_results", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(rows.slice(i, i + 200)) });
         job.status = "done"; job.count = rows.length; job.errors = rows.filter((r: any) => r.status === "error").length; changed = true;
@@ -167,7 +170,7 @@ Deno.serve(async (req) => {
       }
       const running = await rj("ai_vis_runs?status=eq.running&select=id,started_at,jobs&limit=1");
       return json({ ok: true, configured: !!Deno.env.get("BRIGHTDATA_API_KEY"), account, canRun: admin, settings: s, estimate: estimate(s),
-        running: running && running[0] ? { id: running[0].id, started_at: running[0].started_at, jobs: (running[0].jobs || []).map((j: any) => ({ engine: j.engine, status: j.status, count: j.count || 0, error: j.error || j.lastError || "" })) } : null });
+        running: running && running[0] ? { id: running[0].id, started_at: running[0].started_at, jobs: (running[0].jobs || []).map((j: any) => ({ engine: j.engine, status: j.status, count: j.count || 0, error: j.error || j.lastError || "", note: j.note || "" })) } : null });
     }
     if (action === "collect") return json({ ok: true, ...(await collect()) });
     if (!admin) return json({ error: "Only Admin or CMO can change or run the AI mentions check." }, 403);
@@ -179,6 +182,22 @@ Deno.serve(async (req) => {
     if (action === "run") {
       const run = await startRun(clean(await settings()), me.email);
       return json({ ok: true, run: run && { id: run.id, status: run.status, total: run.total, error: run.error, jobs: (run.jobs || []).map((j: any) => ({ engine: j.engine, status: j.status, error: j.error })) } });
+    }
+    if (action === "retry_failed") {   // run the AI tools that failed (or returned nothing) again, inside the same check
+      const runs = await rj(`ai_vis_runs?id=eq.${parseInt(body.id, 10) || 0}&select=*`); const run = runs && runs[0];
+      if (!run) return json({ error: "Check not found" }, 404);
+      const cfg = clean(run.config || {}); let n = 0;
+      for (const job of run.jobs || []) {
+        if (!(job.status === "failed" || (job.status === "done" && !job.count))) continue;
+        const inputs = buildInputs(job.engine, cfg.prompts, cfg.countries);
+        await rj(`ai_vis_results?run_id=eq.${run.id}&engine=eq.${job.engine}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+        try { const t = await trigger(job.engine, inputs); Object.assign(job, { snapshot: t.snapshot_id || "", status: t.snapshot_id ? "running" : "failed", inputs, error: t.snapshot_id ? "" : JSON.stringify(t).slice(0, 200), at: new Date().toISOString(), count: 0, note: "", lastError: "" }); }
+        catch (e) { Object.assign(job, { status: "failed", inputs, error: String((e as Error).message || e).slice(0, 300) }); }
+        n++;
+      }
+      const running = (run.jobs || []).some((j: any) => j.status === "running");
+      await rj(`ai_vis_runs?id=eq.${run.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ jobs: run.jobs, config: cfg, status: running ? "running" : run.status, finished_at: running ? null : run.finished_at }) });
+      return json({ ok: true, retried: n, jobs: (run.jobs || []).map((j: any) => ({ engine: j.engine, status: j.status, error: j.error })) });
     }
     if (action === "delete_run") {
       await rj(`ai_vis_runs?id=eq.${parseInt(body.id, 10) || 0}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
