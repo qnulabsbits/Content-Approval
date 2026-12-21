@@ -56,8 +56,8 @@ alter table public.ai_vis_results enable row level security;
 drop policy if exists ai_vis_results_read on public.ai_vis_results;
 create policy ai_vis_results_read on public.ai_vis_results for select to authenticated using (true);
 
--- Every 30 minutes: collect finished answers and start the monthly check when it is due (copies the key from the mail tick job)
+-- Every 10 minutes: collect finished answers and start the monthly check when it is due (copies the key from the mail tick job)
 select cron.unschedule(jobname) from cron.job where jobname = 'oneview-ai-visibility';
-select cron.schedule('oneview-ai-visibility', '*/30 * * * *', replace(command, 'weekly-reports-cron', 'ai-visibility'))
+select cron.schedule('oneview-ai-visibility', '*/10 * * * *', replace(command, 'weekly-reports-cron', 'ai-visibility'))
 from cron.job where jobname = 'oneview-mail-tick';
 select jobname, schedule, active from cron.job where jobname = 'oneview-ai-visibility';

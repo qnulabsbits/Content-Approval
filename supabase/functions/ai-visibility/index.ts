@@ -9,7 +9,7 @@
 //   run             Admin / CMO: start a check now
 //   collect         any signed-in user (and the scheduled job): fetch finished answers from Bright Data
 //   delete_run      Admin / CMO: { id }
-//   tick            service role (every 30 min): collect, and start the monthly check when it is due
+//   tick            service role (every 10 min): collect, and start the monthly check when it is due
 
 import { ENGINES, buildInputs, parseRecord, metaFor, summarise, termRegex } from "./parse.ts";
 
@@ -100,42 +100,73 @@ async function startRun(s: any, by: string) {
   return row && row[0];
 }
 
+// Read a finished snapshot line by line (NDJSON), keeping only what is needed, so big answers never sit in memory at once
+async function streamSnapshot(id: string, onRec: (r: any) => void) {
+  const key = Deno.env.get("BRIGHTDATA_API_KEY") || "";
+  const r = await fetch(`https://api.brightdata.com/datasets/v3/snapshot/${id}?format=ndjson`, { headers: { Authorization: `Bearer ${key}` } });
+  if (r.status === 202) { await r.body?.cancel(); return { notReady: true, n: 0, first: "" }; }
+  if (!r.ok) throw new Error(`Bright Data ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const reader = r.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "", n = 0, first = "", notReady = false;
+  const take = (line: string) => {
+    line = line.trim(); if (!line) return;
+    if (!first) first = line.slice(0, 240);
+    let rec: any; try { rec = JSON.parse(line); } catch (_) { return; }
+    if (n === 0 && rec && !Array.isArray(rec) && typeof rec.status === "string" && /build|running|not ready|progress/i.test(rec.status + " " + (rec.message || "")) && !rec.answer_text && !rec.aio_text) { notReady = true; return; }
+    (Array.isArray(rec) ? rec : [rec]).forEach((x: any) => { n++; onRec(x); });
+  };
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (value) { buf += value; let i; while ((i = buf.indexOf("\n")) >= 0) { take(buf.slice(0, i)); buf = buf.slice(i + 1); } }
+    if (done) break;
+  }
+  take(buf);
+  return { notReady, n, first };
+}
+async function saveJobs(run: any) {
+  await rj(`ai_vis_runs?id=eq.${run.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ jobs: run.jobs }) });
+}
+
+// One finished snapshot is downloaded per call (the page asks every 30 seconds, the schedule every 10 minutes), so a call stays small
 async function collect() {
   const runs = await rj("ai_vis_runs?status=eq.running&select=*&order=started_at.asc&limit=3") || [];
   const done: any[] = [];
+  let downloaded = false;
   for (const run of runs) {
     const cfg = run.config || DEFAULTS, brandRe = termRegex(cfg.brand), competitors = (cfg.competitors || []).map((n: string) => ({ name: n, re: termRegex([n]) }));
-    let changed = false;
     for (const job of run.jobs || []) {
       if (job.status !== "running") continue;
       try {
         const p = await bd(`/datasets/v3/progress/${job.snapshot}`);
         const st = String((p && p.status) || "");
-        job.bd = st; job.checked = new Date().toISOString(); job.lastError = ""; changed = true;
+        job.bd = st; job.checked = new Date().toISOString(); job.lastError = "";
         if (p && (p.records != null || p.errors != null)) job.progress = { records: p.records ?? null, errors: p.errors ?? null };
-        if (st === "failed" || st === "canceled") { job.status = "failed"; job.error = String(p.error_message || st); changed = true; continue; }
-        if (st !== "ready") { if (Date.now() - new Date(job.at || run.started_at).getTime() > 6 * 3600e3) { job.status = "failed"; job.error = "Timed out after 6 hours"; changed = true; } continue; }
-        job.progress = { records: p.records ?? null, errors: p.errors ?? null };
-        const recs = await bd(`/datasets/v3/snapshot/${job.snapshot}?format=json`);
-        if (!Array.isArray(recs) && recs && typeof recs === "object" && !Array.isArray(recs.data) && /build|not ready|running|progress/i.test(String(recs.status || recs.message || ""))) continue;   // not downloadable yet
-        const list = Array.isArray(recs) ? recs : (recs && Array.isArray(recs.data)) ? recs.data : [];
-        if (!list.length) job.note = (typeof recs === "string" ? recs : JSON.stringify(recs)).slice(0, 240);
-        const rows = list.map((rec: any) => ({ run_id: run.id, ...parseRecord(job.engine, rec, metaFor(rec, job.inputs || []), { brandRe, domain: cfg.domain, competitors }) }));
-        for (let i = 0; i < rows.length; i += 200) await rj("ai_vis_results", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(rows.slice(i, i + 200)) });
-        job.status = "done"; job.count = rows.length; job.errors = rows.filter((r: any) => r.status === "error").length; changed = true;
-      } catch (e) { job.lastError = String((e as Error).message || e).slice(0, 200); changed = true; }
+        if (st === "failed" || st === "canceled") { job.status = "failed"; job.error = String(p.error_message || st); await saveJobs(run); continue; }
+        if (st !== "ready") {
+          if (Date.now() - new Date(job.at || run.started_at).getTime() > 6 * 3600e3) { job.status = "failed"; job.error = "Timed out after 6 hours"; }
+          await saveJobs(run); continue;
+        }
+        if (downloaded) { await saveJobs(run); continue; }
+        downloaded = true;
+        const rows: any[] = [];
+        const res = await streamSnapshot(job.snapshot, (rec) => rows.push({ run_id: run.id, ...parseRecord(job.engine, rec, metaFor(rec, job.inputs || []), { brandRe, domain: cfg.domain, competitors }) }));
+        if (res.notReady) { await saveJobs(run); continue; }
+        await rj(`ai_vis_results?run_id=eq.${run.id}&engine=eq.${job.engine}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });   // no duplicates if a call was cut off
+        for (let i = 0; i < rows.length; i += 100) await rj("ai_vis_results", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(rows.slice(i, i + 100)) });
+        job.status = "done"; job.count = rows.length; job.errors = rows.filter((r: any) => r.status === "error").length;
+        if (!rows.length) job.note = res.first;
+      } catch (e) { job.lastError = String((e as Error).message || e).slice(0, 200); }
+      await saveJobs(run);
     }
     const left = (run.jobs || []).some((j: any) => j.status === "running");
-    const patch: any = { jobs: run.jobs };
     if (!left) {
       const rows = await rj(`ai_vis_results?run_id=eq.${run.id}&select=engine,country,prompt,status,shown,mentioned,cited,cited_urls,competitors,excerpt&limit=5000`) || [];
-      patch.summary = summarise(rows, cfg.engines || DEFAULTS.engines, cfg.competitors || []);
-      patch.status = (run.jobs || []).some((j: any) => j.status === "done") ? "done" : "failed";
-      patch.finished_at = new Date().toISOString();
+      const patch: any = { jobs: run.jobs, summary: summarise(rows, cfg.engines || DEFAULTS.engines, cfg.competitors || []),
+        status: (run.jobs || []).some((j: any) => j.status === "done") ? "done" : "failed", finished_at: new Date().toISOString() };
       if (patch.status === "failed") patch.error = (run.jobs || []).map((j: any) => `${j.engine}: ${j.error || j.lastError || ""}`).join(" | ").slice(0, 500);
+      await rj(`ai_vis_runs?id=eq.${run.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify(patch) });
       done.push(run.id);
     }
-    if (changed || !left) await rj(`ai_vis_runs?id=eq.${run.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify(patch) });
   }
   return { checked: runs.length, finished: done };
 }
