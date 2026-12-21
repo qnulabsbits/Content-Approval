@@ -14,7 +14,11 @@ After adding secrets, open One View, Analytics, pick the tab and press **Sync no
 Free. Subscribers, total views, video count and the latest videos need only an API key; One View works out daily new views and subscribers from the change in totals between daily syncs.
 1. Google Cloud project qnu-labs-1732255683345: APIs & Services → Library → enable **YouTube Data API v3**. Then Credentials → Create credentials → API key → Edit → API restrictions → YouTube Data API v3 → Save.
 2. Secrets in Supabase (Edge Functions → Secrets): `YT_API_KEY` = the key, `YT_CHANNEL_ID` = the channel link, @handle or UC… id.
-3. Optional, for exact daily views and watch time: enable **YouTube Analytics API**, create an OAuth client (Web), and get a refresh token from a person who can pick the channel at Google sign-in, with the scope `https://www.googleapis.com/auth/yt-analytics.readonly`. Secrets: `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `YT_REFRESH_TOKEN`.
+3. Past months, watch time, traffic sources and countries: **Connect YouTube** in Analytics → YouTube (Admin / CMO). One-time setup first:
+   - OAuth client "OneView analytics" → Authorized redirect URIs → add `https://oneview.qnulabs.in/youtube-callback.html`.
+   - Secrets `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` from that client.
+   - OAuth consent screen → Audience: Publish app (In production), otherwise Google ends the sign-in after 7 days.
+   - The person who presses Connect YouTube signs in with the account that owns or manages the QNu Labs channel and picks that channel when Google asks.
 
 ## 3. Instagram
 Nothing extra: once Instagram is connected under Social Media → Connections, Sync now also reads followers, posts, likes and comments.

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connecting YouTube · One View</title>
+<style>body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f6f6f6;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center}
+.box{background:#fff;border-radius:16px;box-shadow:0 10px 40px rgba(0,0,0,.08);padding:34px 38px;max-width:460px;width:90%;text-align:center}
+img{height:26px;margin-bottom:18px}h1{font-size:19px;margin:0 0 10px}p{color:#555;font-size:14px;line-height:1.5;margin:6px 0}
+a.btn{display:inline-block;margin-top:18px;background:#FF4801;color:#fff;text-decoration:none;padding:9px 18px;border-radius:8px;font-weight:600;font-size:14px}.err{color:#c0392b}</style></head>
+<body><div class="box"><img src="logo-oneview.png" alt="One View"><h1 id="t">Connecting YouTube…</h1><p id="m">Please wait, this can take up to a minute while past months are loaded.</p><a class="btn" href="/">Back to One View</a></div>
+<script>
+// Google sends the person back here after they allow YouTube Analytics access; the server function swaps the code for a lasting sign-in.
+(async () => {
+  const q = new URLSearchParams(location.search), t = document.getElementById('t'), m = document.getElementById('m');
+  const fail = (x) => { t.textContent = 'YouTube was not connected'; m.className = 'err'; m.textContent = x; };
+  if (q.get('error')) return fail(q.get('error_description') || q.get('error'));
+  let s = null; try { s = JSON.parse(localStorage.getItem('mo_session') || 'null'); } catch (_) {}
+  if (!s || !s.access_token) return fail('Sign in to One View in this browser first, then press Connect YouTube again.');
+  if (!q.get('state') || q.get('state') !== localStorage.getItem('yt_state')) return fail('This link has expired. Start again from Analytics → YouTube → Connect YouTube.');
+  localStorage.removeItem('yt_state');
+  try {
+    const r = await fetch('https://imtoahbuliuywiljxvpg.supabase.co/functions/v1/analytics-sync', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImltdG9haGJ1bGl1eXdpbGp4dnBnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAyMjU5NjIsImV4cCI6MjEwNTgwMTk2Mn0.xQAsTj5JWRScHpAflWc42X7LzU6LiZZVD6nu47u9Bxo', Authorization: 'Bearer ' + s.access_token },
+      body: JSON.stringify({ action: 'yt_exchange', code: q.get('code') }) });
+    const j = await r.json();
+    if (!r.ok || j.error) return fail(j.error || ('Error ' + r.status));
+    t.textContent = 'YouTube connected'; m.textContent = 'One View can now show ' + j.channel + ' analytics for any dates, including past months. Open Analytics → YouTube.';
+  } catch (e) { fail(e.message); }
+})();
+</script></body></html>

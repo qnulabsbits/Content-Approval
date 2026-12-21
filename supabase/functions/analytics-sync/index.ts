@@ -440,22 +440,14 @@ async function syncYouTube(days) {
   }
   let note = "";
   // optional daily analytics
-  const rt = Deno.env.get("YT_REFRESH_TOKEN"), cid = Deno.env.get("GOOGLE_OAUTH_CLIENT_ID"), cs = Deno.env.get("GOOGLE_OAUTH_CLIENT_SECRET");
-  if (rt && cid && cs) {
+  const ya = await socialAccount("youtube");
+  if ((ya && ya.refresh_token) || Deno.env.get("YT_REFRESH_TOKEN")) {
     try {
-      const tr = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ client_id: cid, client_secret: cs, refresh_token: rt, grant_type: "refresh_token" }) });
-      const tj = await tr.json();
-      if (!tj.access_token) throw new Error(tj.error_description || tj.error || tr.status);
-      const q = new URLSearchParams({ ids: `channel==${ch}`, startDate: ymd(daysAgo(days)), endDate: ymd(new Date()), dimensions: "day", sort: "day",
-        metrics: "views,estimatedMinutesWatched,likes,comments,subscribersGained" });
-      const ar = await fetch(`https://youtubeanalytics.googleapis.com/v2/reports?${q}`, { headers: { Authorization: `Bearer ${tj.access_token}` } });
-      const ad = await ar.json();
-      if (!ar.ok) throw new Error((ad.error && ad.error.message) || ar.status);
-      const names = ["views", "watch_minutes", "likes", "comments", "subs_gained"];
-      (ad.rows || []).forEach((r) => names.forEach((m, i) => daily.push({ metric_date: r[0], metric: m, value: num(r[i + 1]) })));
+      const { token: at } = await ytAccess();
+      const ad = await ytQuery(at, { ids: `channel==${ch}`, startDate: ymd(daysAgo(days)), endDate: ymd(new Date()), dimensions: "day", sort: "day", metrics: YT_M });
+      (ad.rows || []).forEach((r) => YT_K.forEach((m, i) => daily.push({ metric_date: r[0], metric: m, value: num(r[i + 1]) })));
       note = `, ${(ad.rows || []).length} days of analytics`;
-    } catch (e) { note = ", daily analytics skipped (" + String(e.message || e).slice(0, 120) + ")"; }
+    } catch (e) { note = ", daily analytics skipped (" + String(e.message || e).slice(0, 160) + ")"; }
   } else {
     // No analytics sign-in: work out today's new views and subscribers from the change in the channel totals since the last sync
     const prev = async (m) => { const r = await rest(`analytics_daily?source=eq.youtube&metric=eq.${m}&metric_date=lt.${today}&order=metric_date.desc&limit=1&select=value`, { headers: { Prefer: "return=representation" } }); const j = r.ok ? await r.json() : []; return Array.isArray(j) && j[0] ? num(j[0].value) : null; };
@@ -467,6 +459,76 @@ async function syncYouTube(days) {
   await saveDaily("youtube", daily);
   await saveTop("youtube", ["video"], top);
   return `YouTube ok: ${(c.items[0].snippet || {}).title || ch}, ${vids} recent videos${note}`;
+}
+
+// ── YouTube Analytics: one-time sign-in by someone who manages the channel (Connect YouTube), then any date range, history included ──
+const YT_REDIRECT = "https://oneview.qnulabs.in/youtube-callback.html";
+const YT_SCOPES = "https://www.googleapis.com/auth/yt-analytics.readonly https://www.googleapis.com/auth/youtube.readonly";
+function ytClient() {
+  const cid = Deno.env.get("GOOGLE_OAUTH_CLIENT_ID"), cs = Deno.env.get("GOOGLE_OAUTH_CLIENT_SECRET");
+  if (!cid || !cs) throw new Error("NOT_CONFIGURED: add GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET (from the OneView analytics OAuth client) to the Supabase secrets");
+  return { cid, cs };
+}
+async function ytRefresh(rt: string) {
+  const { cid, cs } = ytClient();
+  const tr = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: cid, client_secret: cs, refresh_token: rt, grant_type: "refresh_token" }) });
+  const tj = await tr.json();
+  if (!tj.access_token) throw new Error("The YouTube sign-in has expired or was removed: press Connect YouTube again (" + (tj.error_description || tj.error || tr.status) + ")");
+  return tj.access_token as string;
+}
+async function ytAccess() {
+  const a = await socialAccount("youtube");
+  const rt = (a && a.refresh_token) || Deno.env.get("YT_REFRESH_TOKEN");
+  if (!rt) throw new Error("NOT_CONFIGURED: YouTube Analytics is not connected");
+  const ch = (a && a.account_id) || String(Deno.env.get("YT_CHANNEL_ID") || "").match(/UC[\w-]{22}/)?.[0] || "";
+  if (!ch) throw new Error("NOT_CONFIGURED: YouTube channel unknown");
+  return { token: await ytRefresh(rt), ch };
+}
+async function ytData(path: string, token: string) {
+  const r = await fetch(`https://www.googleapis.com/youtube/v3/${path}`, { headers: { Authorization: `Bearer ${token}` } });
+  const d = await r.json(); if (!r.ok) throw new Error("YouTube: " + ((d.error && d.error.message) || r.status)); return d;
+}
+async function ytQuery(token: string, params: Record<string, string>) {
+  const r = await fetch(`https://youtubeanalytics.googleapis.com/v2/reports?${new URLSearchParams(params)}`, { headers: { Authorization: `Bearer ${token}` } });
+  const d = await r.json(); if (!r.ok) throw new Error("YouTube Analytics: " + ((d.error && d.error.message) || r.status)); return d;
+}
+const YT_SOURCES: Record<string, string> = { YT_SEARCH: "YouTube search", SUBSCRIBER: "Subscribers / home feed", RELATED_VIDEO: "Suggested videos", EXT_URL: "External websites",
+  NO_LINK_OTHER: "Direct or unknown", NO_LINK_EMBEDDED: "Embedded players", PLAYLIST: "Playlists", YT_CHANNEL: "Channel pages", YT_OTHER_PAGE: "Other YouTube pages",
+  YT_PLAYLIST_PAGE: "Playlist pages", NOTIFICATION: "Notifications", SHORTS: "Shorts feed", SHORTS_CONTENT_LINKS: "Shorts links", END_SCREEN: "End screens",
+  ANNOTATION: "Cards and annotations", CAMPAIGN_CARD: "Campaign cards", ADVERTISING: "YouTube ads", PROMOTED: "Promoted", HASHTAGS: "Hashtag pages",
+  LIVE_REDIRECT: "Live redirects", SOUND_PAGE: "Sound pages", VIDEO_REMIXES: "Remixes", IMMERSIVE_LIVE: "Live feed", PRODUCT_PAGE: "Product pages" };
+const YT_M = "views,estimatedMinutesWatched,likes,comments,shares,subscribersGained,subscribersLost";
+const YT_K = ["views", "watch_minutes", "likes", "comments", "shares", "subs_gained", "subs_lost"];
+async function reportYouTube(from: string, to: string) {
+  const { token, ch } = await ytAccess(), { pfrom, pto } = prevRange(from, to), ids = `channel==${ch}`;
+  const [dd, tc, tp, tv, ts, tco, chs] = await Promise.all([
+    ytQuery(token, { ids, startDate: pfrom, endDate: to, dimensions: "day", sort: "day", metrics: YT_M }),
+    ytQuery(token, { ids, startDate: from, endDate: to, metrics: YT_M }),
+    ytQuery(token, { ids, startDate: pfrom, endDate: pto, metrics: YT_M }),
+    ytQuery(token, { ids, startDate: from, endDate: to, dimensions: "video", sort: "-views", maxResults: "25", metrics: "views,estimatedMinutesWatched,likes,comments" }),
+    ytQuery(token, { ids, startDate: from, endDate: to, dimensions: "insightTrafficSourceType", sort: "-views", metrics: "views,estimatedMinutesWatched" }).catch(() => ({ rows: [] })),
+    ytQuery(token, { ids, startDate: from, endDate: to, dimensions: "country", sort: "-views", maxResults: "20", metrics: "views,estimatedMinutesWatched" }).catch(() => ({ rows: [] })),
+    ytData(`channels?part=statistics,snippet&id=${ch}`, token).catch(() => ({ items: [] })),
+  ]);
+  const daily: any[] = [];
+  (dd.rows || []).forEach((r: any[]) => YT_K.forEach((k, i) => daily.push({ metric_date: r[0], metric: k, value: num(r[i + 1]) })));
+  const tot = (d: any) => { const o: Record<string, number> = {}; const r = (d.rows || [])[0]; if (r) YT_K.forEach((k, i) => o[k] = num(r[i])); return o; };
+  const totals: any = { cur: tot(tc), prv: tot(tp) };
+  const st = ((chs.items || [])[0] || {}).statistics || {};
+  if (st.viewCount != null) { totals.cur.views_total = num(st.viewCount); totals.cur.videos = num(st.videoCount); if (!st.hiddenSubscriberCount) totals.cur.subscribers = num(st.subscriberCount); }
+  const vrows = tv.rows || [], titles: Record<string, string> = {};
+  if (vrows.length) {
+    const vd = await ytData(`videos?part=snippet&id=${vrows.map((r: any[]) => r[0]).join(",")}`, token).catch(() => ({ items: [] }));
+    (vd.items || []).forEach((v: any) => titles[v.id] = (v.snippet && v.snippet.title) || v.id);
+  }
+  const names = (() => { try { return new Intl.DisplayNames(["en"], { type: "region" }); } catch (_) { return null; } })();
+  const tops = [
+    ...vrows.map((r: any[], i: number) => ({ kind: "video", rank: i + 1, label: String(titles[r[0]] || r[0]).slice(0, 140), url: `https://youtu.be/${r[0]}`, v1: num(r[1]), v2: num(r[2]), v3: num(r[3]), v4: num(r[4]) })),
+    ...(ts.rows || []).map((r: any[], i: number) => ({ kind: "traffic", rank: i + 1, label: YT_SOURCES[r[0]] || String(r[0]).replace(/_/g, " ").toLowerCase(), url: "", v1: num(r[1]), v2: num(r[2]), v3: 0, v4: 0 })),
+    ...(tco.rows || []).map((r: any[], i: number) => ({ kind: "country", rank: i + 1, label: (names && r[0] ? names.of(r[0]) : r[0]) || "Unknown", url: "", v1: num(r[1]), v2: num(r[2]), v3: 0, v4: 0 })),
+  ];
+  return { daily, tops, totals };
 }
 
 // ── X (needs a user-context token on a paid plan) ──
@@ -522,6 +584,12 @@ Deno.serve(async (req) => {
   const service = !!token && ((SERVICE_KEY && token === SERVICE_KEY) || (await isServiceRoleToken(token)));
   let body = {};
   try { body = await req.json(); } catch (_) { /* empty */ }
+  if (body.action === "yt_status") {                               // read-only: is YouTube Analytics connected
+    if (!service && !(await isUser(token))) return json({ error: "Unauthorized" }, 401);
+    const a = await socialAccount("youtube");
+    let client = true; try { ytClient(); } catch (_) { client = false; }
+    return json({ ok: true, connected: !!(a && a.refresh_token), channel: a ? a.username : "", since: a ? a.token_set_at : null, client });
+  }
   if (body.action === "report" || body.action === "realtime") {     // read-only, live from Google
     if (!service && !(await isUser(token))) return json({ error: "Unauthorized" }, 401);
     try {
@@ -530,10 +598,59 @@ Deno.serve(async (req) => {
       if (!okDate(from) || !okDate(to) || from > to) return json({ error: "Pick a valid date range." }, 400);
       if (body.source === "ga4") return json({ ok: true, ...(await reportGA4(from, to)) });
       if (body.source === "gsc") return json({ ok: true, ...(await reportGSC(from, to, String(body.page || "").trim().slice(0, 300))) });
-      return json({ error: "Live reports are available for GA4 and Search Console." }, 400);
+      if (body.source === "youtube") return json({ ok: true, ...(await reportYouTube(from, to)) });
+      return json({ error: "Live reports are available for GA4, Search Console and YouTube." }, 400);
     } catch (e) { return json({ error: String((e && e.message) || e) }, 500); }
   }
   if (!service && !(await isAdmin(token))) return json({ error: "Unauthorized" }, 401);
+  // ── Connect YouTube (Admin / CMO) ──
+  if (body.action === "yt_auth_url") {
+    try {
+      const { cid } = ytClient();
+      const q = new URLSearchParams({ client_id: cid, redirect_uri: YT_REDIRECT, response_type: "code", scope: YT_SCOPES, access_type: "offline",
+        prompt: "consent select_account", include_granted_scopes: "true", state: String(body.state || "") });
+      return json({ ok: true, url: "https://accounts.google.com/o/oauth2/v2/auth?" + q });
+    } catch (e) { return json({ error: String((e as Error).message || e).replace(/^NOT_CONFIGURED: /, "") }, 400); }
+  }
+  if (body.action === "yt_exchange") {
+    try {
+      const { cid, cs } = ytClient();
+      const tr = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ code: String(body.code || ""), client_id: cid, client_secret: cs, redirect_uri: YT_REDIRECT, grant_type: "authorization_code" }) });
+      const tj = await tr.json();
+      if (!tj.access_token) return json({ error: "Google did not accept the sign-in: " + (tj.error_description || tj.error || tr.status) }, 400);
+      if (!tj.refresh_token) return json({ error: "Google did not give a lasting sign-in. Remove One View under myaccount.google.com → Security → Third-party connections, then press Connect YouTube again." }, 400);
+      // Which channel is this: the QNu Labs channel set in YT_CHANNEL_ID, checked against what this sign-in can read
+      const want = String(Deno.env.get("YT_CHANNEL_ID") || "").trim();
+      let target = want.match(/UC[\w-]{22}/)?.[0] || "";
+      if (!target && want) {
+        const hm = want.match(/@([\w.\-]+)/);
+        const d = await ytData(`channels?part=id&forHandle=${encodeURIComponent("@" + (hm ? hm[1] : want.replace(/^.*\//, "")))}`, tj.access_token).catch(() => ({ items: [] }));
+        target = ((d.items || [])[0] || {}).id || "";
+      }
+      const mine = await ytData("channels?part=snippet&mine=true", tj.access_token).catch(() => ({ items: [] }));
+      const mineList = (mine.items || []).map((c: any) => ({ id: c.id, title: (c.snippet && c.snippet.title) || c.id }));
+      const ch = target || (mineList[0] && mineList[0].id) || "";
+      if (!ch) return json({ error: "This Google account has no YouTube channel. Sign in with the account that manages the QNu Labs channel and pick the QNu Labs channel when Google asks." }, 400);
+      try { await ytQuery(tj.access_token, { ids: `channel==${ch}`, startDate: ymd(daysAgo(7)), endDate: ymd(new Date()), metrics: "views" }); }
+      catch (e) {
+        return json({ error: `This sign-in cannot read the analytics of the QNu Labs channel${mineList.length ? ` (it is the channel "${mineList.map((c: any) => c.title).join(", ")}")` : ""}. Press Connect YouTube again, sign in with the account that owns or manages QNu Labs, and pick the QNu Labs channel when Google asks. (${String((e as Error).message || e).slice(0, 160)})` }, 400);
+      }
+      const chInfo = await ytData(`channels?part=snippet&id=${ch}`, tj.access_token).catch(() => ({ items: [] }));
+      const title = (((chInfo.items || [])[0] || {}).snippet || {}).title || ch;
+      await rest("social_accounts", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify([{ channel: "youtube",
+        account_id: ch, username: title, token: null, refresh_token: tj.refresh_token, token_set_at: new Date().toISOString(), expires_at: null }]) });
+      // fill the saved history too (up to about 3 years), so the daily figures are there even without the live report
+      let note = ""; try { note = await syncYouTube(1100); await log("youtube", "ok", note); } catch (e) { note = String((e as Error).message || e); }
+      return json({ ok: true, channel: title, note });
+    } catch (e) { return json({ error: String((e as Error).message || e).replace(/^NOT_CONFIGURED: /, "") }, 500); }
+  }
+  if (body.action === "yt_disconnect") {
+    const a = await socialAccount("youtube");
+    if (a && a.refresh_token) { try { await fetch("https://oauth2.googleapis.com/revoke?token=" + encodeURIComponent(a.refresh_token), { method: "POST" }); } catch (_) { /* ignore */ } }
+    await rest("social_accounts?channel=eq.youtube", { method: "DELETE" });
+    return json({ ok: true });
+  }
   if (String(body.action || "") !== "sync") return json({ error: "Unknown action" }, 400);
   const src = String(body.source || "all");
   const list = src === "all" ? Object.keys(SOURCES) : SOURCES[src] ? [src] : [];

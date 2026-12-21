@@ -1322,7 +1322,7 @@ function bizCardsExportExcel() {
 let _anxTab = 'wp', _anxDays = 28, _anxMetric = {}, _anxPage = '', _anxRtTimer = null, _anxPreset = '28';
 const _anxIso = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 let _anxTo = _anxIso(new Date()), _anxFrom = _anxIso(new Date(Date.now() - 27 * 86400e3));
-const ANX_LIVE = { ga4: 1, gsc: 1 };   // read live from Google for any date range
+const ANX_LIVE = { ga4: 1, gsc: 1, youtube: 1 };   // youtube is live once someone has pressed Connect YouTube; until then the saved figures show   // read live from Google for any date range
 const ANX_CFG = {
   ga4: { title: 'Website (GA4)', metrics: [
       { k: 'sessions', l: 'Sessions' }, { k: 'users', l: 'Users' }, { k: 'new_users', l: 'New users' },
@@ -1342,9 +1342,11 @@ const ANX_CFG = {
       { k: 'impressions', l: 'Impressions' }, { k: 'clicks', l: 'Clicks' }, { k: 'reactions', l: 'Reactions' },
       { k: 'comments', l: 'Comments' }, { k: 'shares', l: 'Shares' }, { k: 'followers', l: 'Followers', agg: 'last' }], tops: [] },
   youtube: { title: 'YouTube', metrics: [
-      { k: 'views', l: 'Views' }, { k: 'watch_minutes', l: 'Watch time (min)' }, { k: 'likes', l: 'Likes' }, { k: 'comments', l: 'Comments' },
-      { k: 'subs_gained', l: 'New subscribers' }, { k: 'subscribers', l: 'Subscribers', agg: 'last' }, { k: 'views_total', l: 'Total channel views', agg: 'last' }, { k: 'videos', l: 'Videos on channel', agg: 'last' }],
-    tops: [{ kind: 'video', t: 'Latest videos (by views)', c: ['Views', 'Likes', 'Comments'] }] },
+      { k: 'views', l: 'Views' }, { k: 'watch_minutes', l: 'Watch time (min)' }, { k: 'likes', l: 'Likes' }, { k: 'comments', l: 'Comments' }, { k: 'shares', l: 'Shares' },
+      { k: 'subs_gained', l: 'New subscribers' }, { k: 'subs_lost', l: 'Unsubscribed' }, { k: 'subscribers', l: 'Subscribers', agg: 'last' },
+      { k: 'views_total', l: 'Total channel views', agg: 'last' }, { k: 'videos', l: 'Videos on channel', agg: 'last' }],
+    tops: [{ kind: 'video', t: 'Top videos', c: ['Views', 'Watch time (min)', 'Likes', 'Comments'] },
+      { kind: 'traffic', t: 'Where viewers came from', c: ['Views', 'Watch time (min)'] }, { kind: 'country', t: 'Countries', c: ['Views', 'Watch time (min)'] }] },
   instagram: { title: 'Instagram', metrics: [
       { k: 'followers', l: 'Followers', agg: 'last' }, { k: 'posts', l: 'Posts published' }, { k: 'likes', l: 'Likes (on those posts)' },
       { k: 'comments', l: 'Comments (on those posts)' }, { k: 'reach', l: 'Reach' }, { k: 'posts_total', l: 'Total posts', agg: 'last' }],
@@ -1406,6 +1408,7 @@ async function anxLoad(src) {
         const r = await anxCall({ action: 'report', source: src, from: _anxFrom, to: _anxTo, page: src === 'gsc' ? _anxPage : '' });
         anxRender(src, cfg, r.daily || [], r.tops || [], (logs || [])[0], true, r.totals);
         if (src === 'ga4') anxRealtime();
+        if (src === 'youtube') anxYtBar();
         return;
       } catch (e) { if (!/NOT_CONFIGURED/.test(e.message)) toast('Live report failed, showing saved data: ' + e.message, 'error'); }
     }
@@ -1414,6 +1417,7 @@ async function anxLoad(src) {
       sbFetch(`analytics_top?source=eq.${src}&order=kind.asc,rank.asc&select=*`)
     ]);
     anxRender(src, cfg, daily || [], tops || [], (logs || [])[0], false);
+    if (src === 'youtube') anxYtBar();
   } catch (e) {
     box.innerHTML = `<div class="card card-pad"><div class="empty-state"><div class="empty-title">Could not load</div><div class="empty-sub">${esc(e.message)}<br>Run analytics_tables.sql in Supabase first.</div></div></div>`;
   }
@@ -1471,11 +1475,12 @@ function anxRender(src, cfg, daily, tops, last, live, totals) {
         ${anxCanSync() && !live ? `<button class="btn btn-secondary btn-sm" onclick="anxSync('${src}')">Sync now</button>` : ''}</div>`;
   const head = `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
       <div><div style="font-weight:800;font-size:16px">${esc(cfg.title)}</div>
-        <div style="font-size:12px;color:var(--muted)">${fmtD(_anxFrom)} to ${fmtD(_anxTo)} · ${live ? 'live from Google' + (src === 'gsc' ? ' (Search Console data is about 2 days behind)' : '') : (last ? 'last sync ' + esc(new Date(last.ran_at).toLocaleString('en-IN')) + (last.status && last.status !== 'ok' ? ` · <span style="color:#c0392b">${esc(last.status)}: ${esc(String(last.message || '').slice(0, 160))}</span>` : '') : 'not synced yet')}</div></div>
+        <div style="font-size:12px;color:var(--muted)">${fmtD(_anxFrom)} to ${fmtD(_anxTo)} · ${live ? (src === 'youtube' ? 'live from YouTube Analytics (about 2 days behind)' : 'live from Google' + (src === 'gsc' ? ' (Search Console data is about 2 days behind)' : '')) : (last ? 'last sync ' + esc(new Date(last.ran_at).toLocaleString('en-IN')) + (last.status && last.status !== 'ok' ? ` · <span style="color:#c0392b">${esc(last.status)}: ${esc(String(last.message || '').slice(0, 160))}</span>` : '') : 'not synced yet')}</div></div>
       ${dateBar}</div>
     ${src === 'gsc' ? `<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap"><input id="anxPageQ" class="field-input" value="${esc(_anxPage)}" placeholder="Search a page or link, e.g. /blog/post-quantum or a full URL" style="flex:1;min-width:260px" onkeydown="if(event.key==='Enter')anxSetPage(this.value)">
       <button class="btn btn-primary btn-sm" onclick="anxSetPage($('anxPageQ').value)">Search</button>${_anxPage ? `<button class="btn btn-secondary btn-sm" onclick="anxSetPage('')">Clear</button>` : ''}
       ${_anxPage ? `<div style="width:100%;font-size:12px;color:#FF4801;font-weight:600">Showing only pages containing "${esc(_anxPage)}": all numbers, the chart and the query list below are for these pages.</div>` : ''}</div>` : ''}
+    ${src === 'youtube' ? '<div id="anxYtBar"></div>' : ''}
     ${src === 'ga4' && live ? `<div id="anxRt" style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:14px"><span class="spinner"></span> Loading real time…</div>` : ''}`;
   if (!daily.length) {
     const why = last && last.message ? esc(last.message) : 'No data has been pulled yet.';
@@ -1510,7 +1515,7 @@ function anxRender(src, cfg, daily, tops, last, live, totals) {
     }
     let delta = '';
     if (cur != null && prv != null && prv !== 0) {
-      const p = (cur - prv) / Math.abs(prv) * 100, good = m.k === 'position' ? p < 0 : p >= 0;
+      const p = (cur - prv) / Math.abs(prv) * 100, good = (m.k === 'position' || m.k === 'subs_lost') ? p < 0 : p >= 0;
       delta = `<div style="font-size:11px;font-weight:700;color:${good ? '#1a7f37' : '#c0392b'}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p).toFixed(1)}% vs previous ${nDays} days</div>`;
     }
     return `<div onclick="anxPick('${src}','${m.k}')" style="cursor:pointer;border:2px solid ${m.k === sel ? '#FF4801' : 'var(--border)'};border-radius:8px;padding:12px 14px;background:${m.k === sel ? 'rgba(255,72,1,.07)' : 'var(--surface)'}">
@@ -1561,6 +1566,35 @@ function anxApplyDates() {
   const f = $('anxFrom').value, t = $('anxTo').value;
   if (!f || !t || f > t) return toast('Pick a start date before the end date', 'error');
   _anxFrom = f; _anxTo = t; _anxPreset = ''; anxLoad(_anxTab);
+}
+// YouTube Analytics sign-in bar: Connect YouTube gives past months, watch time, traffic sources and countries
+async function anxYtBar() {
+  const el = $('anxYtBar'); if (!el) return;
+  let st = {}; try { st = await anxCall({ action: 'yt_status' }); } catch (_) { return; }
+  const admin = anxCanSync();
+  if (st.connected) {
+    el.innerHTML = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12.5px;margin-bottom:12px;padding:8px 12px;border-radius:8px;background:#ECFDF5;border:1px solid #A7F3D0">
+      <span><b>YouTube Analytics connected</b>${st.channel ? ' for ' + esc(st.channel) : ''}: any date range, history, watch time, traffic sources and countries.</span>
+      ${admin ? `<button class="btn btn-secondary btn-xs" style="margin-left:auto" onclick="anxYtDisconnect()">Disconnect</button>` : ''}</div>`;
+    return;
+  }
+  el.innerHTML = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12.5px;margin-bottom:12px;padding:10px 12px;border-radius:8px;background:#FFF7ED;border:1px solid #FED7AA">
+    <span style="flex:1;min-width:260px">For <b>past months, watch time, likes, traffic sources and countries</b>, someone who manages the QNu Labs channel signs in to Google once.
+      ${st.client ? '' : '<br><span style="color:#c0392b">First add GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET (from the OneView analytics OAuth client) to the Supabase secrets.</span>'}</span>
+    ${admin ? `<button class="btn btn-primary btn-sm" ${st.client ? '' : 'disabled'} onclick="anxYtConnect(this)">Connect YouTube</button>` : '<span style="color:var(--muted)">An admin can connect it.</span>'}</div>`;
+}
+async function anxYtConnect(btn) {
+  btn.disabled = true;
+  try {
+    const state = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+    localStorage.setItem('yt_state', state);
+    const r = await anxCall({ action: 'yt_auth_url', state });
+    location.href = r.url;
+  } catch (e) { toast(e.message, 'error'); btn.disabled = false; }
+}
+async function anxYtDisconnect() {
+  if (!confirm('Disconnect YouTube Analytics? One View goes back to the daily saved figures.')) return;
+  try { await anxCall({ action: 'yt_disconnect' }); toast('YouTube Analytics disconnected', 'success'); anxLoad('youtube'); } catch (e) { toast(e.message, 'error'); }
 }
 function anxSetPage(v) { _anxPage = String(v || '').trim(); anxLoad('gsc'); }
 function anxPick(src, k) { _anxMetric[src] = k; anxLoad(src); }
