@@ -43,14 +43,23 @@ async function bd(path: string, opts: any = {}) {
   if (!key) throw new Error("NOT_CONFIGURED: add the Bright Data API key as the Supabase secret BRIGHTDATA_API_KEY");
   const r = await fetch("https://api.brightdata.com" + path, { ...opts, headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" } });
   const t = await r.text(); let j: any = null; try { j = JSON.parse(t); } catch (_) { /* text or NDJSON */ }
-  if (!r.ok) { const e: any = new Error(`Bright Data ${r.status}: ${(j && (j.error || j.message || j.errors && JSON.stringify(j.errors))) || t.slice(0, 240)}`); e.status = r.status; throw e; }
+  if (!r.ok) {
+    const det = j && Array.isArray(j.errors) && j.errors.length ? " (" + j.errors.slice(0, 3).map((x: any) => Array.isArray(x) ? x.join(": ") : JSON.stringify(x)).join("; ") + ")" : "";
+    const e: any = new Error(`Bright Data ${r.status}: ${(j && (j.error || j.message)) || t.slice(0, 240)}${det}`); e.status = r.status; e.body = j; throw e;
+  }
   if (j == null && t.trim().startsWith("{")) j = t.trim().split(/\r?\n/).filter(Boolean).map((l) => { try { return JSON.parse(l); } catch (_) { return null; } }).filter(Boolean);
   return j ?? t;
 }
 async function trigger(engine: string, inputs: any[]) {
   const ds = (ENGINES as any)[engine].dataset, q = `/datasets/v3/trigger?dataset_id=${ds}&include_errors=true&format=json`;
   try { return await bd(q, { method: "POST", body: JSON.stringify({ input: inputs }) }); }
-  catch (e: any) { if (e.status === 400 || e.status === 422) return await bd(q, { method: "POST", body: JSON.stringify(inputs) }); throw e; }
+  catch (e: any) {
+    // some scrapers take a plain list instead of { input: [...] }; only retry for that, and keep the first error otherwise
+    if ((e.status === 400 || e.status === 422) && /input|format|array|json/i.test(e.message) && !/not active|credential|auth/i.test(e.message)) {
+      try { return await bd(q, { method: "POST", body: JSON.stringify(inputs) }); } catch (e2: any) { throw new Error(`${e.message} / retry: ${e2.message}`); }
+    }
+    throw e;
+  }
 }
 
 const DEFAULTS = {
@@ -150,8 +159,14 @@ Deno.serve(async (req) => {
     const admin = me.role === "admin" || me.role === "cmo";
     if (action === "status") {
       const s = clean(await settings());
+      let account: any = null;
+      if (Deno.env.get("BRIGHTDATA_API_KEY")) {
+        try { const a = await Promise.race([bd("/status"), new Promise((_, rej) => setTimeout(() => rej(new Error("no answer")), 6000))]) as any;
+          account = { status: a && a.status, canRequest: a && a.can_make_requests, reason: a && a.auth_fail_reason, customer: a && a.customer }; }
+        catch (e) { account = { error: String((e as Error).message || e).slice(0, 200) }; }
+      }
       const running = await rj("ai_vis_runs?status=eq.running&select=id,started_at,jobs&limit=1");
-      return json({ ok: true, configured: !!Deno.env.get("BRIGHTDATA_API_KEY"), canRun: admin, settings: s, estimate: estimate(s),
+      return json({ ok: true, configured: !!Deno.env.get("BRIGHTDATA_API_KEY"), account, canRun: admin, settings: s, estimate: estimate(s),
         running: running && running[0] ? { id: running[0].id, started_at: running[0].started_at, jobs: (running[0].jobs || []).map((j: any) => ({ engine: j.engine, status: j.status, count: j.count || 0, error: j.error || j.lastError || "" })) } : null });
     }
     if (action === "collect") return json({ ok: true, ...(await collect()) });
