@@ -2,13 +2,16 @@
 // Comments: comments {channel}, reply, hide_comment, delete_reply, mark_comment, suggest_replies (Gemini when GEMINI_API_KEY is set, else templates).
 // Actions (Admin / CMO only): status, ig_connect {token}, ig_disconnect, ig_publish {kind: "post"|"story", media_url, media_type: "image"|"video", caption, post_id}
 // The Instagram token is kept in public.social_accounts (no client access) and refreshed automatically after 30 days.
+// YouTube (youtube.ts): yt_status, yt_meta, yt_videos, yt_upload_start, yt_after_upload, yt_update, yt_playlist_create, and
+//   binary pieces sent with ?action=yt_chunk | yt_thumb | yt_caption. Comments: channel "youtube".
+import * as Y from "./youtube.ts";
 const SUPA_URL = Deno.env.get("SUPABASE_URL") || "";
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 const IGB = "https://graph.instagram.com/v23.0", FBB = "https://graph.facebook.com/v23.0";
 // Two kinds of token work: an Instagram-login token (graph.instagram.com) or a Meta system-user token from a business
 // portfolio (graph.facebook.com, never expires). The account row remembers which one (base).
 let IG = IGB;
-const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-upload-url, x-start, x-total", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...CORS, "Content-Type": "application/json" } });
 
 async function rest(path: string, opts: RequestInit = {}) {
@@ -113,6 +116,7 @@ async function commentState(ids: string[]) {
 async function setState(row: Record<string, unknown>) {
   await rest("social_comment_state", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify([{ at: new Date().toISOString(), ...row }]) });
 }
+const chOf = (c: unknown) => c === "linkedin" ? "linkedin" : c === "youtube" ? "youtube" : "instagram";
 function permHelp(e: unknown, ch: string) {
   const m = String((e as Error).message || e);
   if (ch === "instagram" && /permission|not authorized|\(#10\)|\(#200\)|#3\b|capability/i.test(m))
@@ -208,14 +212,14 @@ async function aiReplies(o: { channel: string; post: string; comment: string; us
     `CONVERSATION (oldest first):\n${o.post.slice(0, 4000)}`,
     `LATEST MESSAGE from ${o.user || "the customer"}:\n${o.comment.slice(0, 1000)}`,
   ] : [
-    `You write replies to comments on ${o.channel === "linkedin" ? "a LinkedIn company page" : "an Instagram business account"} for QNu Labs.`,
+    `You write replies to comments on ${o.channel === "linkedin" ? "a LinkedIn company page" : o.channel === "youtube" ? "videos on the YouTube channel" : "an Instagram business account"} for QNu Labs.`,
     `Brand guidelines: ${o.guide}`,
     "Write exactly 3 different replies to the comment below:",
     "1. short and warm,",
     "2. helpful, adding one relevant point from the post,",
     "3. a clear next step (for example a direct message), only if it fits; otherwise another warm reply.",
     `Rules: reply in the same language as the comment; ${o.channel === "instagram" ? `start each reply with @${o.user}; keep each under 220 characters` : "keep each under 400 characters; do not use @mentions"}; no emojis, no hashtags; never invent facts, prices, dates or promises; do not argue; if the comment is spam or abusive, write polite neutral replies.`,
-    `POST:\n${o.post.slice(0, 1500)}`,
+    `${o.channel === "youtube" ? "VIDEO TITLE" : "POST"}:\n${o.post.slice(0, 1500)}`,
     `COMMENT by ${o.user || "a follower"}:\n${o.comment.slice(0, 1000)}`,
   ]).join("\n");
   const models = [Deno.env.get("GEMINI_MODEL") || "gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.5-flash"];
@@ -339,14 +343,75 @@ async function dmThread(x: DM, conv: { id: string; updated_time?: string }) {
     window_until: lastTheirs ? new Date(new Date(lastTheirs.at).getTime() + 24 * 3600e3).toISOString() : null, messages: msgs };
 }
 
+// ── YouTube ──
+async function ytBinary(action: string, url: URL, req: Request, user: { email: string }) {
+  try {
+    const t = await Y.ytToken(rest);
+    if (!Y.canPublish(t.scope)) return json({ error: "The YouTube sign-in only allows reading. Press Connect YouTube under Social Media → Connections and allow managing videos." }, 403);
+    const bytes = new Uint8Array(await req.arrayBuffer());
+    if (action === "yt_chunk") {
+      const start = Number(req.headers.get("x-start") || "0"), total = Number(req.headers.get("x-total") || "0");
+      const r: any = await Y.sendPiece(t.token, req.headers.get("x-upload-url") || "", start, total, start < 0 ? null : bytes);
+      if (r.done) await log({ post_id: Number(url.searchParams.get("post_id")) || null, channel: "youtube", status: "posted", by_email: user.email, permalink: `https://youtu.be/${r.video.id}`, message: ("Uploaded: " + (r.video.title || "") + " (" + (r.video.privacy || "") + ")").slice(0, 500) });
+      return json({ ok: true, ...r });
+    }
+    const vid = url.searchParams.get("video") || "";
+    if (!vid) return json({ error: "Which video?" }, 400);
+    if (action === "yt_thumb") { await Y.setThumbnail(t.token, vid, bytes, req.headers.get("content-type") || "image/jpeg"); return json({ ok: true }); }
+    if (action === "yt_caption") { await Y.addCaption(t.token, vid, url.searchParams.get("lang") || "en", url.searchParams.get("name") || "", bytes); return json({ ok: true }); }
+    return json({ error: "Unknown action" }, 400);
+  } catch (e) { return json({ error: String((e as Error).message || e), retry: !!(e as any).retry }, 500); }
+}
+async function ytAction(body: any, user: { email: string }) {
+  try {
+    if (body.action === "yt_status") {
+      try {
+        const t = await Y.ytToken(rest);
+        const a = await Y.ytAccount(rest), aud = await (await rest("social_settings?key=in.(yt_audited,yt_footer)&select=key,value")).json();
+        const set: Record<string, string> = {}; (Array.isArray(aud) ? aud : []).forEach((r: any) => set[r.key] = r.value);
+        return json({ ok: true, connected: true, channel: t.title, channel_id: t.ch, since: a && a.token_set_at, canPublish: Y.canPublish(t.scope), audited: set.yt_audited === "yes", footer: set.yt_footer || "" });
+      } catch (e) { return json({ ok: true, connected: false, error: String((e as Error).message || e) }); }
+    }
+    const t = await Y.ytToken(rest);
+    if (body.action === "yt_meta") return json({ ok: true, ...(await Y.meta(t.token)) });
+    if (body.action === "yt_videos") return json({ ok: true, ...(await Y.listVideos(t.token, String(body.uploads || ""), String(body.page || ""))) });
+    if (!Y.canPublish(t.scope)) return json({ error: "The YouTube sign-in only allows reading. Press Connect YouTube under Social Media → Connections and allow managing videos." }, 403);
+    if (body.action === "yt_upload_start") {
+      const m = body.meta || {};
+      if (!String(m.title || "").trim()) return json({ error: "Add a title." }, 400);
+      const size = Number(body.size) || 0; if (!size) return json({ error: "Pick a video file." }, 400);
+      return json({ ok: true, upload: await Y.startUpload(t.token, m, size, String(body.mime || "video/*")) });
+    }
+    if (body.action === "yt_after_upload") return json({ ok: true, playlists: await Y.addToPlaylists(t.token, String(body.video || ""), Array.isArray(body.playlists) ? body.playlists : []) });
+    if (body.action === "yt_update") {
+      const v = await Y.updateVideo(t.token, body.meta || {});
+      const pl = Array.isArray(body.playlists) && body.playlists.length ? await Y.addToPlaylists(t.token, v.id, body.playlists) : [];
+      await log({ channel: "youtube", status: "posted", by_email: user.email, permalink: `https://youtu.be/${v.id}`, message: ("Details updated: " + v.title).slice(0, 500) });
+      return json({ ok: true, video: v, playlists: pl });
+    }
+    if (body.action === "yt_playlist_create") {
+      const title = String(body.title || "").trim().slice(0, 150); if (!title) return json({ error: "Name the playlist." }, 400);
+      const p = await Y.yt(t.token, "playlists?part=snippet,status", { method: "POST", body: JSON.stringify({ snippet: { title, description: String(body.description || "").slice(0, 5000) }, status: { privacyStatus: ["public", "unlisted", "private"].includes(body.privacy) ? body.privacy : "public" } }) });
+      return json({ ok: true, playlist: { id: p.id, title: p.snippet.title, count: 0 } });
+    }
+    return json({ error: "Unknown action" }, 400);
+  } catch (e) {
+    if (body.action === "yt_update") await log({ channel: "youtube", status: "failed", by_email: user.email, message: String((e as Error).message || e).slice(0, 500) });
+    return json({ error: String((e as Error).message || e) }, 500);
+  }
+}
+
 async function log(row: Record<string, unknown>) { await rest("social_post_log", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify([row]) }); }
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
-  let body: any = {}; try { body = await req.json(); } catch (_) {}
+  const url = new URL(req.url), bin = url.searchParams.get("action") || "";
+  let body: any = {}; if (!bin) { try { body = await req.json(); } catch (_) {} }
   const user = await adminUser((req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, ""));
   if (!user) return json({ error: "Only Admin and CMO can do this." }, 401);
+  if (bin) return await ytBinary(bin, url, req, user);
   try {
+    if (String(body.action || "").startsWith("yt_")) return await ytAction(body, user);
     if (body.action === "status") {
       const a = await account();
       const ai = !!Deno.env.get("GEMINI_API_KEY");
@@ -501,9 +566,11 @@ Deno.serve(async (req) => {
       return json({ ok: true, source: "template", replies: templateReplies(lastTheirs, o.user, "instagram_dm") });
     }
     if (body.action === "comments") {
-      const ch = body.channel === "linkedin" ? "linkedin" : "instagram", limit = Math.min(Math.max(parseInt(body.limit, 10) || 12, 1), 30);
+      const ch = chOf(body.channel), limit = Math.min(Math.max(parseInt(body.limit, 10) || 12, 1), 30);
       try {
-        const r: any = ch === "linkedin" ? await liComments(limit) : await igComments(limit);
+        let r: any;
+        if (ch === "youtube") { const t = await Y.ytToken(rest); r = await Y.ytComments(t.token, t.ch, t.title, limit); }
+        else r = ch === "linkedin" ? await liComments(limit) : await igComments(limit);
         const ids: string[] = []; r.posts.forEach((p: any) => p.comments.forEach((c: any) => ids.push(c.id)));
         const st = await commentState(ids);
         r.posts.forEach((p: any) => p.comments.forEach((c: any) => { const s = st[c.id]; if (s) { c.state = s.status; c.state_by = s.by_email; c.state_at = s.at; } }));
@@ -511,11 +578,15 @@ Deno.serve(async (req) => {
       } catch (e) { return json({ error: permHelp(e, ch) }, 500); }
     }
     if (body.action === "reply") {
-      const ch = body.channel === "linkedin" ? "linkedin" : "instagram", msg = String(body.message || "").trim(), cid = String(body.comment_id || "");
+      const ch = chOf(body.channel), msg = String(body.message || "").trim(), cid = String(body.comment_id || "");
       if (!msg || !cid) return json({ error: "Write a reply first." }, 400);
+      const logCh = ch === "linkedin" ? "li_reply" : ch === "youtube" ? "yt_reply" : "ig_reply";
       try {
         let rid = "";
-        if (ch === "instagram") {
+        if (ch === "youtube") {
+          const t = await Y.ytToken(rest);
+          rid = (await Y.yt(t.token, "comments?part=snippet", { method: "POST", body: JSON.stringify({ snippet: { parentId: cid, textOriginal: msg.slice(0, 10000) } }) })).id || "";
+        } else if (ch === "instagram") {
           const a = await account(); if (!a || !a.token) return json({ error: "Instagram is not connected yet." }, 400);
           rid = (await igPost(`${cid}/replies`, { message: msg.slice(0, 2200) }, await freshToken(a))).id || "";
         } else {
@@ -526,12 +597,26 @@ Deno.serve(async (req) => {
           const d = await liJson(r); rid = d.commentUrn || d.id || r.headers.get("x-restli-id") || "";
         }
         await setState({ comment_id: cid, channel: ch, post_ref: String(body.post_id || ""), status: "replied", reply_text: msg, comment_text: String(body.comment_text || "").slice(0, 2000), by_email: user.email });
-        await log({ channel: ch === "linkedin" ? "li_reply" : "ig_reply", status: "posted", by_email: user.email, permalink: String(body.link || ""), message: ("Reply: " + msg).slice(0, 500) });
+        await log({ channel: logCh, status: "posted", by_email: user.email, permalink: String(body.link || ""), message: ("Reply: " + msg).slice(0, 500) });
         return json({ ok: true, id: rid });
       } catch (e) {
-        await log({ channel: ch === "linkedin" ? "li_reply" : "ig_reply", status: "failed", by_email: user.email, permalink: String(body.link || ""), message: String((e as Error).message || e).slice(0, 500) });
+        await log({ channel: logCh, status: "failed", by_email: user.email, permalink: String(body.link || ""), message: String((e as Error).message || e).slice(0, 500) });
         return json({ error: permHelp(e, ch) }, 500);
       }
+    }
+    if (body.action === "hide_comment" && body.channel === "youtube") {
+      const t = await Y.ytToken(rest);
+      try { await Y.yt(t.token, `comments/setModerationStatus?id=${encodeURIComponent(String(body.comment_id))}&moderationStatus=${body.hide === false ? "published" : "heldForReview"}`, { method: "POST" }); }
+      catch (e) { return json({ error: String((e as Error).message || e) }, 500); }
+      await setState({ comment_id: String(body.comment_id), channel: "youtube", status: body.hide === false ? "" : "hidden", by_email: user.email });
+      return json({ ok: true });
+    }
+    if (body.action === "delete_reply" && body.channel === "youtube") {
+      const t = await Y.ytToken(rest);
+      try { await Y.yt(t.token, `comments?id=${encodeURIComponent(String(body.comment_id))}`, { method: "DELETE" }); } catch (e) { return json({ error: String((e as Error).message || e) }, 500); }
+      await log({ channel: "yt_reply", status: "deleted", by_email: user.email, message: "Reply deleted" });
+      if (body.parent_id) await setState({ comment_id: String(body.parent_id), channel: "youtube", status: "", by_email: user.email });
+      return json({ ok: true });
     }
     if (body.action === "hide_comment") {
       const a = await account(); if (!a || !a.token) return json({ error: "Instagram is not connected yet." }, 400);
@@ -549,11 +634,11 @@ Deno.serve(async (req) => {
       return json({ ok: true });
     }
     if (body.action === "mark_comment") {
-      await setState({ comment_id: String(body.comment_id), channel: body.channel === "linkedin" ? "linkedin" : "instagram", status: body.status === "done" ? "done" : "", by_email: user.email });
+      await setState({ comment_id: String(body.comment_id), channel: chOf(body.channel), status: body.status === "done" ? "done" : "", by_email: user.email });
       return json({ ok: true });
     }
     if (body.action === "suggest_replies") {
-      const ch = body.channel === "linkedin" ? "linkedin" : "instagram";
+      const ch = chOf(body.channel);
       const o = { channel: ch, post: String(body.post_text || ""), comment: String(body.comment || ""), user: String(body.user || "").replace(/^@/, ""), guide: "" };
       const g = await (await rest("social_settings?key=eq.reply_guidelines&select=value")).json();
       o.guide = (Array.isArray(g) && g[0] && String(g[0].value || "").trim()) || DEFAULT_GUIDE;

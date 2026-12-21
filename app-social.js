@@ -30,6 +30,7 @@ async function loadSocial() {
       <div class="page-sub">Write one post, check how it reads on each channel, then publish.</div></div>
       <div class="page-actions" style="display:flex;gap:8px">
         <button class="btn btn-sm ${socTab === 'compose' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('compose')">Compose</button>
+        ${socCanPublish() ? `<button class="btn btn-sm ${socTab === 'youtube' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('youtube')">YouTube</button>` : ''}
         <button class="btn btn-sm ${socTab === 'posts' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('posts')">Posts and activity log</button>
         ${socCanPublish() ? `<button class="btn btn-sm ${socTab === 'comments' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('comments')">Comments</button>` : ''}
         ${socCanPublish() && SOC_SHOW_MESSAGES ? `<button class="btn btn-sm ${socTab === 'messages' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('messages')">Messages</button>` : ''}
@@ -47,6 +48,7 @@ function socRender() {
   if (socTab === 'comments' && socCanPublish()) return socRenderComments();
   if (socTab === 'messages' && socCanPublish() && SOC_SHOW_MESSAGES) return socRenderMessages();
   if (socTab === 'setup') return socRenderSetup();
+  if (socTab === 'youtube' && socCanPublish() && typeof socRenderYt === 'function') return socRenderYt();
   socRenderCompose();
 }
 
@@ -364,7 +366,7 @@ async function socRenderPosts() {
     const [posts, log] = await Promise.all([sbFetch('social_posts?select=*&order=updated_at.desc&limit=200'), sbFetch('social_post_log?select=*&order=at.desc&limit=500')]);
     socList = posts || [];
     const dt = v => v ? new Date(v).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
-    const lab = k => (SOC_CH.find(c => c[0] === k) || [0, { ig_reply: 'Instagram comment reply', li_reply: 'LinkedIn comment reply', ig_dm: 'Instagram message' }[k] || k])[1];
+    const lab = k => (SOC_CH.find(c => c[0] === k) || [0, { ig_reply: 'Instagram comment reply', li_reply: 'LinkedIn comment reply', ig_dm: 'Instagram message', youtube: 'YouTube', yt_reply: 'YouTube comment reply' }[k] || k])[1];
     const stCol = { posted: '#10B981', opened: '#F59E0B', failed: '#EF4444', deleted: '#6B7280' }, stLab = { posted: 'Posted', opened: 'Opened to post', failed: 'Failed', deleted: 'Deleted' };
     b.innerHTML = `<div class="card card-pad" style="margin-bottom:16px"><div style="font-weight:800;margin-bottom:8px">Posts</div>
       ${socList.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Updated</th><th>Title / text</th><th>Channels</th><th>Status</th><th>By</th><th></th></tr></thead><tbody>
@@ -382,6 +384,7 @@ async function socRenderPosts() {
 }
 function socOpenPost(id) {
   const p = socList.find(x => x.id === id); if (!p) return;
+  if (p.channels && p.channels.youtube && typeof socYtOpenDraft === 'function') return socYtOpenDraft(p);
   socPost = Object.assign(socBlank(), p, { channels: Object.assign({}, p.channels || {}), texts: Object.assign({}, p.texts || {}) });
   socEdited = {}; Object.keys(socPost.texts).forEach(k => { if (socPost.texts[k] !== socAuto(k)) socEdited[k] = true; });
   socTab = 'compose'; loadSocial();
@@ -427,7 +430,8 @@ function socRenderSetup() {
     <textarea id="socGuide" class="field-input" rows="5" placeholder="Leave empty to use the built-in QNu Labs guidelines">${esc(socSettings.reply_guidelines || '')}</textarea>
     <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-secondary btn-sm" onclick="socSaveSetting('reply_guidelines', $('socGuide').value)">Save guidelines</button>
       <button class="btn btn-secondary btn-sm" onclick="socGuideDefault()">Show built-in guidelines</button></div>
-  </div>`;
+  </div>${typeof socYtSetupHtml === 'function' ? socYtSetupHtml() : ''}`;
+  if (typeof socYtSetupLoad === 'function') socYtSetupLoad();
 }
 async function socLiConnect() {
   try {
@@ -480,7 +484,7 @@ async function socRenderComments(reload) {
   let all = 0, needs = 0;
   if (d) d.posts.forEach(p => p.comments.forEach(c => { if (!c.own) all++; if (socCmNeeds(c)) needs++; }));
   const top = `<div class="card card-pad" style="margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-      ${chBtn('instagram', 'Instagram', '#C13584')}${chBtn('linkedin', 'LinkedIn', '#0A66C2')}
+      ${chBtn('instagram', 'Instagram', '#C13584')}${chBtn('linkedin', 'LinkedIn', '#0A66C2')}${chBtn('youtube', 'YouTube', '#FF0000')}
       <span style="width:1px;height:22px;background:var(--border);margin:0 4px"></span>
       <button class="btn btn-sm ${socCm.filter === 'needs' ? 'btn-primary' : 'btn-secondary'}" onclick="socCmFilter('needs')">Needs reply (${needs})</button>
       <button class="btn btn-sm ${socCm.filter === 'all' ? 'btn-primary' : 'btn-secondary'}" onclick="socCmFilter('all')">All comments (${all})</button>
@@ -508,12 +512,12 @@ async function socRenderComments(reload) {
     <div class="empty-sub">${socCm.filter === 'needs' ? 'Every comment on the latest posts has a reply, or was marked done.' : 'Comments on the latest posts will show here.'}</div></div></div>`);
 }
 function socCmCard(p, c) {
-  const i = socCm.idx.push({ p, c }) - 1, ig = socCm.channel === 'instagram';
+  const i = socCm.idx.push({ p, c }) - 1, ig = socCm.channel === 'instagram', yt = socCm.channel === 'youtube';
   const chip = (t, col) => `<span style="font-size:10px;font-weight:700;border-radius:20px;padding:2px 9px;color:${col};background:${col}1a">${t}</span>`;
   const st = socCmNeeds(c) ? chip('Needs reply', '#B45309') : c.hidden || c.state === 'hidden' ? chip('Hidden', '#6B7280') : c.state === 'done' ? chip('Marked done', '#6B7280') : chip('Replied', '#10B981');
   const reps = (c.replies || []).map(r => `<div style="margin:6px 0 0 18px;padding:7px 10px;border-left:3px solid ${r.own ? '#FF4801' : 'var(--border)'};background:${r.own ? 'rgba(255,72,1,.05)' : 'transparent'};border-radius:0 6px 6px 0;font-size:12.5px">
       <b>${r.own ? 'QNu Labs (you)' : esc(ig ? '@' + r.user : r.user)}</b> <span style="color:var(--muted);font-size:11px">${socAgo(r.at)}</span>
-      ${r.own && ig ? `<button class="btn btn-xs btn-secondary" style="float:right" onclick="socCmDelete(${i},'${esc(r.id)}')">Delete</button>` : ''}<div style="margin-top:2px;white-space:pre-wrap">${esc(r.text)}</div></div>`).join('');
+      ${r.own && (ig || yt) ? `<button class="btn btn-xs btn-secondary" style="float:right" onclick="socCmDelete(${i},'${esc(r.id)}')">Delete</button>` : ''}<div style="margin-top:2px;white-space:pre-wrap">${esc(r.text)}</div></div>`).join('');
   const s = socCm.sugg[i];
   return `<div id="socCm${i}" style="border-top:1px solid var(--border);padding:12px 0">
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:13px">${esc(ig ? '@' + c.user : c.user)}</b><span style="color:var(--muted);font-size:11px">${socAgo(c.at)}${c.likes ? ' · ' + c.likes + ' likes' : ''}</span>${st}
@@ -524,7 +528,7 @@ function socCmCard(p, c) {
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
       <button class="btn btn-primary btn-sm" onclick="socCmReply(${i},this)">Post reply</button>
       <button class="btn btn-secondary btn-sm" onclick="socCmSuggest(${i},this)">${s ? 'Suggest again' : 'Suggest replies'}</button>
-      ${ig ? `<button class="btn btn-secondary btn-sm" onclick="socCmHide(${i},${c.hidden || c.state === 'hidden' ? 'false' : 'true'})">${c.hidden || c.state === 'hidden' ? 'Unhide' : 'Hide comment'}</button>` : ''}
+      ${ig || yt ? `<button class="btn btn-secondary btn-sm" onclick="socCmHide(${i},${c.hidden || c.state === 'hidden' ? 'false' : 'true'})">${c.hidden || c.state === 'hidden' ? 'Unhide' : 'Hide comment'}</button>` : ''}
       <button class="btn btn-secondary btn-sm" onclick="socCmMark(${i},'${c.state === 'done' ? '' : 'done'}')">${c.state === 'done' ? 'Undo done' : 'No reply needed'}</button></div></div>`;
 }
 function socCmSuggHtml(i, s) {
@@ -561,11 +565,11 @@ function socCmUse(i, k) {
 async function socCmReply(i, btn) {
   const x = socCm.idx[i], t = $('socCmT' + i); if (!x || !t) return;
   const msg = t.value.trim(); if (!msg) return toast('Write a reply first, or pick a suggestion', 'error');
-  const ig = socCm.channel === 'instagram';
-  if (!(await socAsk('Post this reply?', `<div style="font-size:12px;color:var(--muted)">Replying on ${ig ? 'Instagram' : 'LinkedIn'} to ${esc(ig ? '@' + x.c.user : x.c.user)}:</div>
+  const ig = socCm.channel === 'instagram', chName = { instagram: 'Instagram', linkedin: 'LinkedIn', youtube: 'YouTube' }[socCm.channel], chCol = { instagram: '#C13584', linkedin: '#0A66C2', youtube: '#FF0000' }[socCm.channel];
+  if (!(await socAsk('Post this reply?', `<div style="font-size:12px;color:var(--muted)">Replying on ${chName} to ${esc(ig ? '@' + x.c.user : x.c.user)}:</div>
       <div style="font-size:12.5px;margin:4px 0 10px;padding:8px 10px;border-left:3px solid var(--border);white-space:pre-wrap">${esc(x.c.text)}</div>
       <div style="font-size:12px;color:var(--muted)">Your reply, posted publicly as ${esc(socCm.data.own || 'QNu Labs')}:</div>
-      <div style="font-size:13.5px;margin-top:4px;padding:10px 12px;background:rgba(255,72,1,.06);border-radius:8px;white-space:pre-wrap">${esc(msg)}</div>`, 'Post reply', ig ? '#C13584' : '#0A66C2'))) return;
+      <div style="font-size:13.5px;margin-top:4px;padding:10px 12px;background:rgba(255,72,1,.06);border-radius:8px;white-space:pre-wrap">${esc(msg)}</div>`, 'Post reply', chCol))) return;
   btn.disabled = true; btn.textContent = 'Posting…';
   try {
     const r = await socCall({ action: 'reply', channel: socCm.channel, comment_id: x.c.id, message: msg, post_id: x.p.id, object: x.c.object || x.p.id, link: x.p.link, comment_text: x.c.text });
@@ -577,8 +581,8 @@ async function socCmReply(i, btn) {
 }
 async function socCmHide(i, hide) {
   const x = socCm.idx[i]; if (!x) return;
-  if (hide && !(await socAsk('Hide this comment?', 'Hidden comments stay visible to the person who wrote them, but nobody else sees them on the post. You can unhide it later.', 'Hide', '#6B7280'))) return;
-  try { await socCall({ action: 'hide_comment', comment_id: x.c.id, hide }); x.c.hidden = hide; x.c.state = hide ? 'hidden' : ''; toast(hide ? 'Comment hidden' : 'Comment visible again', 'success'); socRenderComments(); }
+  if (hide && !(await socAsk('Hide this comment?', socCm.channel === 'youtube' ? 'The comment moves to "Held for review" in YouTube Studio and nobody else sees it under the video. You can unhide it later.' : 'Hidden comments stay visible to the person who wrote them, but nobody else sees them on the post. You can unhide it later.', 'Hide', '#6B7280'))) return;
+  try { await socCall({ action: 'hide_comment', channel: socCm.channel, comment_id: x.c.id, hide }); x.c.hidden = hide; x.c.state = hide ? 'hidden' : ''; toast(hide ? 'Comment hidden' : 'Comment visible again', 'success'); socRenderComments(); }
   catch (e) { toast(e.message, 'error'); }
 }
 async function socCmMark(i, status) {
@@ -588,7 +592,7 @@ async function socCmMark(i, status) {
 }
 async function socCmDelete(i, rid) {
   const x = socCm.idx[i]; if (!x) return;
-  if (!(await socAsk('Delete this reply?', 'The reply will be removed from Instagram.', 'Delete', '#EF4444'))) return;
+  if (!(await socAsk('Delete this reply?', 'The reply will be removed from ' + ({ instagram: 'Instagram', youtube: 'YouTube' }[socCm.channel] || 'the post') + '.', 'Delete', '#EF4444'))) return;
   try { const left = (x.c.replies || []).filter(r => r.own && r.id !== rid).length;
     await socCall({ action: 'delete_reply', comment_id: rid, parent_id: left ? '' : x.c.id, channel: socCm.channel }); x.c.replies = (x.c.replies || []).filter(r => r.id !== rid); if (!x.c.replies.some(r => r.own) && x.c.state === 'replied') x.c.state = ''; toast('Reply deleted', 'success'); socRenderComments(); }
   catch (e) { toast(e.message, 'error'); }

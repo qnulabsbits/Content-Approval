@@ -474,7 +474,8 @@ async function syncYouTube(days) {
 
 // ── YouTube Analytics: one-time sign-in by someone who manages the channel (Connect YouTube), then any date range, history included ──
 const YT_REDIRECT = "https://oneview.qnulabs.in/youtube-callback.html";
-const YT_SCOPES = "https://www.googleapis.com/auth/yt-analytics.readonly https://www.googleapis.com/auth/youtube.readonly";
+// Analytics (read) plus managing videos, so Social Media can upload and edit videos and reply to comments with the same sign-in
+const YT_SCOPES = "https://www.googleapis.com/auth/yt-analytics.readonly https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.force-ssl";
 function ytClient() {
   const cid = Deno.env.get("GOOGLE_OAUTH_CLIENT_ID"), cs = Deno.env.get("GOOGLE_OAUTH_CLIENT_SECRET");
   if (!cid || !cs) throw new Error("NOT_CONFIGURED: add GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET (from the OneView analytics OAuth client) to the Supabase secrets");
