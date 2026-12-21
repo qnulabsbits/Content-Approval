@@ -54,20 +54,22 @@ function emlRender() {
 }
 
 /* ── Campaigns ── */
+let emlAllLoaded = false, emlSearchT = null;
+const emlRanged = () => !!(emlFrom && emlTo && (emlFilter === 'all' || emlFilter === 'sent'));
+const emlInRange = c => { if (!emlFrom || !emlTo) return true; const v = String(c.sentDate || c.scheduledAt || c.modifiedAt || '').slice(0, 10); return v >= emlFrom && v <= emlTo; };
 async function emlRenderCampaigns(reload, more) {
   const b = $('emlBody');
-  if (reload) { b.innerHTML = '<div class="loading-row"><span class="spinner"></span> Loading campaigns…</div>'; emlCamps = []; }
+  if (reload) { b.innerHTML = '<div class="loading-row"><span class="spinner"></span> Loading campaigns…</div>'; emlCamps = []; emlAllLoaded = false; }
   try {
     if (reload || more) {
-      const ranged = emlFrom && emlTo && (emlFilter === 'all' || emlFilter === 'sent');
-      const r = await emlCall(ranged ? { action: 'campaigns', startDate: new Date(emlFrom + 'T00:00:00+05:30').toISOString(), endDate: new Date(emlTo + 'T23:59:59+05:30').toISOString() }
-        : { action: 'campaigns', status: emlFilter === 'all' ? '' : emlFilter, limit: 50, offset: emlCamps.length });
+      const r = await emlCall(emlRanged() ? { action: 'campaigns', startDate: new Date(emlFrom + 'T00:00:00+05:30').toISOString(), endDate: new Date(emlTo + 'T23:59:59+05:30').toISOString() }
+        : (emlQ.trim() ? { action: 'campaigns', status: emlFilter === 'all' ? '' : emlFilter, all: true }
+        : { action: 'campaigns', status: emlFilter === 'all' ? '' : emlFilter, limit: 50, offset: emlCamps.length }));
       emlCamps = emlCamps.concat(r.campaigns); emlCount = r.count;
+      if (emlRanged() || emlQ.trim()) emlAllLoaded = true;
     }
   } catch (e) { b.innerHTML = `<div class="card card-pad" style="color:#c0392b">${esc(e.message)}</div>`; return; }
   const f = (k, l) => `<button class="btn btn-xs ${emlFilter === k ? 'btn-primary' : 'btn-secondary'}" onclick="emlFilter='${k}';emlRenderCampaigns(true)">${l}</button>`;
-  const inRange = c => { if (!emlFrom || !emlTo) return true; const v = String(c.sentDate || c.scheduledAt || c.modifiedAt || '').slice(0, 10); return v >= emlFrom && v <= emlTo; };
-  const q = emlQ.toLowerCase(), rows = emlCamps.filter(c => inRange(c) && (!q || (c.name + ' ' + c.subject).toLowerCase().includes(q)));
   const iso = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   const pb = (k, l) => `<button class="btn btn-xs ${emlPre === k ? 'btn-primary' : 'btn-secondary'}" onclick="emlPreset('${k}')">${l}</button>`;
   const dateBar = `<div class="card card-pad" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:14px;padding:10px 14px">
@@ -75,7 +77,7 @@ async function emlRenderCampaigns(reload, more) {
       <input type="date" id="emlFrom" class="field-input" value="${emlFrom}" style="width:auto;font-size:12px;padding:4px 6px"><span style="font-size:12px;color:var(--muted)">to</span>
       <input type="date" id="emlTo" class="field-input" value="${emlTo}" max="${iso(new Date())}" style="width:auto;font-size:12px;padding:4px 6px">
       <button class="btn btn-secondary btn-xs" onclick="emlApplyDates()">Apply</button></div>`;
-  const sent = emlCamps.filter(c => c.status === 'sent' && inRange(c)), tot = k => sent.reduce((s, c) => s + (c.stats[k] || 0), 0);
+  const sent = emlCamps.filter(c => c.status === 'sent' && emlInRange(c)), tot = k => sent.reduce((s, c) => s + (c.stats[k] || 0), 0);
   const fmtD = v => new Date(v + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
   const dl = tot('delivered') || tot('sent');
   b.innerHTML = dateBar + `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-bottom:14px">
@@ -84,18 +86,41 @@ async function emlRenderCampaigns(reload, more) {
     <div style="font-size:11px;color:var(--muted);margin:-6px 0 12px">Totals above are for the ${sent.length} campaign${sent.length === 1 ? '' : 's'} sent ${emlFrom && emlTo ? `from ${fmtD(emlFrom)} to ${fmtD(emlTo)}` : 'in the campaigns loaded below'}.</div>
     <div class="card card-pad">
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:10px">${f('all', 'All')}${f('draft', 'Drafts')}${f('queued', 'Scheduled')}${f('sent', 'Sent')}
-        <input class="field-input" placeholder="Search name or subject" value="${esc(emlQ)}" oninput="emlQ=this.value;emlRenderCampaigns()" style="margin-left:auto;max-width:260px;font-size:12px;padding:6px 8px">
+        <div style="margin-left:auto;position:relative"><input id="emlQ" class="field-input" placeholder="Search campaigns: name, subject or list" value="${esc(emlQ)}" oninput="emlSearch(this.value)" style="width:300px;max-width:100%;font-size:12px;padding:6px 26px 6px 8px">
+          ${emlQ ? `<span onclick="emlSearch('');$('emlQ').value=''" title="Clear" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);cursor:pointer;color:var(--muted);font-size:14px">✕</span>` : ''}</div>
         ${emlOv.canSend ? `<button class="btn btn-primary btn-sm" onclick="emlNew()">New email</button>` : ''}</div>
-      <div style="overflow:auto"><table class="table"><thead><tr><th>Campaign</th><th>Status</th><th>Date</th><th>Lists</th><th style="text-align:right">Sent</th><th style="text-align:right">Opened</th><th style="text-align:right">Clicked</th><th style="text-align:right">Unsub.</th><th style="text-align:right">Bounced</th></tr></thead><tbody>
-      ${rows.map(c => { const d = c.stats.delivered || c.stats.sent; return `<tr style="cursor:pointer" onclick="emlOpen(${c.id})">
+      <div id="emlQInfo" style="font-size:11.5px;color:var(--muted);margin:-4px 0 6px"></div>
+      <div style="overflow:auto"><table class="table"><thead><tr><th>Campaign</th><th>Status</th><th>Date</th><th>Lists</th><th style="text-align:right">Sent</th><th style="text-align:right">Opened</th><th style="text-align:right">Clicked</th><th style="text-align:right">Unsub.</th><th style="text-align:right">Bounced</th></tr></thead>
+      <tbody id="emlRows"></tbody></table></div><div id="emlMore"></div></div>`;
+  emlFillRows();
+}
+// only the rows change while typing, so the search box keeps its focus
+function emlFillRows() {
+  const box = $('emlRows'); if (!box) return;
+  const q = emlQ.trim().toLowerCase();
+  const rows = emlCamps.filter(c => emlInRange(c) && (!q || (c.name + ' ' + c.subject + ' ' + c.listIds.map(emlListName).join(' ')).toLowerCase().includes(q)));
+  box.innerHTML = rows.map(c => { const d = c.stats.delivered || c.stats.sent; return `<tr style="cursor:pointer" onclick="emlOpen(${c.id})">
         <td style="max-width:340px"><div style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.name)}</div><div style="font-size:11.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.subject || '')}</div></td>
         <td>${emlChip(c.status)}</td><td style="font-size:12px;white-space:nowrap">${esc(emlWhen(c.sentDate || c.scheduledAt || c.modifiedAt))}</td>
         <td style="font-size:12px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.listIds.map(emlListName).join(', ') || '–')}</td>
         <td style="text-align:right">${c.status === 'sent' ? emlN(c.stats.sent) : '–'}</td><td style="text-align:right">${c.status === 'sent' ? emlPct(c.stats.opens, d) : '–'}</td>
         <td style="text-align:right">${c.status === 'sent' ? emlPct(c.stats.clicks, d) : '–'}</td><td style="text-align:right">${c.status === 'sent' ? emlN(c.stats.unsubscribes) : '–'}</td>
-        <td style="text-align:right">${c.status === 'sent' ? emlN(c.stats.bounces) : '–'}</td></tr>`; }).join('') || `<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:24px">No campaigns${emlFilter !== 'all' ? ' with this status' : ''}.</td></tr>`}
-      </tbody></table></div>
-      ${emlCamps.length < emlCount && !(emlFrom && emlTo && (emlFilter === 'all' || emlFilter === 'sent')) ? `<div style="text-align:center;margin-top:10px"><button class="btn btn-secondary btn-sm" onclick="emlRenderCampaigns(false,true)">Load more (${emlCamps.length} of ${emlCount})</button></div>` : ''}</div>`;
+        <td style="text-align:right">${c.status === 'sent' ? emlN(c.stats.bounces) : '–'}</td></tr>`; }).join('')
+    || `<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:24px">${q ? `No campaign matches "${esc(emlQ.trim())}".` : `No campaigns${emlFilter !== 'all' ? ' with this status' : ''}.`}</td></tr>`;
+  const info = $('emlQInfo'); if (info) info.textContent = q ? `${rows.length} of ${emlCamps.filter(emlInRange).length} campaigns match` : '';
+  const more = $('emlMore');
+  if (more) more.innerHTML = !q && !emlAllLoaded && emlCamps.length < emlCount ? `<div style="text-align:center;margin-top:10px"><button class="btn btn-secondary btn-sm" onclick="emlRenderCampaigns(false,true)">Load more (${emlCamps.length} of ${emlCount})</button></div>` : '';
+}
+function emlSearch(v) {
+  emlQ = v; clearTimeout(emlSearchT);
+  emlSearchT = setTimeout(async () => {
+    if (emlQ.trim() && !emlAllLoaded && emlCamps.length < emlCount) {   // search every campaign, not only the first page
+      const info = $('emlQInfo'); if (info) info.textContent = `Searching all ${emlN(emlCount)} campaigns…`;
+      try { const r = await emlCall({ action: 'campaigns', status: emlFilter === 'all' ? '' : emlFilter, all: true }); emlCamps = r.campaigns; emlCount = r.count; emlAllLoaded = true; }
+      catch (e) { toast(e.message, 'error'); }
+    }
+    emlFillRows();
+  }, 250);
 }
 function emlPreset(k) {
   const now = new Date(), y = now.getFullYear(), m = now.getMonth(), iso = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -169,9 +194,10 @@ function emlRenderCompose() {
         <div><label class="field-label">Preview text (optional)</label><input class="field-input" id="emlPreview" value="${esc(d.previewText)}" placeholder="Short line shown after the subject"></div>
         <div><label class="field-label">Reply-to (optional)</label><input class="field-input" id="emlReply" value="${esc(d.replyTo)}" placeholder="e.g. marketing@qnulabs.com"></div>
       </div>
-      <label class="field-label" style="margin-top:12px">Send to lists</label>
-      <div style="border:1px solid var(--border);border-radius:8px;max-height:170px;overflow:auto;padding:4px 8px">
-        ${lists.map(l => `<label style="display:flex;gap:8px;align-items:center;font-size:13px;padding:4px 0;cursor:pointer"><input type="checkbox" value="${l.id}" ${d.listIds.map(String).includes(String(l.id)) ? 'checked' : ''} onchange="emlPickList(this)" style="accent-color:#FF4801">
+      <div style="display:flex;gap:8px;align-items:flex-end;margin-top:12px"><label class="field-label" style="margin:0;margin-right:auto">Send to lists</label>
+        ${lists.length > 6 ? `<input class="field-input" placeholder="Search lists" oninput="emlPickFilter(this.value)" style="max-width:200px;font-size:12px;padding:5px 8px">` : ''}</div>
+      <div id="emlPick" style="border:1px solid var(--border);border-radius:8px;max-height:170px;overflow:auto;padding:4px 8px;margin-top:4px">
+        ${lists.map(l => `<label data-n="${esc(String(l.name).toLowerCase())}" style="display:flex;gap:8px;align-items:center;font-size:13px;padding:4px 0;cursor:pointer"><input type="checkbox" value="${l.id}" ${d.listIds.map(String).includes(String(l.id)) ? 'checked' : ''} onchange="emlPickList(this)" style="accent-color:#FF4801">
           <span style="flex:1">${esc(l.name)}</span><span style="color:var(--muted);font-size:12px">${emlN(l.total)}</span></label>`).join('') || '<div style="font-size:12px;color:var(--muted);padding:6px">No lists in Brevo yet.</div>'}</div>
       <div id="emlReach" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:14px 0 6px">
@@ -208,6 +234,7 @@ function emlSyncFields() {
   if ($('emlPvSubj')) $('emlPvSubj').textContent = d.subject || 'Subject';
   if ($('emlPvPre')) $('emlPvPre').textContent = d.previewText || '';
 }
+function emlPickFilter(v) { const q = String(v || '').trim().toLowerCase(); document.querySelectorAll('#emlPick label').forEach(x => { x.style.display = !q || x.dataset.n.includes(q) || x.querySelector('input').checked ? 'flex' : 'none'; }); }
 function emlPickList(cb) {
   const s = new Set(emlDraft.listIds.map(String)); cb.checked ? s.add(cb.value) : s.delete(cb.value);
   emlDraft.listIds = [...s].map(Number); emlReach();
@@ -339,32 +366,89 @@ async function emlDuplicate(id) {
 }
 
 /* ── Lists and contacts ── */
+let emlLq = '', emlCq = '', emlListAll = {}, emlCqT = null;
 async function emlRenderLists(listId, offset) {
   const b = $('emlBody'), lists = emlOv.lists;
-  if (listId) emlListOpen = { id: listId, offset: offset || 0 };
+  if (listId) { if (!emlListOpen || emlListOpen.id !== listId) emlCq = ''; emlListOpen = { id: listId, offset: offset || 0 }; }
   const open = emlListOpen && lists.find(l => String(l.id) === String(emlListOpen.id));
   b.innerHTML = `<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start">
     <div class="card" style="flex:1 1 320px;max-width:440px;padding:0;overflow:hidden">
-      <div style="padding:12px 14px;font-weight:700;border-bottom:1px solid var(--border)">${lists.length} lists · ${emlN(lists.reduce((s, l) => s + (l.total || 0), 0))} contacts in total</div>
-      <div style="max-height:70vh;overflow:auto">${lists.map(l => `<div onclick="emlRenderLists(${l.id},0)" style="cursor:pointer;display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--border);background:${open && open.id === l.id ? 'rgba(255,72,1,.07)' : 'transparent'}">
-        <div style="flex:1;min-width:0"><div style="font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(l.name)}</div>${l.blacklisted ? `<div style="font-size:11px;color:var(--muted)">${emlN(l.blacklisted)} unsubscribed or blocked</div>` : ''}</div>
-        <b style="font-size:13px">${emlN(l.total)}</b></div>`).join('') || '<div style="padding:20px;color:var(--muted);font-size:13px">No lists yet.</div>'}</div></div>
+      <div style="padding:12px 14px;border-bottom:1px solid var(--border)">
+        <div style="font-weight:700;margin-bottom:8px">${lists.length} lists · ${emlN(lists.reduce((s, l) => s + (l.total || 0), 0))} contacts in total</div>
+        <input id="emlLq" class="field-input" placeholder="Search lists by name" value="${esc(emlLq)}" oninput="emlLq=this.value;emlFillLists()" style="font-size:12px;padding:6px 8px">
+        <div style="display:flex;gap:6px;margin-top:8px"><input id="emlFind" class="field-input" placeholder="Find a contact by email" style="font-size:12px;padding:6px 8px;flex:1" onkeydown="if(event.key==='Enter')emlFindContact()">
+          <button class="btn btn-secondary btn-xs" onclick="emlFindContact()">Find</button></div></div>
+      <div id="emlListItems" style="max-height:64vh;overflow:auto"></div></div>
     <div class="card card-pad" id="emlContacts" style="flex:2 1 460px;min-width:0">${open ? '<div class="loading-row"><span class="spinner"></span> Loading contacts…</div>' : '<div style="color:var(--muted);font-size:13px;padding:30px;text-align:center">Pick a list to see its contacts.</div>'}</div></div>`;
+  emlFillLists();
   if (!open) return;
+  if (emlCq.trim()) return emlContactSearch(emlCq, true);
   try {
     const r = await emlCall({ action: 'list_contacts', id: open.id, limit: 50, offset: emlListOpen.offset });
-    const from = emlListOpen.offset + 1, to = emlListOpen.offset + r.contacts.length;
-    $('emlContacts').innerHTML = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><b style="font-size:14px;margin-right:auto">${esc(open.name)}</b>
-        <span style="font-size:12px;color:var(--muted)">${r.count ? `${emlN(from)}–${emlN(to)} of ${emlN(r.count)}` : ''}</span>
-        ${emlListOpen.offset > 0 ? `<button class="btn btn-secondary btn-xs" onclick="emlRenderLists(${open.id},${Math.max(0, emlListOpen.offset - 50)})">Previous</button>` : ''}
-        ${to < r.count ? `<button class="btn btn-secondary btn-xs" onclick="emlRenderLists(${open.id},${emlListOpen.offset + 50})">Next</button>` : ''}
-        ${emlOv.canSend ? `<button class="btn btn-primary btn-xs" onclick="emlNew();emlDraft.listIds=[${open.id}];emlRenderCompose()">Email this list</button>` : ''}</div>
-      <div style="overflow:auto"><table class="table"><thead><tr><th>Email</th><th>Name</th><th>Company</th><th>Added</th><th>Status</th></tr></thead><tbody>
-      ${r.contacts.map(c => `<tr><td style="font-size:12.5px">${esc(c.email || '')}</td><td style="font-size:12.5px">${esc(c.name || '')}</td><td style="font-size:12.5px">${esc(c.company || '')}</td>
-        <td style="font-size:12px;white-space:nowrap">${esc(c.createdAt ? new Date(c.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '')}</td>
-        <td>${c.blacklisted ? '<span style="font-size:10.5px;font-weight:700;color:#c0392b">Unsubscribed</span>' : '<span style="font-size:10.5px;font-weight:700;color:#10B981">Subscribed</span>'}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:20px">No contacts in this list.</td></tr>'}
-      </tbody></table></div>`;
+    emlContactsView(open, r.contacts, r.count, false);
   } catch (e) { $('emlContacts').innerHTML = `<div style="color:#c0392b">${esc(e.message)}</div>`; }
+}
+function emlFillLists() {
+  const el = $('emlListItems'); if (!el) return;
+  const q = emlLq.trim().toLowerCase(), open = emlListOpen && emlListOpen.id;
+  const rows = emlOv.lists.filter(l => !q || String(l.name).toLowerCase().includes(q));
+  el.innerHTML = rows.map(l => `<div onclick="emlRenderLists(${l.id},0)" style="cursor:pointer;display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--border);background:${String(open) === String(l.id) ? 'rgba(255,72,1,.07)' : 'transparent'}">
+      <div style="flex:1;min-width:0"><div style="font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(l.name)}</div>${l.blacklisted ? `<div style="font-size:11px;color:var(--muted)">${emlN(l.blacklisted)} unsubscribed or blocked</div>` : ''}</div>
+      <b style="font-size:13px">${emlN(l.total)}</b></div>`).join('') || `<div style="padding:20px;color:var(--muted);font-size:13px">${q ? 'No list matches.' : 'No lists yet.'}</div>`;
+}
+let emlCSearching = false;
+function emlContactsView(open, contacts, count, searching) {
+  const box = $('emlContacts'); if (!box) return;
+  emlCSearching = !!searching;
+  const from = emlListOpen.offset + 1, to = emlListOpen.offset + contacts.length;
+  box.innerHTML = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><b style="font-size:14px;margin-right:auto">${esc(open.name)}</b>
+      ${emlOv.canSend ? `<button class="btn btn-primary btn-xs" onclick="emlNew();emlDraft.listIds=[${open.id}];emlRenderCompose()">Email this list</button>` : ''}</div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+      <div style="position:relative;flex:1;min-width:220px"><input id="emlCq" class="field-input" placeholder="Search this list: email, name or company" value="${esc(emlCq)}" oninput="emlContactSearch(this.value)" style="font-size:12px;padding:6px 26px 6px 8px">
+        ${emlCq ? `<span onclick="emlCq='';emlRenderLists(${open.id},0)" title="Clear" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);cursor:pointer;color:var(--muted);font-size:14px">✕</span>` : ''}</div>
+      <span id="emlCInfo" style="font-size:12px;color:var(--muted)">${searching ? '' : (count ? `${emlN(from)}–${emlN(to)} of ${emlN(count)}` : '')}</span>
+      ${!searching && emlListOpen.offset > 0 ? `<button class="btn btn-secondary btn-xs" onclick="emlRenderLists(${open.id},${Math.max(0, emlListOpen.offset - 50)})">Previous</button>` : ''}
+      ${!searching && to < count ? `<button class="btn btn-secondary btn-xs" onclick="emlRenderLists(${open.id},${emlListOpen.offset + 50})">Next</button>` : ''}</div>
+    <div style="overflow:auto"><table class="table"><thead><tr><th>Email</th><th>Name</th><th>Company</th><th>Added</th><th>Status</th></tr></thead><tbody id="emlCRows">${emlContactRows(contacts)}</tbody></table></div>`;
+}
+function emlContactRows(list) {
+  return list.map(c => `<tr><td style="font-size:12.5px">${esc(c.email || '')}</td><td style="font-size:12.5px">${esc(c.name || '')}</td><td style="font-size:12.5px">${esc(c.company || '')}</td>
+    <td style="font-size:12px;white-space:nowrap">${esc(c.createdAt ? new Date(c.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '')}</td>
+    <td>${c.blacklisted ? '<span style="font-size:10.5px;font-weight:700;color:#c0392b">Unsubscribed</span>' : '<span style="font-size:10.5px;font-weight:700;color:#10B981">Subscribed</span>'}</td></tr>`).join('')
+    || '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:20px">No contacts found.</td></tr>';
+}
+// searching a list reads the whole list once (up to 10,000 contacts), then filters as you type
+function emlContactSearch(v, now) {
+  emlCq = v; clearTimeout(emlCqT);
+  emlCqT = setTimeout(async () => {
+    const open = emlListOpen && emlOv.lists.find(l => String(l.id) === String(emlListOpen.id)); if (!open) return;
+    if (!emlCq.trim()) return emlRenderLists(open.id, 0);
+    if (!$('emlCRows') || !emlCSearching) emlContactsView(open, [], 0, true);   // switch to search view (no paging)
+    const info = $('emlCInfo');
+    if (!emlListAll[open.id]) {
+      if (info) info.textContent = `Searching all ${emlN(open.total)} contacts…`;
+      try { emlListAll[open.id] = (await emlCall({ action: 'list_contacts', id: open.id, all: true })).contacts; }
+      catch (e) { toast(e.message, 'error'); return; }
+    }
+    const q = emlCq.trim().toLowerCase(), all = emlListAll[open.id];
+    const rows = all.filter(c => (c.email + ' ' + c.name + ' ' + c.company).toLowerCase().includes(q));
+    $('emlCRows').innerHTML = emlContactRows(rows.slice(0, 300));
+    $('emlCInfo').textContent = `${emlN(rows.length)} of ${emlN(all.length)} match${rows.length > 300 ? ' (first 300 shown)' : ''}`;
+    const inp = $('emlCq'); if (inp && document.activeElement !== inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+  }, now ? 0 : 300);
+}
+async function emlFindContact() {
+  const em = ($('emlFind').value || '').trim(); if (!em) return;
+  socModal('Contact', '<div class="loading-row"><span class="spinner"></span> Looking up…</div>', '');
+  try {
+    const r = await emlCall({ action: 'find_contact', email: em }), c = r.contact;
+    if (!c) return socModalBody(`<div style="font-size:13.5px">No contact with <b>${esc(em)}</b> in Brevo.</div>`, '<button class="btn btn-secondary btn-sm" onclick="socModalClose()">Close</button>');
+    const row = (l, v) => v ? `<div style="display:flex;gap:10px;font-size:13px;padding:4px 0"><span style="width:110px;color:var(--muted);flex:none">${l}</span><span style="min-width:0;word-break:break-word">${v}</span></div>` : '';
+    socModalBody(`${row('Email', esc(c.email))}${row('Name', esc(c.name))}${row('Company', esc(c.company))}
+      ${row('Status', c.blacklisted ? '<b style="color:#c0392b">Unsubscribed</b>' : '<b style="color:#10B981">Subscribed</b>')}
+      ${row('Lists', c.listIds.length ? c.listIds.map(id => `<a href="#" onclick="event.preventDefault();socModalClose();emlRenderLists(${id},0)" style="color:#FF4801">${esc(emlListName(id))}</a>`).join(', ') : 'Not in any list')}
+      ${row('Added', esc(emlWhen(c.createdAt)))}${row('Last change', esc(emlWhen(c.modifiedAt)))}`, '<button class="btn btn-secondary btn-sm" onclick="socModalClose()">Close</button>');
+  } catch (e) { socModalBody(`<div style="color:#c0392b">${esc(e.message)}</div>`, '<button class="btn btn-secondary btn-sm" onclick="socModalClose()">Close</button>'); }
 }
 
 /* ── Activity log ── */

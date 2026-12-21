@@ -101,6 +101,15 @@ Deno.serve(async (req) => {
         }
         return json({ ok: true, count: out.length, campaigns: out.map(lite), ranged: true });
       }
+      if (body.all) {   // every campaign (for searching), newest first
+        const out: any[] = [];
+        for (let o = 0; o < 3000; o += 100) {
+          const d = await bv(`emailCampaigns?type=classic&statistics=globalStats&limit=100&offset=${o}&sort=desc&excludeHtmlContent=true${st}`);
+          (d.campaigns || []).forEach((c: any) => out.push(c));
+          if (!d.campaigns || d.campaigns.length < 100) break;
+        }
+        return json({ ok: true, count: out.length, campaigns: out.map(lite) });
+      }
       const d = await bv(`emailCampaigns?type=classic&statistics=globalStats&limit=${lim}&offset=${off}&sort=desc&excludeHtmlContent=true${st}`);
       return json({ ok: true, count: d.count || 0, campaigns: (d.campaigns || []).map(lite) });
     }
@@ -117,10 +126,29 @@ Deno.serve(async (req) => {
     if (a === "list_contacts") {
       const id = parseInt(body.id, 10); if (!id) return json({ error: "Which list?" }, 400);
       const lim = Math.min(Math.max(parseInt(body.limit, 10) || 50, 1), 500), off = Math.max(parseInt(body.offset, 10) || 0, 0);
-      const d = await bv(`contacts/lists/${id}/contacts?limit=${lim}&offset=${off}&sort=desc`);
+      let d: any;
+      if (body.all) {   // whole list (for searching), up to 10,000 contacts
+        const all: any[] = []; let count = 0;
+        for (let o = 0; o < 10000; o += 500) {
+          const p = await bv(`contacts/lists/${id}/contacts?limit=500&offset=${o}&sort=desc`);
+          count = p.count || count; (p.contacts || []).forEach((c: any) => all.push(c));
+          if (!p.contacts || p.contacts.length < 500) break;
+        }
+        d = { count, contacts: all };
+      } else d = await bv(`contacts/lists/${id}/contacts?limit=${lim}&offset=${off}&sort=desc`);
       return json({ ok: true, count: d.count || 0, contacts: (d.contacts || []).map((c: any) => ({ id: c.id, email: c.email, blacklisted: !!c.emailBlacklisted,
         name: [c.attributes && (c.attributes.FIRSTNAME || c.attributes.PRENOM), c.attributes && (c.attributes.LASTNAME || c.attributes.NOM)].filter(Boolean).join(" "),
         company: (c.attributes && (c.attributes.COMPANY || c.attributes.COMPANY_NAME)) || "", createdAt: c.createdAt, modifiedAt: c.modifiedAt })) });
+    }
+    if (a === "find_contact") {
+      const em = String(body.email || "").trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) return json({ error: "Enter a full email address." }, 400);
+      try {
+        const c = await bv(`contacts/${encodeURIComponent(em)}`);
+        const at = c.attributes || {};
+        return json({ ok: true, contact: { email: c.email, blacklisted: !!c.emailBlacklisted, listIds: c.listIds || [], createdAt: c.createdAt, modifiedAt: c.modifiedAt,
+          name: [at.FIRSTNAME || at.PRENOM, at.LASTNAME || at.NOM].filter(Boolean).join(" "), company: at.COMPANY || at.COMPANY_NAME || "", attributes: at } });
+      } catch (e) { if (/not found|does not exist|404/i.test(String((e as Error).message))) return json({ ok: true, contact: null }); throw e; }
     }
     if (a === "templates") {
       const d = await bv("smtp/templates?templateStatus=true&limit=100&offset=0&sort=desc");
