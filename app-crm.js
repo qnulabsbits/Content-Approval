@@ -321,7 +321,7 @@ function crmBuildConvRows() {
 
 /* Converted tab only, and only in One View (nothing changes in Zoho):
    - leave out our own entries: an @qnulabs.com e-mail, or a person whose name has "test" in it
-   - show each person once: rows with the same e-mail, or the same name at the same company, are one person.
+   - show each person once: same e-mail, or same name (titles, capitals and initials ignored).
      The row kept is the one linked to a deal (and with a value set in One View), then the most recent move to deal. */
 const CRM_CONV_INTERNAL_RE = /@(?:[a-z0-9-]+\.)*qnulabs\.com\s*$/i, CRM_CONV_TEST_RE = /(^|[^a-z])test/i;
 function crmConvWhy(r) {
@@ -331,22 +331,36 @@ function crmConvWhy(r) {
   if (names.some(n => CRM_CONV_TEST_RE.test(n))) return 'Test name';
   return '';
 }
+// Name key: titles (Prof, Dr, Mr…) and initials dropped, the rest sorted, so "Prof T R Chaithanya", "T.R. Chaithanya" and "Chaithanya T R" match
+const CRM_CONV_TITLES = new Set('prof professor dr mr mrs ms miss mx shri sri smt kum er sir madam capt col lt gen maj cdr brig adv ca cs'.split(' '));
+function crmConvNameKey(n) {
+  const t = String(n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]+/g, ' ').trim().split(' ')
+    .filter(w => w && !CRM_CONV_TITLES.has(w) && w.length > 2);
+  return t.length ? t.sort().join(' ') : '';
+}
+const crmConvMail = r => String(r.Email || r._lead?.Email || '').trim().toLowerCase();
+// Same person: same e-mail, or the same name once titles and initials are set aside
+function crmConvSamePerson(a, b) {
+  const ma = crmConvMail(a), mb = crmConvMail(b);
+  if (ma && ma === mb) return true;
+  const na = crmConvNameKey(a.Lead_Name);
+  return !!na && na === crmConvNameKey(b.Lead_Name);
+}
 function crmConvClean(rows) {
-  const norm = v => String(v || '').toLowerCase().replace(/[^a-z0-9@.]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const internal = [], dups = [], kept = [], seen = new Map();
+  const internal = [], dups = [], kept = [], byMail = new Map(), byName = new Map();
   rows.forEach(r => { const why = crmConvWhy(r); if (why) internal.push({ r, why }); });
   const out = new Set(internal.map(x => x.r));
   const score = r => (r._deal ? 4 : 0) + (r._lead ? 2 : 0) + ((typeof crmPipeOv !== 'undefined' && crmPipeOv[r.id]) ? 1 : 0);
   rows.filter(r => !out.has(r))
     .sort((a, b) => score(b) - score(a) || String(b.Converted_On).localeCompare(String(a.Converted_On)))
     .forEach(r => {
-      const keys = [];
-      const mail = norm(r.Email); if (mail.includes('@')) keys.push('e:' + mail);
-      const nm = norm(r.Lead_Name), co = norm(r.Company);
-      if (nm.length > 2 && co) keys.push('n:' + nm + '|' + co);
-      const hit = keys.map(k => seen.get(k)).find(Boolean);
+      const m = crmConvMail(r), n = crmConvNameKey(r.Lead_Name);
+      const cands = [...(m ? byMail.get(m) || [] : []), ...(n ? byName.get(n) || [] : [])];
+      const hit = cands.find(k => crmConvSamePerson(k, r));
       if (hit) { dups.push({ r, same: hit }); return; }
-      keys.forEach(k => seen.set(k, r)); kept.push(r);
+      kept.push(r);
+      if (m) byMail.set(m, (byMail.get(m) || []).concat(r));
+      if (n) byName.set(n, (byName.get(n) || []).concat(r));
     });
   kept.sort((a, b) => String(b.Converted_On).localeCompare(String(a.Converted_On)));
   CRM_T.conv.hidden = { internal, dups };
@@ -370,7 +384,7 @@ function crmConvHiddenOpen() {
   ov.innerHTML = `<div style="background:var(--surface);border-radius:12px;max-width:1000px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,.25)">
     <div style="padding:16px 22px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px"><div><div style="font-weight:800;font-size:16px">Not shown in Converted</div><div style="font-size:12px;color:var(--muted)">Hidden in One View only. Nothing is changed or deleted in Zoho CRM.</div></div><button class="btn btn-secondary btn-xs" onclick="document.getElementById('crmConvHidden').remove()">✕</button></div>
     <div style="padding:16px 22px;font-size:12px">
-      ${h.dups.length ? `<div style="font-weight:800;font-size:13px;margin-bottom:4px">Duplicates (${h.dups.length})</div><div style="color:var(--muted);margin-bottom:8px">Same e-mail, or same name at the same company, as a row that is shown. The row shown is the one linked to a deal, then the latest.</div>
+      ${h.dups.length ? `<div style="font-weight:800;font-size:13px;margin-bottom:4px">Duplicates (${h.dups.length})</div><div style="color:var(--muted);margin-bottom:8px">Same e-mail, or the same name (ignoring Prof, Dr, Mr, capitals and initials) as a row that is shown. The row shown is the one linked to a deal, then the latest. Two different people with exactly the same name would also be listed here.</div>
         <div style="overflow-x:auto;margin-bottom:18px"><table>${head}${h.dups.map(({ r, same }) => row(r, `Same person as the row for ${esc(same.Lead_Name || same.Email || '-')}${same.Deal_Name ? ' (' + esc(same.Deal_Name) + ')' : ''}`)).join('')}</table></div>` : ''}
       ${h.internal.length ? `<div style="font-weight:800;font-size:13px;margin-bottom:4px">QNu Labs and test entries (${h.internal.length})</div><div style="color:var(--muted);margin-bottom:8px">An @qnulabs.com e-mail, or "test" in the person's name.</div>
         <div style="overflow-x:auto"><table>${head}${h.internal.map(({ r, why }) => row(r, why)).join('')}</table></div>` : ''}
