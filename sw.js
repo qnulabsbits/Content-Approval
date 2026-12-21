@@ -1,5 +1,5 @@
 // One View Service Worker — minimal for PWA install
-const CACHE = 'oneview-v27';
+const CACHE = 'oneview-v28';
 const ASSETS = ['/', '/index.html', '/style.css', '/logo.png', '/logo-oneview.png',
   '/app-core.js', '/app-content.js', '/app-projects.js', '/app-inventory.js',
   '/app-hr.js', '/app-admin.js', '/app-chat.js', '/app-tasks.js',

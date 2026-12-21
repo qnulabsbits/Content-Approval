@@ -38,7 +38,7 @@ async function loadEmail() {
     }
   }
   const p = (emlOv.account && emlOv.account.plan) || [], cr = p.find(x => /send|email/i.test(String(x.creditsType || x.type || '')) && x.credits != null) || p[0];
-  $('emlSub').innerHTML = `Brevo account ${esc((emlOv.account && (emlOv.account.company || emlOv.account.email)) || '')}${cr ? ` · plan <b>${esc(cr.type || '')}</b>, ${emlN(cr.credits)} email credits left${cr.creditsType === 'sendLimit' ? ' (resets daily on the free plan)' : ''}` : ''} · ${emlOv.lists.length} lists`;
+  $('emlSub').innerHTML = `Brevo account ${esc((emlOv.account && (emlOv.account.company || emlOv.account.email)) || '')}${cr ? ` · plan <b>${esc(cr.type || '')}</b>, ${emlN(cr.credits)} email credits left${cr.creditsType === 'sendLimit' && /free/i.test(cr.type || '') ? ' (resets daily)' : ''}` : ''} · ${emlOv.lists.length} lists`;
   emlRenderTabs(); emlRender();
 }
 function emlRenderTabs() {
@@ -590,12 +590,13 @@ async function emlLeadsRun() {
     // each email once; batches of 100, two at a time
     const uniq = [], key = it => it.email + '|' + it.from + '|' + it.to, seenK = {};
     items.forEach(it => { if (!seenK[key(it)]) { seenK[key(it)] = 1; uniq.push(it); } });
-    const got = {}, batches = []; for (let i = 0; i < uniq.length; i += 100) batches.push(uniq.slice(i, i + 100));
-    let done = 0; say(`Checking ${uniq.length} leads in Brevo…`);
+    const got = {}, batches = []; for (let i = 0; i < uniq.length; i += 150) batches.push(uniq.slice(i, i + 150));
+    let done = 0, saved = 0; say(`Checking ${uniq.length} leads in Brevo…`);
     let bi = 0;
-    await Promise.all([0, 1].map(async () => { while (bi < batches.length) { const bt = batches[bi++];
+    await Promise.all([0, 1, 2].map(async () => { while (bi < batches.length) { const bt = batches[bi++];
       const r = await emlCall({ action: 'contact_stats', items: bt });
-      r.results.forEach((x, k) => { got[key(bt[k])] = x; }); done += bt.length; say(`Checking leads in Brevo… ${done} of ${uniq.length} (${Math.round((Date.now() - t0) / 1000)} s)`); } }));
+      r.results.forEach((x, k) => { got[key(bt[k])] = x; }); done += bt.length; saved += r.fromCache || 0;
+      say(`Checking leads in Brevo… ${done} of ${uniq.length}${saved ? ` (${saved} already known)` : ''} · ${Math.round((Date.now() - t0) / 1000)} s`); } }));
     L.raw = withEmail.map((l, i) => ({ lead: l, st: got[key(items[i])] || {} }));
     L.took = Math.round((Date.now() - t0) / 1000);
     emlLdAttribute();

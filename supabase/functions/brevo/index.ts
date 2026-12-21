@@ -149,29 +149,45 @@ Deno.serve(async (req) => {
       } catch (e) { if (/not found|does not exist|404/i.test(String((e as Error).message))) return json({ ok: true, contact: null }); throw e; }
     }
     if (a === "contact_stats") {
-      // For CRM leads: which campaign emails each lead got, opened or clicked in the days before the lead was created
-      const items = (Array.isArray(body.items) ? body.items : []).slice(0, 200);
-      const today = new Date().toISOString().slice(0, 10);
+      // For CRM leads: which campaign emails each lead got, opened or clicked in the days before the lead was created.
+      // A lead's past does not change, so answers are kept in brevo_contact_stats_cache and only new leads are asked from Brevo.
+      const items = (Array.isArray(body.items) ? body.items : []).slice(0, 300);
+      const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
       const d10 = (v: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : "";
-      const out: any[] = new Array(items.length); let i = 0;
-      const one = async (it: any) => {
+      const norm = items.map((it: any) => {
         const em = String(it.email || "").trim().toLowerCase();
-        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) return { email: em, inBrevo: false };
         let from = d10(it.from), to = d10(it.to) || today; if (to > today) to = today; if (!from || from > to) from = to;
+        return { em, from, to, k: `${em}|${from}|${to}` };
+      });
+      const cached: Record<string, any> = {};
+      const keys = [...new Set(norm.filter((x) => x.to < today).map((x) => x.k))];
+      for (let i = 0; i < keys.length; i += 60) {
+        const q = keys.slice(i, i + 60).map((k) => `"${k.replace(/"/g, "")}"`).join(",");
         try {
-          const c = await bv(`contacts/${encodeURIComponent(em)}?startDate=${from}&endDate=${to}`);
+          const rows = await (await rest(`brevo_contact_stats_cache?k=in.(${encodeURIComponent(q)})&select=k,result`, { headers: { Prefer: "return=representation" } })).json();
+          if (Array.isArray(rows)) rows.forEach((r: any) => cached[r.k] = r.result);
+        } catch (_) { /* no cache, ask Brevo */ }
+      }
+      const one = async (x: any) => {
+        if (cached[x.k]) return cached[x.k];
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x.em)) return { email: x.em, inBrevo: false };
+        try {
+          const c = await bv(`contacts/${encodeURIComponent(x.em)}?startDate=${x.from}&endDate=${x.to}`);
           const st = c.statistics || {};
-          const ev = (arr: any[]) => (arr || []).map((x: any) => ({ c: x.campaignId, t: x.eventTime }));
+          const ev = (arr: any[]) => (arr || []).map((e: any) => ({ c: e.campaignId, t: e.eventTime }));
           const clicks: any[] = [];
-          (st.clicked || []).forEach((x: any) => (x.links || []).forEach((l: any) => clicks.push({ c: x.campaignId, t: l.eventTime, url: l.url })));
-          return { email: em, inBrevo: true, sent: ev(st.messagesSent), delivered: ev(st.delivered), opened: ev(st.opened), clicked: clicks };
+          (st.clicked || []).forEach((e: any) => (e.links || []).forEach((l: any) => clicks.push({ c: e.campaignId, t: l.eventTime, url: l.url })));
+          return { email: x.em, inBrevo: true, sent: ev(st.messagesSent), delivered: ev(st.delivered), opened: ev(st.opened), clicked: clicks, _new: true };
         } catch (e) {
-          if (/not found|does not exist|404/i.test(String((e as Error).message))) return { email: em, inBrevo: false };
-          return { email: em, error: String((e as Error).message || e).slice(0, 160) };
+          if (/not found|does not exist|404/i.test(String((e as Error).message))) return { email: x.em, inBrevo: false, _new: true };
+          return { email: x.em, error: String((e as Error).message || e).slice(0, 160) };
         }
       };
-      await Promise.all(Array.from({ length: Math.min(10, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await one(items[k]); } }));
-      return json({ ok: true, results: out });
+      const out = await pool(norm, 12, one);
+      const save = norm.map((x, i) => ({ x, r: out[i] })).filter((y) => y.r && y.r._new && y.x.to < today)
+        .map((y) => { const { _new, ...r } = y.r; return { k: y.x.k, result: r, checked_at: new Date().toISOString() }; });
+      if (save.length) { try { await rest("brevo_contact_stats_cache", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(save) }); } catch (_) { /* cache is optional */ } }
+      return json({ ok: true, results: out.map((r: any) => { if (!r) return {}; const { _new, ...x } = r; return x; }), fromCache: norm.filter((x) => cached[x.k]).length });
     }
     if (a === "templates") {
       const d = await bv("smtp/templates?templateStatus=true&limit=100&offset=0&sort=desc");
