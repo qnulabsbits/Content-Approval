@@ -150,6 +150,31 @@ Deno.serve(async (req) => {
           name: [at.FIRSTNAME || at.PRENOM, at.LASTNAME || at.NOM].filter(Boolean).join(" "), company: at.COMPANY || at.COMPANY_NAME || "", attributes: at } });
       } catch (e) { if (/not found|does not exist|404/i.test(String((e as Error).message))) return json({ ok: true, contact: null }); throw e; }
     }
+    if (a === "contact_stats") {
+      // For CRM leads: which campaign emails each lead got, opened or clicked in the days before the lead was created
+      const items = (Array.isArray(body.items) ? body.items : []).slice(0, 200);
+      const today = new Date().toISOString().slice(0, 10);
+      const d10 = (v: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : "";
+      const out: any[] = new Array(items.length); let i = 0;
+      const one = async (it: any) => {
+        const em = String(it.email || "").trim().toLowerCase();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) return { email: em, inBrevo: false };
+        let from = d10(it.from), to = d10(it.to) || today; if (to > today) to = today; if (!from || from > to) from = to;
+        try {
+          const c = await bv(`contacts/${encodeURIComponent(em)}?startDate=${from}&endDate=${to}`);
+          const st = c.statistics || {};
+          const ev = (arr: any[]) => (arr || []).map((x: any) => ({ c: x.campaignId, t: x.eventTime }));
+          const clicks: any[] = [];
+          (st.clicked || []).forEach((x: any) => (x.links || []).forEach((l: any) => clicks.push({ c: x.campaignId, t: l.eventTime, url: l.url })));
+          return { email: em, inBrevo: true, sent: ev(st.messagesSent), delivered: ev(st.delivered), opened: ev(st.opened), clicked: clicks };
+        } catch (e) {
+          if (/not found|does not exist|404/i.test(String((e as Error).message))) return { email: em, inBrevo: false };
+          return { email: em, error: String((e as Error).message || e).slice(0, 160) };
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(6, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await one(items[k]); } }));
+      return json({ ok: true, results: out });
+    }
     if (a === "templates") {
       const d = await bv("smtp/templates?templateStatus=true&limit=100&offset=0&sort=desc");
       return json({ ok: true, templates: (d.templates || []).map((t: any) => ({ id: t.id, name: t.name, subject: t.subject, htmlContent: t.htmlContent || "", modifiedAt: t.modifiedAt })) });
