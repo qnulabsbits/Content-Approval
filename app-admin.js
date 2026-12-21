@@ -82,6 +82,8 @@ function renderAdminUsers() {
     {id:'crm',label:'CRM Dashboard'},
     {id:'analytics',label:'Analytics'},
     {id:'social',label:'Social Media'},
+    {id:'email',label:'Email (Brevo): view'},
+    {id:'email_send',label:'Email (Brevo): send'},
     {id:'reports',label:'Monthly Reports'},
     {id:'inventory',label:'Inventory (View)'},
     {id:'inventory_write',label:'Inventory (Write)'},

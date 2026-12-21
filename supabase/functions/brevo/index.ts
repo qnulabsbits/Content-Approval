@@ -1,0 +1,193 @@
+// brevo: One View's Email module. Reads lists, contacts, campaigns and their results from Brevo, and creates, tests,
+// schedules and sends campaigns. The Brevo key stays on the server (secret BREVO_API_KEY).
+// Who can do what:
+//   view  (lists, contacts, campaigns, results): Admin, CMO, or anyone with the "email" or "email_send" module switched on
+//   send  (save drafts, test, schedule, send, delete): Admin, CMO, or anyone with "email_send" switched on
+// Every save, test, schedule, send and delete is written to public.email_campaign_log.
+const SUPA_URL = Deno.env.get("SUPABASE_URL") || "";
+const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+const B = "https://api.brevo.com/v3/";
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
+const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...CORS, "Content-Type": "application/json" } });
+
+async function rest(path: string, opts: RequestInit = {}) {
+  return await fetch(`${SUPA_URL}/rest/v1/${path}`, { ...opts, headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, "Content-Type": "application/json", Prefer: "return=minimal", ...((opts.headers as Record<string, string>) || {}) } });
+}
+type Who = { id: string; email: string; role: string; perms: Record<string, unknown> };
+async function who(token: string): Promise<Who | null> {
+  if (!token) return null;
+  try {
+    const r = await fetch(`${SUPA_URL}/auth/v1/user`, { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${token}` } });
+    if (!r.ok) return null;
+    const u = await r.json(); if (!u || !u.id) return null;
+    const rows = await (await rest(`user_profiles?id=eq.${encodeURIComponent(u.id)}&select=role,module_permissions&limit=1`, { headers: { Prefer: "return=representation" } })).json();
+    const p = Array.isArray(rows) && rows[0] ? rows[0] : {};
+    let perms: Record<string, unknown> = {};
+    try { perms = typeof p.module_permissions === "string" ? JSON.parse(p.module_permissions) : (p.module_permissions || {}); } catch (_) { perms = {}; }
+    return { id: u.id, email: String(u.email || "").toLowerCase(), role: String(p.role || ""), perms };
+  } catch (_) { return null; }
+}
+const isBoss = (u: Who) => u.role === "admin" || u.role === "cmo";
+const canView = (u: Who) => isBoss(u) || !!u.perms.email || !!u.perms.email_send;
+const canSend = (u: Who) => isBoss(u) || !!u.perms.email_send;
+
+function brevoErr(d: any, status: number) {
+  const m = String((d && (d.message || d.code)) || status);
+  if (/unrecogni[sz]ed ip|ip address|authorised ips|authorized ips/i.test(m))
+    return "Brevo blocked the request because it came from a new IP address. In Brevo go to Settings → Security → Authorised IPs and turn off blocking of unknown IP addresses (One View's server has no fixed IP). (" + m + ")";
+  if (status === 401) return "Brevo did not accept the API key. Check the Supabase secret BREVO_API_KEY. (" + m + ")";
+  return "Brevo: " + m;
+}
+async function bv(path: string, init: RequestInit = {}) {
+  const key = Deno.env.get("BREVO_API_KEY");
+  if (!key) throw new Error("NOT_CONFIGURED: add the Brevo API key as the Supabase secret BREVO_API_KEY");
+  const r = await fetch(B + path, { ...init, headers: { "api-key": key, accept: "application/json", "content-type": "application/json", ...((init.headers as Record<string, string>) || {}) } });
+  if (r.status === 204) return {};
+  const txt = await r.text(); let d: any = {}; try { d = txt ? JSON.parse(txt) : {}; } catch (_) { d = { message: txt.slice(0, 200) }; }
+  if (!r.ok) throw new Error(brevoErr(d, r.status));
+  return d;
+}
+async function log(u: Who, action: string, id: unknown, name: string, detail: string) {
+  try { await rest("email_campaign_log", { method: "POST", body: JSON.stringify({ by_email: u.email, action, campaign_id: id ? Number(id) : null, campaign_name: String(name || "").slice(0, 300), detail: String(detail || "").slice(0, 1000) }) }); } catch (_) { /* logging never blocks */ }
+}
+async function allLists() {
+  const out: any[] = [];
+  for (let off = 0; off < 2000; off += 50) {
+    const d = await bv(`contacts/lists?limit=50&offset=${off}&sort=desc`);
+    (d.lists || []).forEach((l: any) => out.push(l));
+    if (!d.lists || d.lists.length < 50) break;
+  }
+  return out;
+}
+const lite = (c: any) => {
+  const g = (c.statistics && c.statistics.globalStats) || {};
+  return { id: c.id, name: c.name, subject: c.subject, status: c.status, type: c.type, sentDate: c.sentDate || null, scheduledAt: c.scheduledAt || null,
+    createdAt: c.createdAt, modifiedAt: c.modifiedAt, sender: c.sender || null, listIds: (c.recipients && c.recipients.lists) || [],
+    stats: { sent: g.sent || 0, delivered: g.delivered || 0, opens: g.uniqueViews || 0, clicks: g.uniqueClicks || 0, unsubscribes: g.unsubscriptions || 0,
+      bounces: (g.hardBounces || 0) + (g.softBounces || 0), complaints: g.complaints || 0 } };
+};
+const cleanEmails = (v: unknown) => String(v || "").split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  const u = await who(token);
+  if (!u || !canView(u)) return json({ error: "You do not have access to the Email module." }, 401);
+  let body: any = {};
+  try { body = await req.json(); } catch (_) { /* empty */ }
+  const a = String(body.action || "");
+  try {
+    // ── reading ──
+    if (a === "overview") {
+      const [acct, senders, lists] = await Promise.all([bv("account").catch((e) => ({ error: String(e.message || e) })), bv("senders").catch(() => ({ senders: [] })), allLists()]);
+      const plan = Array.isArray(acct.plan) ? acct.plan : [];
+      return json({ ok: true, canSend: canSend(u), me: u.email,
+        account: acct.error ? null : { company: acct.companyName || "", email: acct.email || "", plan: plan.map((p: any) => ({ type: p.type, credits: p.credits, creditsType: p.creditsType, endDate: p.endDate || null })) },
+        senders: (senders.senders || []).filter((s: any) => s.active !== false).map((s: any) => ({ id: s.id, name: s.name, email: s.email })),
+        lists: lists.map((l: any) => ({ id: l.id, name: l.name, total: l.totalSubscribers ?? l.uniqueSubscribers ?? 0, blacklisted: l.totalBlacklisted || 0, folderId: l.folderId })) });
+    }
+    if (a === "campaigns") {
+      const lim = Math.min(Math.max(parseInt(body.limit, 10) || 50, 1), 100), off = Math.max(parseInt(body.offset, 10) || 0, 0);
+      const st = ["draft", "sent", "queued", "suspended", "inProcess", "archive"].includes(body.status) ? `&status=${body.status}` : "";
+      const d = await bv(`emailCampaigns?type=classic&statistics=globalStats&limit=${lim}&offset=${off}&sort=desc&excludeHtmlContent=true${st}`);
+      return json({ ok: true, count: d.count || 0, campaigns: (d.campaigns || []).map(lite) });
+    }
+    if (a === "campaign") {
+      const id = parseInt(body.id, 10); if (!id) return json({ error: "Which campaign?" }, 400);
+      const [c, l] = await Promise.all([bv(`emailCampaigns/${id}?statistics=globalStats`), bv(`emailCampaigns/${id}?statistics=linksStats`).catch(() => ({}))]);
+      const links = (l.statistics && l.statistics.linksStats) || {};
+      const linkRows: { url: string; clicks: number }[] = [];
+      Object.values(links).forEach((v: any) => { if (v && typeof v === "object") Object.entries(v).forEach(([url, n]) => linkRows.push({ url, clicks: Number(n) || 0 })); });
+      const merged: Record<string, number> = {}; linkRows.forEach((x) => merged[x.url] = (merged[x.url] || 0) + x.clicks);
+      return json({ ok: true, campaign: { ...lite(c), previewText: c.previewText || "", replyTo: c.replyTo || "", htmlContent: c.htmlContent || "", testSent: !!c.testSent,
+        links: Object.entries(merged).map(([url, clicks]) => ({ url, clicks })).sort((x, y) => y.clicks - x.clicks).slice(0, 30) } });
+    }
+    if (a === "list_contacts") {
+      const id = parseInt(body.id, 10); if (!id) return json({ error: "Which list?" }, 400);
+      const lim = Math.min(Math.max(parseInt(body.limit, 10) || 50, 1), 500), off = Math.max(parseInt(body.offset, 10) || 0, 0);
+      const d = await bv(`contacts/lists/${id}/contacts?limit=${lim}&offset=${off}&sort=desc`);
+      return json({ ok: true, count: d.count || 0, contacts: (d.contacts || []).map((c: any) => ({ id: c.id, email: c.email, blacklisted: !!c.emailBlacklisted,
+        name: [c.attributes && (c.attributes.FIRSTNAME || c.attributes.PRENOM), c.attributes && (c.attributes.LASTNAME || c.attributes.NOM)].filter(Boolean).join(" "),
+        company: (c.attributes && (c.attributes.COMPANY || c.attributes.COMPANY_NAME)) || "", createdAt: c.createdAt, modifiedAt: c.modifiedAt })) });
+    }
+    if (a === "templates") {
+      const d = await bv("smtp/templates?templateStatus=true&limit=100&offset=0&sort=desc");
+      return json({ ok: true, templates: (d.templates || []).map((t: any) => ({ id: t.id, name: t.name, subject: t.subject, htmlContent: t.htmlContent || "", modifiedAt: t.modifiedAt })) });
+    }
+    if (a === "log") {
+      const rows = await (await rest("email_campaign_log?order=at.desc&limit=200&select=*", { headers: { Prefer: "return=representation" } })).json();
+      return json({ ok: true, rows: Array.isArray(rows) ? rows : [] });
+    }
+
+    // ── changing (sending rights needed) ──
+    if (!canSend(u)) return json({ error: "Only Admin, CMO or people with Email (Send) switched on can create or send campaigns." }, 403);
+    if (a === "save") {
+      const c = body.campaign || {};
+      const listIds = (Array.isArray(c.listIds) ? c.listIds : []).map((x: unknown) => parseInt(String(x), 10)).filter(Boolean);
+      if (!String(c.name || "").trim() || !String(c.subject || "").trim()) return json({ error: "Give the campaign a name and a subject." }, 400);
+      if (!String(c.htmlContent || "").trim()) return json({ error: "The email has no content yet." }, 400);
+      const payload: Record<string, unknown> = { name: String(c.name).trim().slice(0, 200), subject: String(c.subject).trim().slice(0, 300), htmlContent: String(c.htmlContent),
+        previewText: String(c.previewText || "").slice(0, 300), recipients: { listIds } };
+      if (c.senderId) payload.sender = { id: parseInt(String(c.senderId), 10) };
+      else if (c.senderEmail) payload.sender = { email: String(c.senderEmail), name: String(c.senderName || "QNu Labs") };
+      if (cleanEmails(c.replyTo)[0]) payload.replyTo = cleanEmails(c.replyTo)[0];
+      let id = parseInt(c.id, 10) || 0;
+      if (id) await bv(`emailCampaigns/${id}`, { method: "PUT", body: JSON.stringify(payload) });
+      else { const d = await bv("emailCampaigns", { method: "POST", body: JSON.stringify(payload) }); id = d.id; }
+      await log(u, c.id ? "updated" : "created", id, payload.name as string, `Subject: ${payload.subject}; lists: ${listIds.join(", ") || "none"}`);
+      return json({ ok: true, id });
+    }
+    if (a === "test") {
+      const id = parseInt(body.id, 10), to = cleanEmails(body.emails).slice(0, 10);
+      if (!id || !to.length) return json({ error: "Enter at least one email address for the test." }, 400);
+      await bv(`emailCampaigns/${id}/sendTest`, { method: "POST", body: JSON.stringify({ emailTo: to }) });
+      await log(u, "test", id, String(body.name || ""), "Test sent to " + to.join(", "));
+      return json({ ok: true, sentTo: to });
+    }
+    if (a === "send") {
+      const id = parseInt(body.id, 10); if (!id) return json({ error: "Which campaign?" }, 400);
+      const c = await bv(`emailCampaigns/${id}`);
+      if (c.status !== "draft") return json({ error: `This campaign is ${c.status}, not a draft, so it cannot be sent again.` }, 400);
+      if (!((c.recipients && c.recipients.lists) || []).length) return json({ error: "Pick at least one list before sending." }, 400);
+      await bv(`emailCampaigns/${id}/sendNow`, { method: "POST" });
+      await log(u, "sent", id, c.name, `Sent to lists ${(c.recipients.lists || []).join(", ")}${body.estimate ? ` (about ${body.estimate} contacts)` : ""}`);
+      return json({ ok: true });
+    }
+    if (a === "schedule") {
+      const id = parseInt(body.id, 10), at = new Date(String(body.at || ""));
+      if (!id || isNaN(at.getTime()) || at.getTime() < Date.now() + 5 * 60e3) return json({ error: "Pick a time at least 5 minutes from now." }, 400);
+      await bv(`emailCampaigns/${id}`, { method: "PUT", body: JSON.stringify({ scheduledAt: at.toISOString() }) });
+      await log(u, "scheduled", id, String(body.name || ""), "Scheduled for " + at.toISOString());
+      return json({ ok: true });
+    }
+    if (a === "unschedule") {
+      const id = parseInt(body.id, 10); if (!id) return json({ error: "Which campaign?" }, 400);
+      await bv(`emailCampaigns/${id}/status`, { method: "PUT", body: JSON.stringify({ status: "draft" }) });
+      await log(u, "unscheduled", id, String(body.name || ""), "Back to draft");
+      return json({ ok: true });
+    }
+    if (a === "delete") {
+      const id = parseInt(body.id, 10); if (!id) return json({ error: "Which campaign?" }, 400);
+      const c = await bv(`emailCampaigns/${id}`);
+      if (c.status !== "draft") return json({ error: "Only drafts can be deleted from One View." }, 400);
+      await bv(`emailCampaigns/${id}`, { method: "DELETE" });
+      await log(u, "deleted", id, c.name, "Draft deleted");
+      return json({ ok: true });
+    }
+    if (a === "duplicate") {
+      const id = parseInt(body.id, 10); if (!id) return json({ error: "Which campaign?" }, 400);
+      const c = await bv(`emailCampaigns/${id}`);
+      const payload: Record<string, unknown> = { name: ("Copy of " + (c.name || "campaign")).slice(0, 200), subject: c.subject, htmlContent: c.htmlContent, previewText: c.previewText || "",
+        recipients: { listIds: (c.recipients && c.recipients.lists) || [] } };
+      if (c.sender && c.sender.id) payload.sender = { id: c.sender.id }; else if (c.sender) payload.sender = { email: c.sender.email, name: c.sender.name };
+      if (c.replyTo) payload.replyTo = c.replyTo;
+      const d = await bv("emailCampaigns", { method: "POST", body: JSON.stringify(payload) });
+      await log(u, "created", d.id, payload.name as string, "Copied from campaign " + id);
+      return json({ ok: true, id: d.id });
+    }
+    return json({ error: "Unknown action" }, 400);
+  } catch (e) {
+    const m = String((e as Error).message || e);
+    return json({ error: m.replace(/^NOT_CONFIGURED: /, ""), notConfigured: /^NOT_CONFIGURED/.test(m) }, /^NOT_CONFIGURED/.test(m) ? 400 : 500);
+  }
+});

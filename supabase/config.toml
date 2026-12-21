@@ -12,3 +12,7 @@ verify_jwt = false
 # social-publish checks the caller itself (signed-in Admin / CMO).
 [functions.social-publish]
 verify_jwt = false
+
+# brevo checks the caller itself (signed-in user with the Email module, or Admin / CMO).
+[functions.brevo]
+verify_jwt = false
