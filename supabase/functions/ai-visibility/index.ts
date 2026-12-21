@@ -1,0 +1,177 @@
+// ai-visibility: monthly "AI mentions" check for the SEO & AI search tab.
+// Asks ChatGPT, Google AI Overview, Google AI Mode and Gemini a list of buyer questions in chosen countries (through Bright Data's
+// scraper API), then records for every answer whether QNu Labs is mentioned, which qnulabs.com pages are cited and which competitors appear.
+//
+// Secret: BRIGHTDATA_API_KEY (Bright Data account → API key). Free allowance: 5,000 records a month.
+// POST body { action }:
+//   status          any signed-in user: settings, whether the key is set, whether a check is running
+//   save_settings   Admin / CMO: { settings: { prompts[], countries[], engines[], brand, domain, competitors[], auto_monthly } }
+//   run             Admin / CMO: start a check now
+//   collect         any signed-in user (and the scheduled job): fetch finished answers from Bright Data
+//   delete_run      Admin / CMO: { id }
+//   tick            service role (every 30 min): collect, and start the monthly check when it is due
+
+import { ENGINES, buildInputs, parseRecord, metaFor, summarise, termRegex } from "./parse.ts";
+
+const SUPA_URL = Deno.env.get("SUPABASE_URL") || "";
+const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
+const json = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...CORS, "Content-Type": "application/json" } });
+const MAX_INPUTS = 1500;
+
+async function rest(path: string, opts: any = {}) {
+  return await fetch(`${SUPA_URL}/rest/v1/${path}`, { ...opts, headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, "Content-Type": "application/json", Prefer: "return=representation", ...(opts.headers || {}) } });
+}
+async function rj(path: string, opts: any = {}) { const r = await rest(path, opts); const t = await r.text(); if (!r.ok) throw new Error(t.slice(0, 300)); return t ? JSON.parse(t) : null; }
+async function who(token: string) {
+  if (!token) return null;
+  try {
+    const r = await fetch(`${SUPA_URL}/auth/v1/user`, { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${token}` } }); if (!r.ok) return null;
+    const u = await r.json(); if (!u || !u.id) return null;
+    const p = await rj(`user_profiles?id=eq.${u.id}&select=role&limit=1`);
+    return { id: u.id, email: u.email || "", role: String((p && p[0] && p[0].role) || "").toLowerCase() };
+  } catch (_) { return null; }
+}
+async function isService(token: string) {
+  if (!token) return false;
+  if (SERVICE_KEY && token === SERVICE_KEY) return true;
+  try { const r = await fetch(`${SUPA_URL}/auth/v1/admin/users?per_page=1`, { headers: { apikey: token, Authorization: `Bearer ${token}` } }); return r.ok; } catch (_) { return false; }
+}
+
+async function bd(path: string, opts: any = {}) {
+  const key = Deno.env.get("BRIGHTDATA_API_KEY");
+  if (!key) throw new Error("NOT_CONFIGURED: add the Bright Data API key as the Supabase secret BRIGHTDATA_API_KEY");
+  const r = await fetch("https://api.brightdata.com" + path, { ...opts, headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" } });
+  const t = await r.text(); let j: any = null; try { j = JSON.parse(t); } catch (_) { /* text or NDJSON */ }
+  if (!r.ok) { const e: any = new Error(`Bright Data ${r.status}: ${(j && (j.error || j.message || j.errors && JSON.stringify(j.errors))) || t.slice(0, 240)}`); e.status = r.status; throw e; }
+  if (j == null && t.trim().startsWith("{")) j = t.trim().split(/\r?\n/).filter(Boolean).map((l) => { try { return JSON.parse(l); } catch (_) { return null; } }).filter(Boolean);
+  return j ?? t;
+}
+async function trigger(engine: string, inputs: any[]) {
+  const ds = (ENGINES as any)[engine].dataset, q = `/datasets/v3/trigger?dataset_id=${ds}&include_errors=true&format=json`;
+  try { return await bd(q, { method: "POST", body: JSON.stringify({ input: inputs }) }); }
+  catch (e: any) { if (e.status === 400 || e.status === 422) return await bd(q, { method: "POST", body: JSON.stringify(inputs) }); throw e; }
+}
+
+const DEFAULTS = {
+  prompts: ["post quantum cryptography companies", "quantum key distribution companies", "quantum random number generator companies", "quantum cybersecurity companies",
+    "quantum security companies in India", "best QKD vendors for banks", "PQC migration tools for enterprises", "quantum safe VPN solutions",
+    "how to protect data from harvest now decrypt later attacks", "top quantum security startups to watch", "QRNG hardware suppliers", "quantum safe network security for telecom"],
+  countries: ["US", "IN", "GB"], engines: ["chatgpt", "ai_overview", "ai_mode", "gemini"], brand: "QNu Labs, QNu, qnulabs", domain: "qnulabs.com",
+  competitors: ["ID Quantique", "Toshiba", "QuintessenceLabs", "PQShield", "SandboxAQ", "Quantinuum", "Arqit", "QuSecure", "ArcQubit", "Qrypt", "Keyfactor", "Thales"],
+  auto_monthly: true,
+};
+async function settings() {
+  const r = await rj("ai_vis_settings?id=eq.1&select=*");
+  return Object.assign({}, DEFAULTS, (r && r[0]) || {});
+}
+function clean(s: any) {
+  const list = (v: any, max: number, len: number) => (Array.isArray(v) ? v : String(v || "").split(/\n|,/)).map((x: any) => String(x).trim()).filter(Boolean).slice(0, max).map((x: string) => x.slice(0, len));
+  const engines = list(s.engines, 4, 20).filter((e: string) => (ENGINES as any)[e]);
+  const countries = list(s.countries, 15, 2).map((c: string) => c.toUpperCase()).filter((c: string) => /^[A-Z]{2}$/.test(c));
+  return { prompts: [...new Set(list(s.prompts, 60, 300))], countries: [...new Set(countries)], engines: engines.length ? engines : DEFAULTS.engines,
+    brand: String(s.brand || DEFAULTS.brand).slice(0, 300), domain: String(s.domain || DEFAULTS.domain).trim().slice(0, 120), competitors: list(s.competitors, 40, 80), auto_monthly: !!s.auto_monthly };
+}
+function estimate(s: any) { return s.engines.reduce((a: number, e: string) => a + buildInputs(e, s.prompts, s.countries).length, 0); }
+
+async function startRun(s: any, by: string) {
+  const running = await rj("ai_vis_runs?status=eq.running&select=id&limit=1");
+  if (running && running.length) throw new Error("A check is already running. Wait for it to finish.");
+  const total = estimate(s);
+  if (!s.prompts.length || !s.countries.length) throw new Error("Add at least one question and one country.");
+  if (total > MAX_INPUTS) throw new Error(`That is ${total} answers; the limit per check is ${MAX_INPUTS}. Use fewer questions or countries.`);
+  const jobs: any[] = [];
+  for (const e of s.engines) {
+    const inputs = buildInputs(e, s.prompts, s.countries); if (!inputs.length) continue;
+    try { const t = await trigger(e, inputs); jobs.push({ engine: e, snapshot: t.snapshot_id || t.snapshot || "", status: t.snapshot_id ? "running" : "failed", inputs, error: t.snapshot_id ? "" : JSON.stringify(t).slice(0, 200), at: new Date().toISOString() }); }
+    catch (err) { jobs.push({ engine: e, snapshot: "", status: "failed", inputs, error: String((err as Error).message || err).slice(0, 300) }); }
+  }
+  const ok = jobs.some((j) => j.status === "running");
+  const row = await rj("ai_vis_runs", { method: "POST", body: JSON.stringify([{ status: ok ? "running" : "failed", by_email: by, jobs, total, config: s, error: ok ? "" : jobs.map((j) => j.error).join(" | ").slice(0, 500), finished_at: ok ? null : new Date().toISOString() }]) });
+  return row && row[0];
+}
+
+async function collect() {
+  const runs = await rj("ai_vis_runs?status=eq.running&select=*&order=started_at.asc&limit=3") || [];
+  const done: any[] = [];
+  for (const run of runs) {
+    const cfg = run.config || DEFAULTS, brandRe = termRegex(cfg.brand), competitors = (cfg.competitors || []).map((n: string) => ({ name: n, re: termRegex([n]) }));
+    let changed = false;
+    for (const job of run.jobs || []) {
+      if (job.status !== "running") continue;
+      try {
+        const p = await bd(`/datasets/v3/progress/${job.snapshot}`);
+        const st = String((p && p.status) || "");
+        if (st === "failed" || st === "canceled") { job.status = "failed"; job.error = String(p.error_message || st); changed = true; continue; }
+        if (st !== "ready") { if (Date.now() - new Date(job.at || run.started_at).getTime() > 6 * 3600e3) { job.status = "failed"; job.error = "Timed out after 6 hours"; changed = true; } continue; }
+        const recs = await bd(`/datasets/v3/snapshot/${job.snapshot}?format=json`);
+        const list = Array.isArray(recs) ? recs : (recs && recs.data) || [];
+        const rows = list.map((rec: any) => ({ run_id: run.id, ...parseRecord(job.engine, rec, metaFor(rec, job.inputs || []), { brandRe, domain: cfg.domain, competitors }) }));
+        for (let i = 0; i < rows.length; i += 200) await rj("ai_vis_results", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(rows.slice(i, i + 200)) });
+        job.status = "done"; job.count = rows.length; job.errors = rows.filter((r: any) => r.status === "error").length; changed = true;
+      } catch (e) { job.lastError = String((e as Error).message || e).slice(0, 200); changed = true; }
+    }
+    const left = (run.jobs || []).some((j: any) => j.status === "running");
+    const patch: any = { jobs: run.jobs };
+    if (!left) {
+      const rows = await rj(`ai_vis_results?run_id=eq.${run.id}&select=engine,country,prompt,status,shown,mentioned,cited,cited_urls,competitors,excerpt&limit=5000`) || [];
+      patch.summary = summarise(rows, cfg.engines || DEFAULTS.engines, cfg.competitors || []);
+      patch.status = (run.jobs || []).some((j: any) => j.status === "done") ? "done" : "failed";
+      patch.finished_at = new Date().toISOString();
+      if (patch.status === "failed") patch.error = (run.jobs || []).map((j: any) => `${j.engine}: ${j.error || j.lastError || ""}`).join(" | ").slice(0, 500);
+      done.push(run.id);
+    }
+    if (changed || !left) await rj(`ai_vis_runs?id=eq.${run.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify(patch) });
+  }
+  return { checked: runs.length, finished: done };
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  let body: any = {}; try { body = await req.json(); } catch (_) { /* empty */ }
+  const action = String(body.action || "");
+  try {
+    if (action === "tick") {
+      if (!(await isService(token))) return json({ error: "Unauthorized" }, 401);
+      if (!Deno.env.get("BRIGHTDATA_API_KEY")) return json({ ok: true, skipped: "no key" });
+      const c = await collect();
+      const s = clean(await settings());
+      let started = null;
+      if (s.auto_monthly && s.prompts.length) {
+        const ist = new Date(Date.now() + 5.5 * 3600e3), first = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - 5.5 * 3600e3).toISOString();
+        const any = await rj(`ai_vis_runs?started_at=gte.${encodeURIComponent(first)}&select=id&limit=1`);
+        if (!any || !any.length) { try { started = await startRun(s, "monthly schedule"); } catch (e) { started = { error: String((e as Error).message || e) }; } }
+      }
+      return json({ ok: true, ...c, started: started && (started.id || started.error) });
+    }
+    const me = await who(token);
+    if (!me) return json({ error: "Unauthorized" }, 401);
+    const admin = me.role === "admin" || me.role === "cmo";
+    if (action === "status") {
+      const s = clean(await settings());
+      const running = await rj("ai_vis_runs?status=eq.running&select=id,started_at,jobs&limit=1");
+      return json({ ok: true, configured: !!Deno.env.get("BRIGHTDATA_API_KEY"), canRun: admin, settings: s, estimate: estimate(s),
+        running: running && running[0] ? { id: running[0].id, started_at: running[0].started_at, jobs: (running[0].jobs || []).map((j: any) => ({ engine: j.engine, status: j.status, count: j.count || 0, error: j.error || j.lastError || "" })) } : null });
+    }
+    if (action === "collect") return json({ ok: true, ...(await collect()) });
+    if (!admin) return json({ error: "Only Admin or CMO can change or run the AI mentions check." }, 403);
+    if (action === "save_settings") {
+      const s = clean(body.settings || {});
+      await rj("ai_vis_settings", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify([{ id: 1, ...s, updated_at: new Date().toISOString(), updated_by: me.email }]) });
+      return json({ ok: true, settings: s, estimate: estimate(s) });
+    }
+    if (action === "run") {
+      const run = await startRun(clean(await settings()), me.email);
+      return json({ ok: true, run: run && { id: run.id, status: run.status, total: run.total, error: run.error, jobs: (run.jobs || []).map((j: any) => ({ engine: j.engine, status: j.status, error: j.error })) } });
+    }
+    if (action === "delete_run") {
+      await rj(`ai_vis_runs?id=eq.${parseInt(body.id, 10) || 0}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+      return json({ ok: true });
+    }
+    return json({ error: "Unknown action" }, 400);
+  } catch (e) {
+    const m = String((e as Error).message || e);
+    return json({ error: m.replace(/^NOT_CONFIGURED: /, ""), notConfigured: m.startsWith("NOT_CONFIGURED") }, m.startsWith("NOT_CONFIGURED") ? 400 : 500);
+  }
+});

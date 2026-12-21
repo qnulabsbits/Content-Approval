@@ -15,7 +15,7 @@ const SEO_SECTIONS = [
   ['cover', 'Cover page'], ['summary', 'Highlights'], ['ai_google', 'AI Overviews / AI Mode performance'], ['ai_countries', 'Top countries in AI Overviews / AI Mode'],
   ['ai_pages', 'Top pages in AI search results'], ['ai_assistants', 'Visits from AI assistants (GA4)'], ['search', 'Overall clicks, impressions, CTR, position'],
   ['queries', 'Keywords: top, improved and declined'], ['pages', 'Top pages in Google search'], ['health', 'Website health score'], ['crawlers', 'AI crawler access and speed'],
-  ['screens', 'Screenshots of AI mentions'], ['llm', 'Mentions and cited pages by AI tool'], ['cited', 'Pages cited in different countries'],
+  ['screens', 'Screenshots of AI mentions'], ['llm', 'Mentions and cited pages by AI tool'], ['cited', 'Pages cited in different countries'], ['aivis', 'AI mentions: question by question'], ['aisamples', 'What AI tools say about us'],
   ['work', 'Work done this month'], ['next', 'Next steps / requirements'], ['thanks', 'Thank you page'],
 ];
 const SEO_LLM_TOOLS = ['ChatGPT', 'Google AI Overview', 'Google AI Mode', 'Gemini', 'Perplexity', 'Claude', 'Microsoft Copilot'];
@@ -103,7 +103,7 @@ function seoHead() {
   const dated = seoSub === 'ai' || seoSub === 'search';
   el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px">
       <div><div style="font-weight:800;font-size:16px">SEO &amp; AI search</div>
-        <div style="font-size:12px;color:var(--muted)">${dated ? `${seoDMY(seoFrom)} to ${seoDMY(seoTo)} compared with ${seoDMY(P.pfrom)} to ${seoDMY(P.pto)} · live from Search Console and GA4 (Search Console is about 2 days behind)` : seoSub === 'health' ? 'Checks qnulabs.com the way search engines and AI crawlers see it' : 'Monthly reports built from the live numbers, saved in One View'}</div></div>
+        <div style="font-size:12px;color:var(--muted)">${dated ? `${seoDMY(seoFrom)} to ${seoDMY(seoTo)} compared with ${seoDMY(P.pfrom)} to ${seoDMY(P.pto)} · live from Search Console and GA4 (Search Console is about 2 days behind)` : seoSub === 'health' ? 'Checks qnulabs.com the way search engines and AI crawlers see it' : seoSub === 'mentions' ? 'What ChatGPT, Google AI Overview, AI Mode and Gemini say when buyers ask about our market' : 'Monthly reports built from the live numbers, saved in One View'}</div></div>
       <button class="btn btn-primary btn-sm" onclick="seoEdit()">+ Create report</button></div>
     ${dated ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:10px">
       ${pre('28', 'Last 28 days')}${pre('last', 'Last month')}${pre('month', 'This month')}${pre('90', 'Last 90 days')}
@@ -112,7 +112,7 @@ function seoHead() {
       <button class="btn btn-secondary btn-xs" onclick="seoDates()">Apply</button>
       <button class="btn btn-secondary btn-xs" onclick="seoRefresh()" title="Read the numbers again from Google">↻ Refresh</button></div>` : ''}
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px;border-top:1px solid var(--border);padding-top:12px">
-      ${sub('ai', 'AI search')}${sub('search', 'Google search')}${sub('health', 'Website check')}${sub('reports', 'Reports')}</div>`;
+      ${sub('ai', 'AI search')}${sub('mentions', 'AI mentions')}${sub('search', 'Google search')}${sub('health', 'Website check')}${sub('reports', 'Reports')}</div>`;
 }
 function seoPeriods(from, to) {
   const f = new Date(from + 'T00:00:00Z').getTime(), t = new Date(to + 'T00:00:00Z').getTime(), n = Math.round((t - f) / 86400e3) + 1;
@@ -138,7 +138,9 @@ function seoRefresh() { delete seoCache[seoFrom + '|' + seoTo]; seoShow(seoSub);
 function seoShow(k) {
   seoSub = k; seoEd = k === 'reports' ? seoEd : null; seoHead();
   if (k === 'ai' || k === 'search') return seoLoadData();
+  clearTimeout(typeof aivTimer !== 'undefined' ? aivTimer : 0);
   if (k === 'health') return seoLoadAudit();
+  if (k === 'mentions') return seoLoadMentions();
   if (k === 'reports') return seoEd ? seoRenderEditor() : seoLoadReports();
 }
 async function seoGet(from, to, fresh) {
@@ -178,6 +180,11 @@ function seoInsights(d, aud) {
     out.push(`Google search: ${seoK(s.cur.clicks)} clicks${c != null ? ` (${c >= 0 ? '+' : '−'}${Math.abs(c).toFixed(1)}%)` : ''} and ${seoK(s.cur.impressions)} impressions${i != null ? ` (${i >= 0 ? '+' : '−'}${Math.abs(i).toFixed(1)}%)` : ''}, CTR ${seoP(s.cur.ctr)}, average position ${s.cur.position.toFixed(1)}${s.prv.position ? ` (was ${s.prv.position.toFixed(1)})` : ''}.`);
     const b = s.buckets && s.buckets.cur, bp = s.buckets && s.buckets.prv;
     if (b && b.total) out.push(`${seoI(b.top3 + b.top10)} search terms rank on page one (top 10)${bp && bp.total ? `, ${b.top3 + b.top10 >= bp.top3 + bp.top10 ? 'up' : 'down'} from ${seoI(bp.top3 + bp.top10)}` : ''}.`);
+  }
+  const av = d.aiVis && d.aiVis.summary;
+  if (av && av.total) {
+    const by = av.byEngine || {}, m = Object.values(by).reduce((a, b) => a + b.mentioned, 0), c = Object.values(by).reduce((a, b) => a + b.cited, 0);
+    out.push(`AI mentions check: QNu Labs was named in ${m} of ${av.total} AI answers (${Object.entries(by).filter(([, b]) => b.answers).map(([e, b]) => `${(AIV_ENG[e] || [e])[0]} ${b.mentioned}/${b.answers}`).join(', ')}) and our pages were cited in ${c}.`);
   }
   if (aud && aud.score != null) out.push(`Website health score ${aud.score}/100 on ${aud.pagesChecked} key pages; ${(aud.issues || []).filter(x => x.sev === 'high').length} high-priority and ${(aud.issues || []).filter(x => x.sev === 'medium').length} medium-priority fixes listed.`);
   return out;
@@ -370,6 +377,140 @@ function seoRenderAudit() {
 }
 function seoRunAuditBusy() { const el = $('seoAudRun'); if (el) el.innerHTML = '<span class="spinner"></span> Check running…'; }
 
+// ── AI mentions (ChatGPT, Google AI Overview, Google AI Mode, Gemini) through the ai-visibility function ──
+const AIV_ENG = { chatgpt: ['ChatGPT', '#10A37F'], ai_overview: ['Google AI Overview', '#4285F4'], ai_mode: ['Google AI Mode', '#EA4335'], gemini: ['Gemini', '#8E44EC'] };
+let aivSt = null, aivRuns = null, aivSel = null, aivRows = null, aivRowsFor = null, aivTimer = null, aivEditOpen = false, aivAF = 'mentioned', aivBusy = false;
+const aivCC = (c) => { try { return _seoDN ? _seoDN.of(String(c).toUpperCase()) : c; } catch (_) { return c; } };
+async function aivCall(body) {
+  const r = await fetch(SUPA_URL + '/functions/v1/ai-visibility', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPA_KEY, Authorization: 'Bearer ' + await getToken() }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({})); if (!r.ok || j.error) throw new Error(j.error || ('Error ' + r.status)); return j;
+}
+async function seoLoadMentions(quiet) {
+  const body = $('seoBody'); if (!body) return;
+  if (!quiet) body.innerHTML = '<div class="card card-pad"><div class="loading-row"><span class="spinner"></span> Loading AI mentions…</div></div>';
+  try {
+    const [st, runs] = await Promise.all([aivCall({ action: 'status' }).catch(e => ({ error: e.message })), sbFetch('ai_vis_runs?select=id,started_at,finished_at,status,total,by_email,summary,error,config&order=started_at.desc&limit=24').catch(() => [])]);
+    aivSt = st; aivRuns = runs || [];
+    if (!aivSel || !aivRuns.some(r => r.id === aivSel)) { const d = aivRuns.find(r => r.status === 'done'); aivSel = d ? d.id : (aivRuns[0] && aivRuns[0].id) || null; }
+  } catch (e) { if (!quiet) body.innerHTML = `<div class="card card-pad">${seoNote('Could not load: ' + esc(e.message), 'bad')}</div>`; return; }
+  if (seoSub !== 'mentions') return;
+  seoRenderMentions();
+  clearTimeout(aivTimer);
+  if (aivSt && aivSt.running) aivTimer = setTimeout(async () => { if (seoSub !== 'mentions' || !$('aivRoot')) return; try { await aivCall({ action: 'collect' }); } catch (_) { } seoLoadMentions(true); }, 30000);
+}
+function aivSettingsCard(s, can) {
+  const ro = can ? '' : 'disabled';
+  const eng = Object.entries(AIV_ENG).map(([k, [l]]) => `<label style="display:inline-flex;gap:6px;align-items:center;margin-right:14px;font-size:12.5px"><input type="checkbox" class="aivEng" value="${k}" ${s.engines.includes(k) ? 'checked' : ''} ${ro}> ${l}</label>`).join('');
+  return `<div class="card card-pad" style="margin-bottom:14px">${seoH('What to check', can ? 'Admin / CMO can change these' : 'Only Admin / CMO can change these')}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px">
+      <div><div style="font-size:11.5px;font-weight:700;color:var(--muted);margin-bottom:4px">Questions buyers ask (one per line)</div><textarea id="aivP" class="field-input" rows="12" style="width:100%;font-size:12.5px;line-height:1.5" ${ro}>${esc(s.prompts.join('\n'))}</textarea></div>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <div><div style="font-size:11.5px;font-weight:700;color:var(--muted);margin-bottom:4px">Countries (2-letter codes, comma separated)</div><input id="aivC" class="field-input" value="${esc(s.countries.join(', '))}" placeholder="US, IN, GB, AE, SG" ${ro}>
+          <div style="font-size:11px;color:var(--muted);margin-top:3px">e.g. US United States, IN India, GB United Kingdom, AE UAE, SG Singapore, MY Malaysia, TH Thailand, JP Japan, ES Spain, DE Germany. Gemini is not available for European countries.</div></div>
+        <div><div style="font-size:11.5px;font-weight:700;color:var(--muted);margin-bottom:4px">AI tools</div>${eng}</div>
+        <div><div style="font-size:11.5px;font-weight:700;color:var(--muted);margin-bottom:4px">Our names (comma separated)</div><input id="aivB" class="field-input" value="${esc(s.brand)}" ${ro}></div>
+        <div><div style="font-size:11.5px;font-weight:700;color:var(--muted);margin-bottom:4px">Our website</div><input id="aivD" class="field-input" value="${esc(s.domain)}" ${ro}></div>
+        <div><div style="font-size:11.5px;font-weight:700;color:var(--muted);margin-bottom:4px">Competitors to watch (one per line)</div><textarea id="aivK" class="field-input" rows="5" style="width:100%;font-size:12.5px" ${ro}>${esc(s.competitors.join('\n'))}</textarea></div>
+        <label style="display:flex;gap:8px;align-items:center;font-size:12.5px"><input type="checkbox" id="aivA" ${s.auto_monthly ? 'checked' : ''} ${ro}> Run automatically on the 1st of every month</label>
+      </div></div>
+    ${can ? `<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px"><button class="btn btn-secondary btn-sm" onclick="aivEditOpen=false;seoRenderMentions()">Close</button><button class="btn btn-primary btn-sm" onclick="aivSave()">Save</button></div>` : ''}</div>`;
+}
+async function aivSave() {
+  const s = { prompts: $('aivP').value, countries: $('aivC').value, brand: $('aivB').value, domain: $('aivD').value, competitors: $('aivK').value, auto_monthly: $('aivA').checked,
+    engines: [...document.querySelectorAll('.aivEng')].filter(x => x.checked).map(x => x.value) };
+  try { const r = await aivCall({ action: 'save_settings', settings: s }); aivSt.settings = r.settings; aivSt.estimate = r.estimate; aivEditOpen = false; toast('Saved', 'success'); seoRenderMentions(); }
+  catch (e) { toast('Could not save: ' + e.message, 'error'); }
+}
+async function aivRunNow() {
+  if (aivBusy) return;
+  const s = aivSt.settings, n = aivSt.estimate;
+  const ok = typeof socAsk === 'function' ? await socAsk('Run the AI mentions check', `This asks <b>${s.prompts.length}</b> questions in <b>${s.countries.length}</b> countries across <b>${s.engines.length}</b> AI tools: <b>${n}</b> answers from your Bright Data allowance (5,000 free a month). Answers arrive over the next 5–30 minutes.`, 'Run now') : confirm(`Run ${n} checks now?`);
+  if (!ok) return;
+  aivBusy = true;
+  try { const r = await aivCall({ action: 'run' }); toast(r.run && r.run.status === 'failed' ? 'Bright Data did not accept the check: ' + (r.run.error || '') : 'Check started', r.run && r.run.status === 'failed' ? 'error' : 'success'); aivSel = r.run && r.run.id; }
+  catch (e) { toast(e.message, 'error'); }
+  aivBusy = false; seoLoadMentions();
+}
+async function aivDelete(id) {
+  const ok = typeof socAsk === 'function' ? await socAsk('Delete this check', 'Delete this AI mentions check and its answers?', 'Delete', '#c0392b') : confirm('Delete this check?');
+  if (!ok) return;
+  try { await aivCall({ action: 'delete_run', id }); aivSel = null; toast('Deleted', 'success'); seoLoadMentions(); } catch (e) { toast(e.message, 'error'); }
+}
+function aivBars(items, color) {
+  const mx = Math.max(1, ...items.map(i => i.v));
+  return items.map(i => `<div style="display:grid;grid-template-columns:150px 1fr 70px;gap:10px;align-items:center;font-size:12.5px;margin:6px 0"><span>${i.l}</span>
+    <div style="height:10px;background:#EEF0F3;border-radius:4px;overflow:hidden"><div style="height:100%;width:${i.v / mx * 100}%;background:${i.c || color || '#6366F1'}"></div></div><b style="text-align:right">${i.t != null ? i.t : seoI(i.v)}</b></div>`).join('');
+}
+function seoRenderMentions() {
+  const body = $('seoBody'); if (!body) return;
+  const st = aivSt || {}, s = st.settings || { prompts: [], countries: [], engines: [], competitors: [], brand: '', domain: '' }, can = !!st.canRun;
+  const run = (aivRuns || []).find(r => r.id === aivSel), sm = run && run.summary;
+  let h = `<div id="aivRoot"></div><div class="card card-pad" style="margin-bottom:14px"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;align-items:flex-start">
+    <div><div style="font-weight:800;font-size:15px">AI mentions: ChatGPT, Google AI Overview, AI Mode and Gemini</div>
+      <div style="font-size:12px;color:var(--muted);max-width:720px">Each check asks the AI tools the questions below, as a buyer in each country would, and records whether ${esc((s.brand || 'QNu Labs').split(',')[0])} is mentioned, which ${esc(s.domain || 'qnulabs.com')} pages are cited and which competitors appear.</div></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      ${(aivRuns || []).length ? `<select class="field-input" style="width:auto;font-size:12px;padding:5px 8px" onchange="aivSel=Number(this.value);aivRows=null;seoRenderMentions()">${aivRuns.map(r => `<option value="${r.id}" ${r.id === aivSel ? 'selected' : ''}>Check of ${esc(new Date(r.started_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }))}${r.status === 'running' ? ' (running)' : r.status === 'failed' ? ' (failed)' : ''}</option>`).join('')}</select>` : ''}
+      <button class="btn btn-secondary btn-sm" onclick="aivEditOpen=!aivEditOpen;seoRenderMentions()">${aivEditOpen ? 'Hide' : 'Questions & settings'}</button>
+      ${can ? `<button class="btn btn-primary btn-sm" onclick="aivRunNow()" ${!st.configured || st.running || aivBusy ? 'disabled' : ''}>Run check now</button>` : ''}</div></div>
+    <div style="font-size:12px;color:var(--muted);margin-top:8px">${s.prompts.length} questions × ${s.countries.length} countries (${s.countries.map(aivCC).join(', ')}) × ${s.engines.length} AI tools = <b>${seoI(st.estimate || 0)}</b> answers per check${s.auto_monthly ? ' · runs automatically on the 1st of every month' : ''}.</div>
+    ${st.error ? seoNote('Could not reach the AI mentions service: ' + esc(st.error), 'warn') : ''}
+    ${st.configured === false ? seoNote(`<b>One step to switch this on:</b> create a free Bright Data account (brightdata.com, 5,000 answers a month free, no card), create an API key in its Account settings, and add it in Supabase → Edge Functions → Secrets as <code>BRIGHTDATA_API_KEY</code>. Then press "Run check now".`, 'warn') : ''}
+    ${st.running ? seoNote(`<span class="spinner"></span> <b>Check running</b> since ${esc(new Date(st.running.started_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }))}: ${st.running.jobs.map(j => `${esc((AIV_ENG[j.engine] || [j.engine])[0])} ${j.status === 'done' ? `✓ ${j.count}` : j.status === 'failed' ? `<span style="color:#c0392b">failed${j.error ? ' (' + esc(j.error.slice(0, 120)) + ')' : ''}</span>` : '…'}`).join(' · ')}. This page checks again every 30 seconds.`) : ''}</div>`;
+  if (aivEditOpen || (!(aivRuns || []).length && can)) h += aivSettingsCard(s, can);
+  if (!run) { body.innerHTML = h + (!(aivRuns || []).length ? `<div class="card card-pad"><div class="empty-state"><div class="empty-title">No checks yet</div><div class="empty-sub">${st.configured ? 'Press "Run check now". Results appear here in 5–30 minutes.' : 'Add the Bright Data key, then run the first check.'}</div></div></div>` : ''); return; }
+  if (!sm) { body.innerHTML = h + `<div class="card card-pad">${run.status === 'failed' ? seoNote('This check failed: ' + esc(run.error || 'unknown error'), 'bad') : '<div class="loading-row"><span class="spinner"></span> Answers are still coming in…</div>'}
+    ${can ? `<button class="btn btn-secondary btn-xs" style="color:#c0392b" onclick="aivDelete(${run.id})">Delete this check</button>` : ''}</div>`; return; }
+  const by = sm.byEngine || {}, engs = Object.keys(by).filter(e => by[e].answers || by[e].errors);
+  const totM = engs.reduce((a, e) => a + by[e].mentioned, 0), totC = engs.reduce((a, e) => a + by[e].cited, 0), totErr = engs.reduce((a, e) => a + by[e].errors, 0);
+  const topComp = (sm.competitors || []).find(c => c.n);
+  h += `<div class="card card-pad" style="margin-bottom:14px">${seoH(`Results · check of ${esc(new Date(run.started_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }))}`, `${seoI(sm.total)} answers${totErr ? ` · ${totErr} could not be read` : ''}`)}
+    ${seoGrid(seoTile('Answers checked', seoI(sm.total), '', `${(run.config && run.config.prompts || []).length} questions · ${(run.config && run.config.countries || []).length} countries`)
+      + seoTile('Answers mentioning us', seoI(totM), '', sm.total ? seoP(totM / sm.total, 0) + ' of answers' : '')
+      + seoTile('Answers citing our pages', seoI(totC), '', sm.total ? seoP(totC / sm.total, 0) + ' of answers' : '')
+      + seoTile('Pages cited', seoI((sm.pages || []).length), '', 'page and country pairs')
+      + (topComp ? seoTile('Competitor mentioned most', esc(topComp.name), '', `${topComp.n} answers`) : ''))}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:18px;margin-top:16px">
+      <div style="border:1px solid var(--border);border-radius:10px;padding:12px 14px"><div style="font-weight:700;margin-bottom:4px">Mentions by AI tool</div>
+        ${aivBars(engs.map(e => ({ l: AIV_ENG[e][0], v: by[e].mentioned, c: AIV_ENG[e][1], t: `${by[e].mentioned} <span style="color:var(--muted);font-weight:400">/ ${by[e].answers}</span>` })))}
+        <div style="font-size:11px;color:var(--muted)">answers that name us / answers checked</div></div>
+      <div style="border:1px solid var(--border);border-radius:10px;padding:12px 14px"><div style="font-weight:700;margin-bottom:4px">Cited pages by AI tool</div>
+        ${aivBars(engs.map(e => ({ l: AIV_ENG[e][0], v: by[e].cited, c: AIV_ENG[e][1], t: e === 'ai_overview' ? `${by[e].cited} <span style="color:var(--muted);font-weight:400">*</span>` : `${by[e].cited} <span style="color:var(--muted);font-weight:400">/ ${by[e].answers}</span>` })))}
+        <div style="font-size:11px;color:var(--muted)">answers that link to ${esc(s.domain || 'our site')}${engs.includes('ai_overview') ? ' · * AI Overview links are not always returned; Search Console (AI search tab) shows the pages Google uses' : ''}</div></div></div></div>`;
+  const sov = [{ name: (s.brand || 'QNu Labs').split(',')[0].trim(), n: sm.brandMentions || totM, us: 1 }].concat(sm.competitors || []).filter(c => c.n || c.us).sort((a, b) => b.n - a.n);
+  h += `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:14px;margin-bottom:14px">
+    <div class="card card-pad">${seoH('Who AI tools mention', 'answers naming each company')}${aivBars(sov.slice(0, 14).map(c => ({ l: c.us ? `<b>${esc(c.name)}</b>` : esc(c.name), v: c.n, c: c.us ? '#FF4801' : '#9CA3AF' })))}</div>
+    <div class="card card-pad">${seoH('Our pages cited, by country', 'number of answers citing each page')}${seoTable([{ t: 'Page' }, { t: 'Country' }, { t: 'Answers', a: 1 }, { t: 'AI tools' }],
+      (sm.pages || []).map(p => [seoLink(p.url), esc(aivCC(p.country)), seoI(p.n), `<span style="font-size:11px">${p.engines.map(e => esc((AIV_ENG[e] || [e])[0])).join(', ')}</span>`]), { max: 380, w0: 280, empty: 'No answer linked to our pages in this check.' })}</div></div>`;
+  const qs = (run.config && run.config.prompts) || Object.keys(sm.grid || {});
+  h += `<div class="card card-pad" style="margin-bottom:14px">${seoH('Question by question', `mentioned in how many countries · 🔗 = our page cited`)}
+    ${seoTable([{ t: 'Question' }].concat(engs.map(e => ({ t: AIV_ENG[e][0], a: 1 }))), qs.map(q => [esc(q)].concat(engs.map(e => { const g = ((sm.grid || {})[q] || {})[e]; if (!g || !g.n) return '<span style="color:var(--muted)">–</span>';
+      return `<span style="font-weight:700;color:${g.m ? '#1a7f37' : '#9CA3AF'}">${g.m}/${g.n}</span>${g.c ? ' 🔗' : ''}`; }))), { w0: 380 })}</div>`;
+  const f = (k, l) => `<button class="btn btn-xs ${aivAF === k ? 'btn-primary' : 'btn-secondary'}" onclick="aivAF='${k}';aivAnswers()">${l}</button>`;
+  h += `<div class="card card-pad">${seoH('Answers', 'what each AI tool said')}<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${f('mentioned', 'Mentioning us')}${f('cited', 'Citing our pages')}${f('not', 'Not mentioning us')}${f('error', 'Could not be read')}${f('all', 'All')}</div>
+    <div id="aivAns"><div class="loading-row"><span class="spinner"></span> Loading answers…</div></div>
+    ${can ? `<div style="text-align:right;margin-top:10px"><button class="btn btn-secondary btn-xs" style="color:#c0392b" onclick="aivDelete(${run.id})">Delete this check</button></div>` : ''}</div>`;
+  body.innerHTML = h;
+  aivAnswers();
+}
+async function aivAnswers() {
+  const el = $('aivAns'); if (!el || !aivSel) return;
+  if (aivRowsFor !== aivSel || !aivRows) {
+    try { aivRows = await sbFetch(`ai_vis_results?run_id=eq.${aivSel}&select=id,engine,country,prompt,status,error,shown,mentioned,cited,cited_urls,competitors,excerpt,answer&order=prompt.asc,engine.asc&limit=2000`) || []; aivRowsFor = aivSel; }
+    catch (e) { el.innerHTML = seoNote('Could not load answers: ' + esc(e.message), 'bad'); return; }
+  }
+  const rows = aivRows.filter(r => aivAF === 'all' ? true : aivAF === 'mentioned' ? r.mentioned : aivAF === 'cited' ? r.cited : aivAF === 'error' ? r.status === 'error' : (!r.mentioned && r.status !== 'error'));
+  el.innerHTML = rows.length ? `<div style="max-height:620px;overflow:auto">${rows.slice(0, 400).map(r => `<details style="border:1px solid var(--border);border-radius:8px;margin-bottom:6px">
+    <summary style="cursor:pointer;padding:8px 10px;display:flex;gap:10px;align-items:center;list-style:none;font-size:12.5px">
+      <span style="font-weight:800;color:${(AIV_ENG[r.engine] || [0, '#555'])[1]};width:130px;flex:none">${esc((AIV_ENG[r.engine] || [r.engine])[0])}</span><span style="width:110px;flex:none;color:var(--muted)">${esc(aivCC(r.country))}</span>
+      <span style="flex:1">${esc(r.prompt)}</span>${r.mentioned ? '<span style="color:#1a7f37;font-weight:700">mentioned</span>' : r.status === 'error' ? '<span style="color:#c0392b">not read</span>' : !r.shown ? '<span style="color:var(--muted)">no AI answer shown</span>' : '<span style="color:var(--muted)">not mentioned</span>'}${r.cited ? ' 🔗' : ''}</summary>
+    <div style="padding:0 12px 12px;font-size:12.5px;line-height:1.55">${r.status === 'error' ? `<div style="color:#c0392b">${esc(r.error)}</div>` : ''}
+      ${r.excerpt ? `<div style="background:#F0FDF4;border-left:3px solid #1a7f37;padding:6px 10px;margin-bottom:8px">${esc(r.excerpt)}</div>` : ''}
+      ${(r.cited_urls || []).length ? `<div style="margin-bottom:6px"><b>Our pages cited:</b> ${r.cited_urls.map(u => seoLink(u)).join(', ')}</div>` : ''}
+      ${(r.competitors || []).length ? `<div style="margin-bottom:6px"><b>Competitors named:</b> ${esc(r.competitors.join(', '))}</div>` : ''}
+      ${r.answer ? `<div style="white-space:pre-wrap;color:#374151;max-height:260px;overflow:auto;border-top:1px solid var(--border);padding-top:6px">${esc(r.answer)}</div>` : ''}</div></details>`).join('')}</div>`
+    : '<div style="color:var(--muted);font-size:12.5px">No answers in this group.</div>';
+}
+
 // ── Reports ──
 async function seoLoadReports() {
   const body = $('seoBody'); if (!body) return;
@@ -399,7 +540,7 @@ function seoBlank() {
   const now = new Date(), lm = _seoIso(new Date(now.getFullYear(), now.getMonth() - 1, 1)).slice(0, 7), m = seoMonth(lm);
   return { id: null, title: '', period_from: m.from, period_to: m.to, data: null, extras: {
     by: 'QNu Labs Marketing', company: 'QNu Labs', sections: SEO_SECTIONS.map(s => s[0]), highlights: '', screens: [], llm: SEO_LLM_TOOLS.map(t => ({ tool: t, mentions: '', cited: '' })),
-    cited: '', work: [{ what: 'Keyword research', detail: '' }, { what: 'Content structure', detail: '' }, { what: 'Old blog optimisation', detail: '' }], next: '', useAudit: true } };
+    cited: '', work: [{ what: 'Keyword research', detail: '' }, { what: 'Content structure', detail: '' }, { what: 'Old blog optimisation', detail: '' }], next: '', useAudit: true, aivRun: 'latest' } };
 }
 async function seoEdit(id, copy) {
   seoSub = 'reports'; seoHead();
@@ -413,6 +554,8 @@ async function seoEdit(id, copy) {
       r = { id: null, title: '', period_from: m.from, period_to: m.to, data: null, extras: Object.assign({}, r.extras, { highlights: '', screens: [], llm: r.extras.llm.map(x => ({ tool: x.tool, mentions: '', cited: '' })), cited: '', work: r.extras.work.map(w => ({ what: w.what, detail: '' })) }) };
     }
   }
+  if (!aivRuns) aivRuns = await sbFetch('ai_vis_runs?select=id,started_at,finished_at,status,total,by_email,summary,error,config&order=started_at.desc&limit=24').catch(() => []) || [];
+  await seoEdAudit();
   seoEd = r; seoRenderEditor();
   if (!r.data) seoEdNumbers();
 }
@@ -436,7 +579,11 @@ function seoRenderEditor() {
   const P = seoPeriods(r.period_from, r.period_to);
   h += card('Numbers', '', `<div id="seoEdNum" style="font-size:12.5px">${d ? `<span style="color:#1a7f37;font-weight:700">✓</span> Search Console and GA4 numbers for ${seoDMY(P.from)} – ${seoDMY(P.to)} (vs ${seoDMY(P.pfrom)} – ${seoDMY(P.pto)}), read ${esc(new Date(d.at).toLocaleString('en-IN'))}.
       ${d.ai && !d.ai.ok ? `<div style="color:#B45309">AI Overview / AI Mode numbers were not available: ${esc(d.ai.error || '')}</div>` : ''} <button class="btn btn-secondary btn-xs" onclick="seoEdNumbers(true)">Read again</button>` : '<span class="spinner"></span> Reading Search Console and GA4…'}</div>
-    <label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12.5px"><input type="checkbox" ${x.useAudit ? 'checked' : ''} onchange="seoEd.extras.useAudit=this.checked"> Include the latest website check ${seoAud && seoAud.data ? `(${esc(new Date(seoAud.run_at).toLocaleDateString('en-IN'))}, score ${seoAud.score})` : r.data && r.data.audit ? '(saved with this report)' : '(run one under Website check first)'}</label>`);
+    <label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12.5px"><input type="checkbox" ${x.useAudit ? 'checked' : ''} onchange="seoEd.extras.useAudit=this.checked"> Include the latest website check ${seoAud && seoAud.data ? `(${esc(new Date(seoAud.run_at).toLocaleDateString('en-IN'))}, score ${seoAud.score})` : r.data && r.data.audit ? '(saved with this report)' : '(run one under Website check first)'}</label>
+    <div style="margin-top:10px;font-size:12.5px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span>AI mentions check:</span><select class="field-input" style="width:auto;font-size:12px;padding:5px 8px" onchange="seoEd.extras.aivRun=this.value">
+      ${(() => { const done = (aivRuns || []).filter(z => z.status === 'done'), dt = (z) => new Date(z.started_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+        return `<option value="latest" ${!x.aivRun || x.aivRun === 'latest' ? 'selected' : ''}>Latest finished check${done[0] ? ` (${dt(done[0])})` : ' (none yet)'}</option>${done.map(z => `<option value="${z.id}" ${String(x.aivRun) === String(z.id) ? 'selected' : ''}>Check of ${dt(z)}</option>`).join('')}<option value="none" ${x.aivRun === 'none' ? 'selected' : ''}>Don't include</option>`; })()}</select>
+      <span style="color:var(--muted);font-size:11.5px">fills the "Mentions by AI tool", "Pages cited by country" and AI answer slides (typed numbers below win)</span></div>`);
   h += card('Slides to include', 'Untick what you do not need; empty manual sections are left out', `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:4px 14px">${SEO_SECTIONS.map(([k, l]) =>
     `<label style="display:flex;gap:8px;align-items:center;font-size:12.5px;padding:3px 0"><input type="checkbox" ${x.sections.includes(k) ? 'checked' : ''} onchange="seoEdSec('${k}',this.checked)"> ${l}</label>`).join('')}</div>`);
   h += card('Highlights', 'One point per line; shown on the summary slide', `<textarea id="seoEdHi" class="field-input" rows="6" style="width:100%;font-size:13px;line-height:1.5" oninput="seoEd.extras.highlights=this.value" placeholder="Write the key points, or press 'Write from the numbers'">${esc(x.highlights)}</textarea>
@@ -446,12 +593,12 @@ function seoRenderEditor() {
       <button class="btn btn-secondary btn-xs" title="Remove" onclick="seoEd.extras.screens.splice(${i},1);seoRenderEditor()">✕</button></div></div>`).join('')}
       <label style="border:2px dashed var(--border2);border-radius:8px;min-height:160px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:12.5px;color:var(--muted);text-align:center;padding:10px">
         <input type="file" accept="image/*" multiple style="display:none" onchange="seoEdUpload(this.files)"><span id="seoEdUp">+ Add screenshots<br><span style="font-size:11px">PNG or JPG, several at once</span></span></label></div>`);
-  h += card('Mentions and cited pages by AI tool', 'Optional: numbers from an AI visibility tool such as Semrush; leave blank to skip', seoTable([{ t: 'AI tool' }, { t: 'Mentions', a: 1 }, { t: 'Cited pages', a: 1 }, { t: '' }],
+  h += card('Mentions and cited pages by AI tool', 'Leave blank to use the AI mentions check, or type numbers from a tool such as Semrush', seoTable([{ t: 'AI tool' }, { t: 'Mentions', a: 1 }, { t: 'Cited pages', a: 1 }, { t: '' }],
     x.llm.map((l, i) => [`<input class="field-input" style="font-size:12.5px;padding:5px" value="${esc(l.tool)}" oninput="seoEd.extras.llm[${i}].tool=this.value">`, `<input class="field-input" type="number" min="0" style="font-size:12.5px;padding:5px;width:100px;text-align:right" value="${esc(l.mentions)}" oninput="seoEd.extras.llm[${i}].mentions=this.value">`,
       `<input class="field-input" type="number" min="0" style="font-size:12.5px;padding:5px;width:100px;text-align:right" value="${esc(l.cited)}" oninput="seoEd.extras.llm[${i}].cited=this.value">`, `<button class="btn btn-secondary btn-xs" onclick="seoEd.extras.llm.splice(${i},1);seoRenderEditor()">✕</button>`]))
     + `<button class="btn btn-secondary btn-xs" style="margin-top:6px" onclick="seoEd.extras.llm.push({tool:'',mentions:'',cited:''});seoRenderEditor()">+ Add tool</button>`);
   const citedN = seoCitedRows(x.cited).length;
-  h += card('Pages cited in different countries', 'Optional: paste rows as "page link, country, number of prompts" (copied from a spreadsheet works too)',
+  h += card('Pages cited in different countries', 'Leave blank to use the AI mentions check, or paste rows as "page link, country, number of prompts"',
     `<textarea class="field-input" rows="5" style="width:100%;font-family:monospace;font-size:12px" oninput="seoEd.extras.cited=this.value;$('seoEdCit').textContent=seoCitedRows(this.value).length+' rows'" placeholder="https://www.qnulabs.com/, United States, 12&#10;https://www.qnulabs.com/about-us, India, 10">${esc(x.cited)}</textarea><div id="seoEdCit" style="font-size:11.5px;color:var(--muted)">${citedN} rows</div>`);
   h += card('Work done this month', '', seoTable([{ t: 'Activity' }, { t: 'Details or count' }, { t: '' }], x.work.map((w, i) => [
       `<input class="field-input" style="font-size:12.5px;padding:5px" value="${esc(w.what)}" oninput="seoEd.extras.work[${i}].what=this.value">`, `<input class="field-input" style="font-size:12.5px;padding:5px" value="${esc(w.detail)}" placeholder="e.g. 15 pages, or what was done" oninput="seoEd.extras.work[${i}].detail=this.value">`,
@@ -522,6 +669,12 @@ async function seoSaveReport(open) {
   try {
     const data = Object.assign({}, r.data);
     if (r.extras.useAudit) { const a = await seoEdAudit(); if (a) data.audit = a; } else delete data.audit;
+    delete data.aiVis;
+    if (r.extras.aivRun !== 'none') {
+      if (!aivRuns) aivRuns = await sbFetch('ai_vis_runs?select=id,started_at,finished_at,status,total,by_email,summary,error,config&order=started_at.desc&limit=24').catch(() => []) || [];
+      const run = !r.extras.aivRun || r.extras.aivRun === 'latest' ? aivRuns.find(z => z.status === 'done') : aivRuns.find(z => String(z.id) === String(r.extras.aivRun));
+      if (run && run.summary) { const c = run.config || {}; data.aiVis = { id: run.id, started_at: run.started_at, config: { prompts: c.prompts, countries: c.countries, engines: c.engines, brand: c.brand, domain: c.domain }, summary: run.summary }; }
+    }
     const row = { title: r.title || seoEdTitle(), period_from: r.period_from, period_to: r.period_to, data, extras: r.extras, updated_at: new Date().toISOString() };
     if (r.id) await sbFetch('seo_reports?id=eq.' + r.id, { method: 'PATCH', body: JSON.stringify(row) });
     else { row.created_by_email = (typeof SESSION !== 'undefined' && SESSION && SESSION.email) || ''; const res = await sbFetch('seo_reports', { method: 'POST', body: JSON.stringify(row) }); r.id = res && res[0] && res[0].id; }
@@ -560,9 +713,10 @@ function seoDeck(rep) {
     if (at.ok) k.push(kpi('Visits from AI assistants', seoI(at.cur.sessions), dlt(at.cur.sessions, at.prv.sessions), 'vs ' + seoI(at.prv.sessions)));
     if (s) k.push(kpi('Google search clicks', seoK(s.cur.clicks), dlt(s.cur.clicks, s.prv.clicks), 'vs ' + seoK(s.prv.clicks)));
     if (s) k.push(kpi('Google search impressions', seoK(s.cur.impressions), dlt(s.cur.impressions, s.prv.impressions), 'vs ' + seoK(s.prv.impressions)));
+    if (d.aiVis && d.aiVis.summary && d.aiVis.summary.total) { const by = d.aiVis.summary.byEngine || {}, m = Object.values(by).reduce((a, b) => a + b.mentioned, 0); k.push(kpi('AI answers naming us', m + '<small>/' + d.aiVis.summary.total + '</small>', '', 'ChatGPT, AI Overview, AI Mode, Gemini')); }
     if (aud && aud.score != null) k.push(kpi('Website health score', aud.score + '<small>/100</small>', '', aud.pagesChecked + ' pages checked'));
     const hl = hi.length ? hi : seoInsights(d, aud);
-    add('Highlights', `<div class="kpis">${k.slice(0, 5).join('')}</div><div class="${hl.join(' ').length > 900 || hl.length > 8 ? 'sm' : ''}">${bullets(hl)}</div>`, { sub: month });
+    add('Highlights', `<div class="kpis">${k.slice(0, 6).join('')}</div><div class="${hl.join(' ').length > 900 || hl.length > 8 ? 'sm' : ''}">${bullets(hl)}</div>`, { sub: month });
   }
   if (ai.ok && on('ai_google')) {
     const v = seoPct(ai.cur.impressions, ai.prv.impressions);
@@ -624,16 +778,34 @@ function seoDeck(rep) {
       add('Sample screenshots of AI mentions', `<div class="shots ${pair.length === 1 ? 'one' : ''}">${pair.map(sc => `<figure><img src="${esc(sc.url)}"><figcaption>${esc(sc.caption || '')}</figcaption></figure>`).join('')}</div>`, { sub: x.screens.length > 2 ? `${i / 2 + 1} of ${Math.ceil(x.screens.length / 2)}` : '' });
     }
   }
-  const llm = (x.llm || []).filter(l => l.tool && (l.mentions !== '' || l.cited !== ''));
+  const av = d.aiVis, avS = av && av.summary, avWhen = av ? new Date(av.started_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  const avNote = av ? `From ${seoI(avS.total)} answers to ${(av.config.prompts || []).length} buyer questions in ${(av.config.countries || []).map(aivCC).join(', ')}, checked on ${avWhen}.` : '';
+  let llm = (x.llm || []).filter(l => l.tool && (l.mentions !== '' || l.cited !== '')), llmAuto = false;
+  if (!llm.length && avS) { llm = Object.entries(avS.byEngine || {}).filter(([, b]) => b.answers).map(([e, b]) => ({ tool: (AIV_ENG[e] || [e])[0], mentions: b.mentioned, cited: b.cited, of: b.answers })); llmAuto = true; }
   if (on('llm') && llm.length) {
     const block = (key, t) => { const tot = llm.reduce((a, l) => a + (Number(l[key]) || 0), 0) || 1, mx = Math.max(1, ...llm.map(l => Number(l[key]) || 0));
       return `<div class="grow panel"><div class="sh">${t}</div>${llm.map(l => `<div class="hbar"><span>${esc(l.tool)}</span><div><i style="width:${(Number(l[key]) || 0) / mx * 100}%"></i></div><em>${seoP((Number(l[key]) || 0) / tot)}</em><b>${seoI(Number(l[key]) || 0)}</b></div>`).join('')}</div>`; };
-    add('Mentions and cited pages in AI tools', `<div class="row">${block('mentions', 'Mentions')}${block('cited', 'Cited pages')}</div>${bullets([`Mentions and cited pages in AI tools such as ${llm.slice(0, 4).map(l => l.tool).join(', ')}.`])}`);
+    add('Mentions and cited pages in AI tools', `<div class="row">${block('mentions', 'Mentions')}${block('cited', 'Cited pages')}</div>${bullets([`Mentions and cited pages in AI tools such as ${llm.slice(0, 4).map(l => l.tool).join(', ')}.`, llmAuto ? avNote + ' Percentages are each tool\'s share of all mentions / citations.' : ''])}`);
   }
-  const cited = seoCitedRows(x.cited);
+  let cited = seoCitedRows(x.cited), citedAuto = false;
+  if (!cited.length && avS && (avS.pages || []).length) { cited = avS.pages.map(p => ({ url: p.url, country: aivCC(p.country), n: p.n })); citedAuto = true; }
   if (on('cited') && cited.length) {
-    for (let i = 0; i < cited.length; i += 10) add(`${esc(x.company || 'QNu Labs')} pages cited in various countries`, tbl([{ t: 'Page' }, { t: 'Country' }, { t: 'Number of prompts', a: 1 }],
+    for (let i = 0; i < cited.length; i += 10) add(`${esc(x.company || 'QNu Labs')} pages cited in various countries`, tbl([{ t: 'Page' }, { t: 'Country' }, { t: citedAuto ? 'AI answers citing it' : 'Number of prompts', a: 1 }],
       cited.slice(i, i + 10).map(c => [`<span class="url">${wrap(c.url)}</span>`, esc(c.country), c.n == null ? '' : seoI(c.n)])), { sub: cited.length > 10 ? `${i / 10 + 1} of ${Math.ceil(cited.length / 10)}` : '' });
+  }
+  if (avS && on('aivis')) {
+    const engs = Object.keys(avS.byEngine || {}).filter(e => (avS.byEngine[e] || {}).answers), qs = (av.config.prompts || Object.keys(avS.grid || {}));
+    for (let i = 0; i < qs.length; i += 12) add('AI mentions, question by question', tbl([{ t: 'Question buyers ask' }].concat(engs.map(e => ({ t: (AIV_ENG[e] || [e])[0], a: 1 }))),
+      qs.slice(i, i + 12).map(q => [esc(q)].concat(engs.map(e => { const g = ((avS.grid || {})[q] || {})[e]; return !g || !g.n ? '–' : `<b class="${g.m ? 'up' : ''}" style="${g.m ? '' : 'color:#9CA3AF'}">${g.m}/${g.n}</b>${g.c ? ' 🔗' : ''}`; }))))
+      + `<div class="note">Countries where the answer named ${esc(x.company || 'QNu Labs')}, out of countries checked (${(av.config.countries || []).map(aivCC).join(', ')}). 🔗 = an answer linked to our pages. Checked on ${avWhen}.</div>`, { sub: qs.length > 12 ? `${i / 12 + 1} of ${Math.ceil(qs.length / 12)}` : "" });
+    const comp = [{ name: x.company || 'QNu Labs', n: avS.brandMentions, us: 1 }].concat(avS.competitors || []).filter(c => c.n || c.us).sort((a, b) => b.n - a.n).slice(0, 10), mx = Math.max(1, ...comp.map(c => c.n));
+    if (comp.length > 1) add('Who AI tools mention for our market', `<div class="panel" style="max-width:900px">${comp.map(c => `<div class="hbar"><span style="${c.us ? 'font-weight:800;color:#FF4801' : ''}">${esc(c.name)}</span><div><i style="width:${c.n / mx * 100}%;background:${c.us ? '#FF4801' : '#9CA3AF'}"></i></div><em></em><b style="color:#14161A">${seoI(c.n)}</b></div>`).join('')}</div>
+      ${bullets([`Number of AI answers (out of ${seoI(avS.total)}) that name each company.`])}`);
+  }
+  if (avS && on('aisamples') && (avS.samples || []).length) {
+    const sm = avS.samples.slice(0, 8);
+    for (let i = 0; i < sm.length; i += 4) add(`What AI tools say about ${esc(x.company || 'QNu Labs')}`, `<div class="smp">${sm.slice(i, i + 4).map(z => `<div class="sc"><div class="tg" style="color:${(AIV_ENG[z.engine] || [0, '#555'])[1]}">${esc((AIV_ENG[z.engine] || [z.engine])[0])} · ${esc(aivCC(z.country))}</div>
+      <div class="q">“${esc(z.prompt)}”</div><div class="ex">${esc(String(z.excerpt).slice(0, 330))}${String(z.excerpt).length > 330 ? '…' : ''}</div>${z.cited ? `<div class="ct">🔗 cites ${wrap(z.url)}</div>` : ''}</div>`).join('')}</div>`, { sub: sm.length > 4 ? `${i / 4 + 1} of ${Math.ceil(sm.length / 4)}` : avWhen });
   }
   const work = (x.work || []).filter(w => w.what && w.what.trim());
   if (on('work') && work.length) add('Work done', `<div class="work">${work.map((w, i) => `<div class="wk"><span>${i + 1}</span><div><b>${esc(w.what)}</b>${w.detail ? `<div>${esc(w.detail)}</div>` : ''}</div></div>`).join('')}</div>`, { sub: month });
@@ -659,7 +831,7 @@ function seoDeck(rep) {
 .dark{background:#0E1013;color:#fff;padding:70px 90px}.dark .clogo{height:44px}.dark h1{font-size:54px;line-height:1.1;margin:70px 0 18px;max-width:1000px;font-weight:800}
 .ctag{margin-top:60px;color:#FF4801;font-weight:800;letter-spacing:3px;font-size:15px}.cmeta{font-size:26px;font-weight:700}.cmeta span{font-size:16px;font-weight:500;color:#A9AEB8}.cby{position:absolute;left:90px;bottom:60px;font-size:15px;color:#A9AEB8}
 ul{margin:0;padding-left:24px;font-size:19px;line-height:1.55}ul li{margin:4px 0}ul.big{font-size:22px;font-weight:700}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}.kpi{border:1px solid #E3E5EA;border-radius:12px;padding:14px 16px;background:#FAFAFB}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}.kpi{border:1px solid #E3E5EA;border-radius:12px;padding:14px 16px;background:#FAFAFB}
 .kl{font-size:13px;color:#6B7079;font-weight:600}.kv{font-size:34px;font-weight:800;margin-top:2px}.kv small{font-size:16px;color:#6B7079}.kd{font-size:14px;min-height:18px}.ks{font-size:12px;color:#8a8f98}
 .row{display:flex;gap:26px;align-items:flex-start}.grow{flex:1;min-width:0}
 .box.purple{background:#6D28D9;color:#fff;border-radius:6px;padding:18px 20px;width:220px;flex:none}.bl{font-size:13px;opacity:.9}.bv{font-size:34px;font-weight:800;margin-top:6px}.bv2{font-size:26px;font-weight:800;margin-top:8px;opacity:.85}.bv3{font-size:22px;font-weight:800}.bv3 small{font-size:13px;opacity:.8}.bs{font-size:11.5px;opacity:.85}
@@ -674,7 +846,8 @@ table.t td{padding:8px 12px;border-bottom:1px solid #ECEEF1;vertical-align:middl
 .shots{display:grid;grid-template-columns:1fr 1fr;gap:22px;flex:1;min-height:0}.shots.one{grid-template-columns:1fr}.shots figure{margin:0;display:flex;flex-direction:column;min-height:0;border:1.5px solid #3B3F5C;border-radius:6px;overflow:hidden}
 .shots img{flex:1;min-height:0;width:100%;object-fit:contain;background:#F7F8FA}.shots figcaption{font-size:15px;font-weight:700;padding:8px 12px;background:#fff;border-top:1px solid #E3E5EA}
 .panel{border:1.5px solid #3B3F5C;border-radius:6px;padding:16px 20px}.hbar{display:grid;grid-template-columns:170px 1fr 64px 44px;gap:10px;align-items:center;font-size:15px;margin:10px 0}.hbar div{height:14px;background:#EEF0F3;border-radius:3px;overflow:hidden}.hbar i{display:block;height:100%;background:#6366F1}.hbar em{font-style:normal;color:#6B7079;font-size:13px;text-align:right}.hbar b{color:#2563EB;text-align:right}
-.sm ul{font-size:15.5px;line-height:1.45}.work{display:grid;grid-template-columns:1fr 1fr;gap:26px 40px;margin-top:10px}.wk{display:flex;gap:16px;align-items:flex-start;font-size:22px}.wk span{background:#FF4801;color:#fff;border-radius:50%;width:38px;height:38px;display:flex;align-items:center;justify-content:center;font-weight:800;flex:none}.wk div div{font-size:17px;color:#5B606A;margin-top:4px}
+.sm ul{font-size:15.5px;line-height:1.45}.smp{display:grid;grid-template-columns:1fr 1fr;gap:16px}.sc{border:1.5px solid #3B3F5C;border-radius:8px;padding:14px 18px;font-size:14px;line-height:1.45}.sc .tg{font-size:12.5px;font-weight:800;text-transform:uppercase;letter-spacing:.4px}.sc .q{font-weight:700;margin:4px 0 6px;font-size:15px}.sc .ex{color:#374151}.sc .ct{font-size:12.5px;color:#1a7f37;margin-top:6px;word-break:break-all}
+.work{display:grid;grid-template-columns:1fr 1fr;gap:26px 40px;margin-top:10px}.wk{display:flex;gap:16px;align-items:flex-start;font-size:22px}.wk span{background:#FF4801;color:#fff;border-radius:50%;width:38px;height:38px;display:flex;align-items:center;justify-content:center;font-weight:800;flex:none}.wk div div{font-size:17px;color:#5B606A;margin-top:4px}
 @media print{body{background:#fff}.tb{display:none}.deck{padding:0;gap:0;zoom:1!important}.slide{box-shadow:none}}
 </style></head><body><div class="tb"><b>${esc(rep.title || 'SEO report')} · ${slides.length} slides</b><button onclick="print()">Save as PDF / Print</button><button class="g" onclick="close()">Close</button></div>
 <div class="deck" id="deck">${html}</div>

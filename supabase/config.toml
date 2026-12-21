@@ -16,3 +16,7 @@ verify_jwt = false
 # brevo checks the caller itself (signed-in user with the Email module, or Admin / CMO).
 [functions.brevo]
 verify_jwt = false
+
+# ai-visibility checks the caller itself (signed-in user, Admin / CMO for changes, or the service key for the 30-minute job).
+[functions.ai-visibility]
+verify_jwt = false
