@@ -41,7 +41,13 @@ function brevoErr(d: any, status: number) {
 async function bv(path: string, init: RequestInit = {}) {
   const key = Deno.env.get("BREVO_API_KEY");
   if (!key) throw new Error("NOT_CONFIGURED: add the Brevo API key as the Supabase secret BREVO_API_KEY");
-  const r = await fetch(B + path, { ...init, headers: { "api-key": key, accept: "application/json", "content-type": "application/json", ...((init.headers as Record<string, string>) || {}) } });
+  let r: Response = new Response(null, { status: 599 });
+  for (let tryNo = 0; tryNo < 3; tryNo++) {            // Brevo asks callers to slow down with 429: wait and try again
+    r = await fetch(B + path, { ...init, headers: { "api-key": key, accept: "application/json", "content-type": "application/json", ...((init.headers as Record<string, string>) || {}) } });
+    if (r.status !== 429) break;
+    const wait = Math.min(4000, (parseInt(r.headers.get("retry-after") || "", 10) || 1) * 1000);
+    await new Promise((res) => setTimeout(res, wait));
+  }
   if (r.status === 204) return {};
   const txt = await r.text(); let d: any = {}; try { d = txt ? JSON.parse(txt) : {}; } catch (_) { d = { message: txt.slice(0, 200) }; }
   if (!r.ok) throw new Error(brevoErr(d, r.status));
@@ -50,15 +56,22 @@ async function bv(path: string, init: RequestInit = {}) {
 async function log(u: Who, action: string, id: unknown, name: string, detail: string) {
   try { await rest("email_campaign_log", { method: "POST", body: JSON.stringify({ by_email: u.email, action, campaign_id: id ? Number(id) : null, campaign_name: String(name || "").slice(0, 300), detail: String(detail || "").slice(0, 1000) }) }); } catch (_) { /* logging never blocks */ }
 }
-async function allLists() {
-  const out: any[] = [];
-  for (let off = 0; off < 2000; off += 50) {
-    const d = await bv(`contacts/lists?limit=50&offset=${off}&sort=desc`);
-    (d.lists || []).forEach((l: any) => out.push(l));
-    if (!d.lists || d.lists.length < 50) break;
-  }
+async function pool<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>) {
+  const out: R[] = new Array(items.length); let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]); } }));
   return out;
 }
+// first page tells the total, the rest are fetched side by side
+async function allPages(path: string, key: string, per: number, max: number) {
+  const sep = path.includes("?") ? "&" : "?";
+  const first = await bv(`${path}${sep}limit=${per}&offset=0`);
+  const out: any[] = (first[key] || []).slice(), total = Math.min(Number(first.count) || out.length, max);
+  const offs: number[] = []; for (let o = per; o < total; o += per) offs.push(o);
+  const pages = await pool(offs, 4, (o) => bv(`${path}${sep}limit=${per}&offset=${o}`).catch(() => ({})));
+  pages.forEach((p: any) => (p[key] || []).forEach((x: any) => out.push(x)));
+  return out;
+}
+const allLists = () => allPages("contacts/lists?sort=desc", "lists", 50, 2000);
 const lite = (c: any) => {
   const g = (c.statistics && c.statistics.globalStats) || {};
   return { id: c.id, name: c.name, subject: c.subject, status: c.status, type: c.type, sentDate: c.sentDate || null, scheduledAt: c.scheduledAt || null,
@@ -93,21 +106,11 @@ Deno.serve(async (req) => {
       const sd = iso(body.startDate), ed = iso(body.endDate);
       if (sd && ed) {
         // sent between two dates (Brevo filters on the sent date): fetch them all so the totals are complete
-        const out: any[] = [];
-        for (let o = 0; o < 2000; o += 100) {
-          const d = await bv(`emailCampaigns?type=classic&status=sent&statistics=globalStats&limit=100&offset=${o}&sort=desc&excludeHtmlContent=true&startDate=${encodeURIComponent(sd)}&endDate=${encodeURIComponent(ed)}`);
-          (d.campaigns || []).forEach((c: any) => out.push(c));
-          if (!d.campaigns || d.campaigns.length < 100) break;
-        }
+        const out = await allPages(`emailCampaigns?type=classic&status=sent&statistics=globalStats&sort=desc&excludeHtmlContent=true&startDate=${encodeURIComponent(sd)}&endDate=${encodeURIComponent(ed)}`, "campaigns", 100, 2000);
         return json({ ok: true, count: out.length, campaigns: out.map(lite), ranged: true });
       }
       if (body.all) {   // every campaign (for searching), newest first
-        const out: any[] = [];
-        for (let o = 0; o < 3000; o += 100) {
-          const d = await bv(`emailCampaigns?type=classic&statistics=globalStats&limit=100&offset=${o}&sort=desc&excludeHtmlContent=true${st}`);
-          (d.campaigns || []).forEach((c: any) => out.push(c));
-          if (!d.campaigns || d.campaigns.length < 100) break;
-        }
+        const out = await allPages(`emailCampaigns?type=classic&statistics=globalStats&sort=desc&excludeHtmlContent=true${st}`, "campaigns", 100, 3000);
         return json({ ok: true, count: out.length, campaigns: out.map(lite) });
       }
       const d = await bv(`emailCampaigns?type=classic&statistics=globalStats&limit=${lim}&offset=${off}&sort=desc&excludeHtmlContent=true${st}`);
@@ -128,13 +131,8 @@ Deno.serve(async (req) => {
       const lim = Math.min(Math.max(parseInt(body.limit, 10) || 50, 1), 500), off = Math.max(parseInt(body.offset, 10) || 0, 0);
       let d: any;
       if (body.all) {   // whole list (for searching), up to 10,000 contacts
-        const all: any[] = []; let count = 0;
-        for (let o = 0; o < 10000; o += 500) {
-          const p = await bv(`contacts/lists/${id}/contacts?limit=500&offset=${o}&sort=desc`);
-          count = p.count || count; (p.contacts || []).forEach((c: any) => all.push(c));
-          if (!p.contacts || p.contacts.length < 500) break;
-        }
-        d = { count, contacts: all };
+        const all = await allPages(`contacts/lists/${id}/contacts?sort=desc`, "contacts", 500, 10000);
+        d = { count: all.length, contacts: all };
       } else d = await bv(`contacts/lists/${id}/contacts?limit=${lim}&offset=${off}&sort=desc`);
       return json({ ok: true, count: d.count || 0, contacts: (d.contacts || []).map((c: any) => ({ id: c.id, email: c.email, blacklisted: !!c.emailBlacklisted,
         name: [c.attributes && (c.attributes.FIRSTNAME || c.attributes.PRENOM), c.attributes && (c.attributes.LASTNAME || c.attributes.NOM)].filter(Boolean).join(" "),
@@ -172,7 +170,7 @@ Deno.serve(async (req) => {
           return { email: em, error: String((e as Error).message || e).slice(0, 160) };
         }
       };
-      await Promise.all(Array.from({ length: Math.min(6, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await one(items[k]); } }));
+      await Promise.all(Array.from({ length: Math.min(10, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await one(items[k]); } }));
       return json({ ok: true, results: out });
     }
     if (a === "templates") {

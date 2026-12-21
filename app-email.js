@@ -45,17 +45,17 @@ function emlRenderTabs() {
   const t = (k, l) => `<button class="btn btn-sm ${emlTab === k ? 'btn-primary' : 'btn-secondary'}" onclick="emlShow('${k}')">${l}</button>`;
   $('emlTabs').innerHTML = t('campaigns', 'Campaigns') + (emlOv.canSend ? t('compose', emlDraft && emlDraft.id ? 'Edit email' : 'New email') : '') + t('lists', 'Lists') + t('leads', 'CRM leads') + t('log', 'Activity log');
 }
-function emlShow(k) { emlTab = k; emlRenderTabs(); emlRender(); }
+function emlShow(k) { emlTab = k; emlRenderTabs(); emlRender(); if (k === 'leads' && !emlLd.rows && !emlLd.busy && !emlLd.auto) { emlLd.auto = true; emlLeadsRun(); } }   // first visit checks straight away
 function emlRender() {
   if (emlTab === 'compose') return emlRenderCompose();
   if (emlTab === 'lists') return emlRenderLists();
   if (emlTab === 'log') return emlRenderLog();
   if (emlTab === 'leads') return emlRenderLeads();
-  return emlRenderCampaigns(true);
+  return emlRenderCampaigns(!emlCamps.length || Date.now() - emlCampsAt > 5 * 60e3);   // reuse what was loaded in the last 5 minutes
 }
 
 /* ── Campaigns ── */
-let emlAllLoaded = false, emlSearchT = null;
+let emlAllLoaded = false, emlSearchT = null, emlCampsAt = 0;
 const emlRanged = () => !!(emlFrom && emlTo && (emlFilter === 'all' || emlFilter === 'sent'));
 const emlInRange = c => { if (!emlFrom || !emlTo) return true; const v = String(c.sentDate || c.scheduledAt || c.modifiedAt || '').slice(0, 10); return v >= emlFrom && v <= emlTo; };
 async function emlRenderCampaigns(reload, more) {
@@ -65,8 +65,8 @@ async function emlRenderCampaigns(reload, more) {
     if (reload || more) {
       const r = await emlCall(emlRanged() ? { action: 'campaigns', startDate: new Date(emlFrom + 'T00:00:00+05:30').toISOString(), endDate: new Date(emlTo + 'T23:59:59+05:30').toISOString() }
         : (emlQ.trim() ? { action: 'campaigns', status: emlFilter === 'all' ? '' : emlFilter, all: true }
-        : { action: 'campaigns', status: emlFilter === 'all' ? '' : emlFilter, limit: 50, offset: emlCamps.length }));
-      emlCamps = emlCamps.concat(r.campaigns); emlCount = r.count;
+        : { action: 'campaigns', status: emlFilter === 'all' ? '' : emlFilter, limit: 25, offset: emlCamps.length }));
+      emlCamps = emlCamps.concat(r.campaigns); emlCount = r.count; emlCampsAt = Date.now();
       if (emlRanged() || emlQ.trim()) emlAllLoaded = true;
     }
   } catch (e) { if (emlTab === 'campaigns') b.innerHTML = `<div class="card card-pad" style="color:#c0392b">${esc(e.message)}</div>`; return; }
@@ -90,6 +90,7 @@ async function emlRenderCampaigns(reload, more) {
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:10px">${f('all', 'All')}${f('draft', 'Drafts')}${f('queued', 'Scheduled')}${f('sent', 'Sent')}
         <div style="margin-left:auto;position:relative"><input id="emlQ" class="field-input" placeholder="Search campaigns: name, subject or list" value="${esc(emlQ)}" oninput="emlSearch(this.value)" style="width:300px;max-width:100%;font-size:12px;padding:6px 26px 6px 8px">
           ${emlQ ? `<span onclick="emlSearch('');$('emlQ').value=''" title="Clear" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);cursor:pointer;color:var(--muted);font-size:14px">✕</span>` : ''}</div>
+        <button class="btn btn-secondary btn-sm" title="Load the latest from Brevo" onclick="emlRenderCampaigns(true)">Refresh</button>
         ${emlOv.canSend ? `<button class="btn btn-primary btn-sm" onclick="emlNew()">New email</button>` : ''}</div>
       <div id="emlQInfo" style="font-size:11.5px;color:var(--muted);margin:-4px 0 6px"></div>
       <div style="overflow:auto"><table class="table"><thead><tr><th>Campaign</th><th>Status</th><th>Date</th><th>Lists</th><th style="text-align:right">Sent</th><th style="text-align:right">Opened</th><th style="text-align:right">Clicked</th><th style="text-align:right">Unsub.</th><th style="text-align:right">Bounced</th></tr></thead>
@@ -493,7 +494,7 @@ function emlRenderLeads() {
         <input type="date" class="field-input" value="${L.to}" onchange="emlLd.to=this.value;emlLd.pre=''" style="width:auto;font-size:12px;padding:4px 6px"></div>
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px"><b style="font-size:12.5px;margin-right:4px;min-width:130px">Count an email sent</b>${wb(7)}${wb(14)}${wb(30)}${wb(60)}<span style="font-size:12px;color:var(--muted)">before the lead was created</span>
         <button class="btn btn-primary btn-sm" style="margin-left:auto" ${L.busy ? 'disabled' : ''} onclick="emlLeadsRun()">${L.busy ? 'Checking…' : (L.rows ? 'Check again' : 'Check CRM leads')}</button></div>
-      <div style="font-size:11.5px;color:var(--muted);margin-top:8px">${L.busy ? esc(L.msg) : 'One View takes the Zoho CRM leads created in these dates and checks in Brevo, by email address, whether each one got, opened or clicked a campaign email shortly before becoming a lead. The lead is credited to the most recent email it clicked, else opened, else received.'}</div></div>`;
+      <div style="font-size:11.5px;color:var(--muted);margin-top:8px">${L.busy ? `<span class="spinner" style="width:12px;height:12px;vertical-align:-2px"></span> <b>${esc(L.msg)}</b>` : (L.took != null && L.rows ? `Last check took ${L.took} s. ` : '') + 'One View takes the Zoho CRM leads created in these dates and checks in Brevo, by email address, whether each one got, opened or clicked a campaign email shortly before becoming a lead. The lead is credited to the most recent email it clicked, else opened, else received.'}</div></div>`;
   if (!L.rows) { b.innerHTML = html; return; }
   const rows = L.rows, cnt = k => rows.filter(r => r.kind === k).length;
   const nm = id => ((L.camps || []).find(c => c.id === id) || {}).name || ('Campaign ' + id), sd = id => ((L.camps || []).find(c => c.id === id) || {}).sentDate;
@@ -539,25 +540,49 @@ async function emlLeadsRun() {
   try {
     say('Reading campaigns from Brevo…');
     if (!L.camps) L.camps = (await emlCall({ action: 'campaigns', status: 'sent', all: true })).campaigns;
+    const t0 = Date.now();
     say('Reading leads from Zoho CRM…');
-    let leads = (typeof crmLeads !== 'undefined' && crmLeads.length) ? crmLeads : (await crmLoadAll('get_leads', 'leads', n => say(`Reading leads from Zoho CRM… ${n}`))).rows;
+    let leads = (typeof crmLeads !== 'undefined' && crmLeads.length) ? crmLeads : await emlZohoSince('get_leads', L.from, n => say(`Reading leads from Zoho CRM… ${n} so far`));
     let conv = (typeof crmConvLeads !== 'undefined' && crmConvLeads.length) ? crmConvLeads : [];
-    if (!conv.length) { try { conv = (await crmLoadAll('get_converted_leads', 'leads')).rows; } catch (_) { conv = []; } }
+    if (!conv.length) { try { conv = await emlZohoSince('get_converted_leads', L.from, n => say(`Reading converted leads from Zoho CRM… ${n} so far`)); } catch (_) { conv = []; } }
     const seen = new Set(), all = [];
     leads.concat(conv.map(x => ({ ...x, _conv: true }))).forEach(l => { if (!l || (l.id && seen.has(l.id))) return; if (l.id) seen.add(l.id); all.push(l); });
     const inDates = all.filter(l => { const d = emlIstDay(l.Created_Time); return d && d >= L.from && d <= L.to; });
     const withEmail = inDates.filter(l => /@/.test(String(l.Email || '')));
     L.noEmail = inDates.length - withEmail.length;
     const day = 86400e3, items = withEmail.map(l => ({ email: String(l.Email).trim().toLowerCase(), from: emlIstDay(new Date(new Date(l.Created_Time).getTime() - 60 * day)), to: emlIstDay(l.Created_Time) }));
-    const res = [];
-    for (let i = 0; i < items.length; i += 200) {
-      say(`Checking leads in Brevo… ${Math.min(i + 200, items.length)} of ${items.length}`);
-      res.push(...(await emlCall({ action: 'contact_stats', items: items.slice(i, i + 200) })).results);
-    }
-    L.raw = withEmail.map((l, i) => ({ lead: l, st: res[i] || {} }));
+    // each email once; batches of 100, two at a time
+    const uniq = [], key = it => it.email + '|' + it.from + '|' + it.to, seenK = {};
+    items.forEach(it => { if (!seenK[key(it)]) { seenK[key(it)] = 1; uniq.push(it); } });
+    const got = {}, batches = []; for (let i = 0; i < uniq.length; i += 100) batches.push(uniq.slice(i, i + 100));
+    let done = 0; say(`Checking ${uniq.length} leads in Brevo…`);
+    let bi = 0;
+    await Promise.all([0, 1].map(async () => { while (bi < batches.length) { const bt = batches[bi++];
+      const r = await emlCall({ action: 'contact_stats', items: bt });
+      r.results.forEach((x, k) => { got[key(bt[k])] = x; }); done += bt.length; say(`Checking leads in Brevo… ${done} of ${uniq.length} (${Math.round((Date.now() - t0) / 1000)} s)`); } }));
+    L.raw = withEmail.map((l, i) => ({ lead: l, st: got[key(items[i])] || {} }));
+    L.took = Math.round((Date.now() - t0) / 1000);
     emlLdAttribute();
   } catch (e) { toast(e.message, 'error'); }
   L.busy = false; L.msg = ''; if (emlTab === 'leads') emlRenderLeads();
+}
+// Zoho returns leads newest first: stop reading once a whole page is older than the start date
+async function emlZohoSince(action, fromDay, onProg) {
+  let all = [], page = 1, pt = null;
+  for (let i = 0; i < 150; i++) {
+    const token = await getToken();
+    const res = await fetch(ZOHO_CRM_EDGE, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, apikey: SUPA_KEY },
+      body: JSON.stringify(pt ? { action, per_page: 200, page_token: pt } : { action, page, per_page: 200 }) });
+    const j = await res.json();
+    if (!j.success) { if (all.length) break; throw new Error(j.error || 'Zoho request failed'); }
+    const rows = j.leads || [];
+    all = all.concat(rows); if (onProg) onProg(all.length);
+    if (!rows.length || (!j.more_records && rows.length < 200)) break;
+    if (rows.every(l => emlIstDay(l.Created_Time) < fromDay)) break;
+    if (page >= 10) { if (j.next_page_token) pt = j.next_page_token; else break; }
+    page++;
+  }
+  return all;
 }
 // credit each lead to the latest email it clicked, else opened, else received, within the chosen number of days before it was created
 function emlLdAttribute() {
