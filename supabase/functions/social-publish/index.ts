@@ -70,7 +70,7 @@ async function freshToken(a: any) {
 // seen or stored, and tokens stay on the server. Access tokens last 2 hours and are renewed with the refresh token, which X
 // replaces on every renewal, so the newest one is always saved.
 const X_REDIRECT = Deno.env.get("X_REDIRECT_URL") || "https://oneview.qnulabs.in/x-callback.html";
-const X_SCOPES = "tweet.read tweet.write users.read media.write offline.access";
+const X_SCOPES = "tweet.read tweet.write users.read media.write offline.access dm.read dm.write";   // DMs: asked at sign-in so the Messages page can be added without reconnecting
 async function xAccount() {
   const rows = await (await rest("social_accounts?channel=eq.x&select=*")).json();
   return Array.isArray(rows) && rows[0] ? rows[0] : null;
