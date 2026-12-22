@@ -10,7 +10,7 @@ const SOC_CH = [
   ['x', 'X', 280, '#111111'],
   ['ig_post', 'Instagram post', 2200, '#C13584'],
   ['ig_story', 'Instagram story', 0, '#E1306C']];
-let socLi = null, socPost = null, socEdited = {}, socSettings = {}, socIg = null, socList = [], socTab = 'compose';
+let socX = null, socLi = null, socPost = null, socEdited = {}, socSettings = {}, socIg = null, socList = [], socTab = 'compose';
 
 function socCanPublish() { return ['admin', 'cmo'].includes(String((typeof SESSION !== 'undefined' && SESSION && SESSION.role) || '').toLowerCase()); }
 function socBlank() { return { id: null, title: '', base_text: '', link: '', hashtags: '', media_url: '', media_type: '', channels: { linkedin: true, x: true, ig_post: true, ig_story: false }, texts: {}, status: 'draft' }; }
@@ -40,6 +40,7 @@ async function loadSocial() {
   if (socCanPublish() && socIg === null) { try { socIg = (await socCall({ action: 'status' })).instagram; } catch (_) { socIg = { connected: false, error: true }; } }
   if (SOC_SHOW_MESSAGES && socCanPublish() && socDmSt === null && socTab === 'setup') { try { socDmSt = await socCall({ action: 'dm_status' }); } catch (_) { socDmSt = { connected: false }; } }
   if (socCanPublish() && socLi === null) { try { socLi = await socCall({ action: 'li_status' }); } catch (_) { socLi = { connected: false, error: true }; } }
+  if (socCanPublish() && socX === null) { try { socX = await socCall({ action: 'x_status' }); } catch (_) { socX = { connected: false, error: true }; } }
   socRender();
 }
 function socShowTab(t) { socTab = t; loadSocial(); }
@@ -246,7 +247,12 @@ async function socPublish() {
       catch (e) { out.push(['linkedin', 'failed', '', e.message]); }
     } else out.push(['linkedin', 'manual']);
   }
-  if (p.channels.x) out.push(['x', 'manual']);
+  if (p.channels.x) {
+    if (socX && socX.connected && p.media_type !== 'video') {
+      try { const r = await socCall({ action: 'x_publish', text: socText('x'), media_url: p.media_url, media_type: p.media_type, post_id: p.id }); out.push(['x', 'posted', r.permalink]); }
+      catch (e) { out.push(['x', 'failed', '', e.message]); }
+    } else out.push(['x', 'manual']);
+  }
   const done = out.filter(o => o[1] === 'posted').length, failed = out.filter(o => o[1] === 'failed').length;
   socPost.status = failed || out.some(o => o[1] === 'manual') ? 'partly published' : 'published';
   await socSave(true);
@@ -291,10 +297,11 @@ function socAsk(title, text, okLabel, okColor) {
 }
 function socConfirm(sel) {
   return new Promise(res => {
-    const auto = k => ((k === 'ig_post' || k === 'ig_story') && socIg && socIg.connected) || (k === 'linkedin' && socLi && socLi.connected && socPost.media_type !== 'video');
+    const auto = k => ((k === 'ig_post' || k === 'ig_story') && socIg && socIg.connected) || (k === 'linkedin' && socLi && socLi.connected && socPost.media_type !== 'video') || (k === 'x' && socX && socX.connected && socPost.media_type !== 'video');
+    const xCost = () => /https?:\/\/|www\.|\b[a-z0-9-]+\.(com|in|io|org|net|co|ai)\b/i.test(socText('x')) ? 'X charges about $0.20 for this post because it has a link' : 'X charges about $0.015 for this post';
     const rows = sel.map(([k, l, , col]) => `<div style="display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--border)">
       <span style="width:30px;height:30px;border-radius:8px;background:${col};color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;flex:none">${{ linkedin: 'in', x: 'X', ig_post: 'IG', ig_story: 'IG' }[k]}</span>
-      <div style="flex:1"><div style="font-weight:700">${l}</div><div style="font-size:12px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:330px">${k === 'ig_story' ? 'Image or video only' : esc(socText(k).replace(/\s+/g, ' ').slice(0, 90))}</div></div>
+      <div style="flex:1"><div style="font-weight:700">${l}</div><div style="font-size:12px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:330px">${k === 'ig_story' ? 'Image or video only' : esc(socText(k).replace(/\s+/g, ' ').slice(0, 90))}</div>${k === 'x' && auto('x') ? `<div style="font-size:11px;color:#B45309;margin-top:2px">${xCost()} (paid from X API credits)</div>` : ''}</div>
       <span style="font-size:11px;font-weight:700;border-radius:20px;padding:3px 10px;${auto(k) ? 'color:#10B981;background:#10B98118' : 'color:#B45309;background:#F59E0B1f'}">${auto(k) ? 'Posts now' : 'You press Post'}</span></div>`).join('');
     const media = socPost.media_url ? (socPost.media_type === 'video' ? `<video src="${esc(socPost.media_url)}" style="width:72px;height:72px;object-fit:cover;border-radius:10px"></video>` : `<img src="${esc(socPost.media_url)}" style="width:72px;height:72px;object-fit:cover;border-radius:10px">`) : '';
     socModal('Publish this post?', `<div style="display:flex;gap:12px;align-items:center;margin-bottom:6px">${media}<div style="font-size:13px;color:var(--muted)">${esc(socPost.title || String(socPost.base_text || '').slice(0, 120))}</div></div>${rows}
@@ -420,7 +427,10 @@ function socRenderSetup() {
     <input id="socLiUrl" class="field-input" value="${esc(socSettings.linkedin_page_url || '')}">
     <button class="btn btn-secondary btn-sm" style="margin-top:8px" onclick="socSaveSetting('linkedin_page_url', $('socLiUrl').value)">Save</button>
     <div style="font-weight:800;font-size:15px;margin-top:18px">X</div>
-    <div style="font-size:13px;margin-top:6px">Publish opens X with the text ready in whichever X account is signed in on your browser. Posting from One View without that click needs paid X API credits.</div>
+    ${socX && socX.connected ? `<div style="margin:8px 0;font-size:13px">Connected: One View posts as <b>@${esc(socX.username)}</b>${socX.name ? ' (' + esc(socX.name) + ')' : ''}. Each post is paid from the X API credits in the X Developer Console: about $0.015 a post, or $0.20 if the post contains a link. Videos still open X for you to post.</div>
+      <div style="display:flex;gap:8px"><button class="btn btn-secondary btn-sm" onclick="socXConnect()">Reconnect</button><button class="btn btn-secondary btn-sm" onclick="socXDisconnect()">Disconnect</button></div>`
+    : `<div style="font-size:13px;margin-top:6px">${socX && socX.configured ? 'Ready to connect. Sign in with the QNu Labs X account. One View never sees the X password.' : 'Not set up: Publish opens X with the text ready in whichever X account is signed in on your browser. To post straight from One View, create an app in the X Developer Console, buy API credits, and add X_CLIENT_ID and X_CLIENT_SECRET to the Supabase secrets.'}</div>
+      ${socX && socX.configured ? '<button class="btn btn-sm" style="background:#111;color:#fff;margin-top:8px" onclick="socXConnect()">Connect X</button>' : ''}`}
   </div>
   <div class="card card-pad" style="max-width:780px;margin-top:16px">
     <div style="font-weight:800;font-size:15px">Comment replies</div>
@@ -438,6 +448,21 @@ async function socLiConnect() {
     const st = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)); localStorage.setItem('li_state', st);
     const r = await socCall({ action: 'li_auth_url', state: st }); location.href = r.url;
   } catch (e) { toast(e.message, 'error'); }
+}
+// X sign-in uses PKCE: a one-time secret stays in this browser, and only its fingerprint goes to X
+function socB64url(buf) { return btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+async function socXConnect() {
+  try {
+    const st = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2);
+    const ver = socB64url(crypto.getRandomValues(new Uint8Array(48)));
+    const ch = socB64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ver)));
+    localStorage.setItem('x_state', st); localStorage.setItem('x_verifier', ver);
+    const r = await socCall({ action: 'x_auth_url', state: st, code_challenge: ch }); location.href = r.url;
+  } catch (e) { toast(e.message, 'error'); }
+}
+async function socXDisconnect() {
+  if (!(await socAsk('Disconnect X?', 'One View will cancel its access to the X account and go back to opening X with the text ready for you to post.', 'Disconnect', '#EF4444'))) return;
+  try { await socCall({ action: 'x_disconnect' }); socX = await socCall({ action: 'x_status' }); socRenderSetup(); } catch (e) { toast(e.message, 'error'); }
 }
 async function socLiPick(id) { try { const r = await socCall({ action: 'li_pick_org', org_id: id }); socLi = await socCall({ action: 'li_status' }); toast('Posting to ' + r.org, 'success'); socRenderSetup(); } catch (e) { toast(e.message, 'error'); } }
 async function socLiDisconnect() {

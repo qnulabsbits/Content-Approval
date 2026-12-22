@@ -65,6 +65,56 @@ async function freshToken(a: any) {
   } catch (_) { /* keep the old one */ }
   return a.token;
 }
+// ── X (official X API v2, pay-per-use credits bought in the X Developer Console) ──
+// Secrets: X_CLIENT_ID, X_CLIENT_SECRET (OAuth 2.0 "Web App" client). Sign-in uses OAuth 2.0 with PKCE; the X password is never
+// seen or stored, and tokens stay on the server. Access tokens last 2 hours and are renewed with the refresh token, which X
+// replaces on every renewal, so the newest one is always saved.
+const X_REDIRECT = Deno.env.get("X_REDIRECT_URL") || "https://oneview.qnulabs.in/x-callback.html";
+const X_SCOPES = "tweet.read tweet.write users.read media.write offline.access";
+async function xAccount() {
+  const rows = await (await rest("social_accounts?channel=eq.x&select=*")).json();
+  return Array.isArray(rows) && rows[0] ? rows[0] : null;
+}
+async function xSave(a: Record<string, unknown>) {
+  await rest("social_accounts", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify([{ channel: "x", ...a }]) });
+}
+function xBasic() { return "Basic " + btoa(`${Deno.env.get("X_CLIENT_ID") || ""}:${Deno.env.get("X_CLIENT_SECRET") || ""}`); }
+async function xTokenCall(params: Record<string, string>) {
+  const r = await fetch("https://api.x.com/2/oauth2/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Authorization: xBasic() },
+    body: new URLSearchParams({ ...params, client_id: Deno.env.get("X_CLIENT_ID") || "" }) });
+  const d = await r.json().catch(() => ({}));
+  if (!d.access_token) throw new Error("X: " + (d.error_description || d.error || r.status));
+  return d;
+}
+function xExp(d: any) {
+  const now = Date.now();
+  return { token: d.access_token, token_set_at: new Date(now).toISOString(), expires_at: new Date(now + (Number(d.expires_in) || 7200) * 1000).toISOString(),
+    ...(d.refresh_token ? { refresh_token: d.refresh_token } : {}) };
+}
+async function xToken(a: any) {
+  if (a.expires_at && new Date(a.expires_at).getTime() - Date.now() > 5 * 60e3) return a.token;
+  if (!a.refresh_token) throw new Error("X access has expired: reconnect X under Social Media → Connections.");
+  let d: any;
+  try { d = await xTokenCall({ grant_type: "refresh_token", refresh_token: a.refresh_token }); }
+  catch (e) { throw new Error(String((e as Error).message) + ". Reconnect X under Social Media → Connections."); }
+  const x = xExp(d); await xSave(x); return x.token;
+}
+async function xApi(path: string, token: string, init: RequestInit = {}) {
+  return await fetch(`https://api.x.com/2/${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...((init.headers as Record<string, string>) || {}) } });
+}
+async function xJson(r: Response) {
+  const t = await r.text(); let d: any = {}; try { d = JSON.parse(t); } catch (_) {}
+  if (r.ok) return d;
+  if (r.status === 402) throw new Error("X: no API credits left. Add credits in the X Developer Console (console.x.com → Billing), then publish again.");
+  if (r.status === 429) throw new Error("X: too many requests right now. Wait 15 minutes and try again.");
+  const msg = d.detail || d.title || (d.errors && d.errors[0] && (d.errors[0].message || d.errors[0].detail)) || t.slice(0, 200) || r.status;
+  throw new Error("X: " + msg);
+}
+function b64(bytes: Uint8Array) {
+  let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
 // ── LinkedIn (Community Management API, company page) ──
 // Secrets: LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET. Optional LINKEDIN_VERSION (YYYYMM).
 const LI_REDIRECT = Deno.env.get("LINKEDIN_REDIRECT_URL") || "https://oneview.qnulabs.in/linkedin-callback.html";
@@ -446,6 +496,57 @@ Deno.serve(async (req) => {
       await save({ account_id: "fb|" + ig.id, username: ig.username || "", token, token_set_at: new Date().toISOString(), expires_at: null });
       return json({ ok: true, username: ig.username, account_type: "BUSINESS" });
     }
+    if (body.action === "x_status") {
+      const a = await xAccount(), configured = !!(Deno.env.get("X_CLIENT_ID") && Deno.env.get("X_CLIENT_SECRET"));
+      return json({ configured, connected: !!(a && a.refresh_token), username: a ? a.username : "", name: a && a.extra ? a.extra.name || "" : "", since: a ? a.token_set_at : null });
+    }
+    if (body.action === "x_auth_url") {
+      const id = Deno.env.get("X_CLIENT_ID"); if (!id) return json({ error: "Add X_CLIENT_ID and X_CLIENT_SECRET in Supabase secrets first." }, 400);
+      const ch = String(body.code_challenge || ""); if (!/^[A-Za-z0-9_-]{43,128}$/.test(ch)) return json({ error: "Missing sign-in check code. Refresh One View and try again." }, 400);
+      const q = new URLSearchParams({ response_type: "code", client_id: id, redirect_uri: X_REDIRECT, scope: X_SCOPES, state: String(body.state || ""), code_challenge: ch, code_challenge_method: "S256" });
+      return json({ url: "https://x.com/i/oauth2/authorize?" + q.toString() });
+    }
+    if (body.action === "x_exchange") {
+      const d = await xTokenCall({ grant_type: "authorization_code", code: String(body.code || ""), redirect_uri: X_REDIRECT, code_verifier: String(body.code_verifier || "") });
+      const x = xExp(d);
+      const me = await xJson(await xApi("users/me", x.token));
+      const u = me.data || {};
+      if (!u.id) return json({ error: "X did not say which account signed in." }, 400);
+      await xSave({ ...x, account_id: String(u.id), username: String(u.username || ""), extra: { name: u.name || "" } });
+      return json({ ok: true, username: u.username, name: u.name });
+    }
+    if (body.action === "x_disconnect") {
+      const a = await xAccount();
+      for (const t of [a && a.refresh_token, a && a.token].filter(Boolean)) {
+        try { await fetch("https://api.x.com/2/oauth2/revoke", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Authorization: xBasic() },
+          body: new URLSearchParams({ token: String(t), client_id: Deno.env.get("X_CLIENT_ID") || "" }) }); } catch (_) { /* removed below anyway */ }
+      }
+      await rest("social_accounts?channel=eq.x", { method: "DELETE" });
+      return json({ ok: true });
+    }
+    if (body.action === "x_publish") {
+      const a = await xAccount(); if (!a || !a.refresh_token) return json({ error: "X is not connected yet." }, 400);
+      const text = String(body.text || "").trim(); if (!text && !body.media_url) return json({ error: "Nothing to post." }, 400);
+      const token = await xToken(a);
+      const post: Record<string, unknown> = { text };
+      if (body.media_url && body.media_type !== "video") {
+        const mr = await fetch(String(body.media_url));
+        if (!mr.ok) throw new Error("Could not read the image (" + mr.status + ")");
+        const bytes = new Uint8Array(await mr.arrayBuffer());
+        if (bytes.length > 5 * 1024 * 1024) throw new Error("X accepts images up to 5 MB. Use a smaller image.");
+        let mt = (mr.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+        if (!/^image\/(jpeg|png|gif|webp)$/.test(mt)) { const ext = String(body.media_url).split("?")[0].split(".").pop()!.toLowerCase(); mt = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp" }[ext] || "image/jpeg"; }
+        const up = await xJson(await xApi("media/upload", token, { method: "POST", body: JSON.stringify({ media: b64(bytes), media_category: mt === "image/gif" ? "tweet_gif" : "tweet_image", media_type: mt }) }));
+        const mid = (up.data && (up.data.id || up.data.media_id)) || up.media_id_string;
+        if (!mid) throw new Error("X did not return an id for the image.");
+        post.media = { media_ids: [String(mid)] };
+      }
+      const r = await xJson(await xApi("tweets", token, { method: "POST", body: JSON.stringify(post) }));
+      const id = r.data && r.data.id;
+      const permalink = id ? `https://x.com/${a.username || "i"}/status/${id}` : "";
+      await log({ post_id: body.post_id || null, channel: "x", status: "posted", by_email: user.email, permalink });
+      return json({ ok: true, permalink });
+    }
     if (body.action === "li_status") {
       const a = await liAccount(), configured = !!(Deno.env.get("LINKEDIN_CLIENT_ID") && Deno.env.get("LINKEDIN_CLIENT_SECRET"));
       return json({ configured, connected: !!(a && a.token), org: a ? a.username : "", org_id: a ? a.account_id : "", expires_at: a ? a.expires_at : null, orgs: a && a.extra ? a.extra.orgs || [] : [] });
@@ -676,6 +777,7 @@ Deno.serve(async (req) => {
     return json({ error: "Unknown action" }, 400);
   } catch (e) {
     if (body.action === "li_publish") await log({ post_id: body.post_id || null, channel: "linkedin", status: "failed", by_email: user.email, message: String((e as Error).message || e).slice(0, 500) });
+    if (body.action === "x_publish") await log({ post_id: body.post_id || null, channel: "x", status: "failed", by_email: user.email, message: String((e as Error).message || e).slice(0, 500) });
     if (body.action === "ig_publish") await log({ post_id: body.post_id || null, channel: body.kind === "story" ? "ig_story" : "ig_post", status: "failed", by_email: user.email, message: String((e as Error).message || e).slice(0, 500) });
     return json({ error: String((e as Error).message || e) }, 500);
   }
