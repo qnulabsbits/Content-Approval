@@ -417,16 +417,66 @@ async function syncBrevo(days) {
   return `Brevo ok: ${camps.length} campaigns`;
 }
 
+// ── YouTube API Services: storage and deletion rules (YouTube Developer Policies III.D.2, III.E.4) ──
+// • The sign-in is re-checked with Google every day; if it was removed (Google security settings), all stored
+//   YouTube data is deleted at that check.
+// • Statistics read WITH the channel's sign-in may be kept while it stays authorised; read WITHOUT it (API key only), 30 days at most.
+// • Other YouTube data (top-video list, comment status, the YouTube activity log) is refreshed or deleted within 30 days.
+const daysAgoIso = (n: number) => new Date(Date.now() - n * 86400e3).toISOString();
+async function ytPurge() {
+  const out: Record<string, boolean> = {};
+  for (const [k, path] of [
+    ["sign_in", "social_accounts?channel=eq.youtube"],
+    ["figures", "analytics_daily?source=eq.youtube"],
+    ["top_videos", "analytics_top?source=eq.youtube"],
+    ["comment_status", "social_comment_state?channel=eq.youtube"],
+    ["activity_log", "social_post_log?channel=in.(youtube,yt_reply)"],
+  ]) { const r = await rest(path, { method: "DELETE" }); out[k] = r.ok; }
+  return out;
+}
+async function ytHousekeeping() {
+  const notes: string[] = [];
+  await rest(`social_comment_state?channel=eq.youtube&at=lt.${encodeURIComponent(daysAgoIso(30))}`, { method: "DELETE" });
+  await rest(`social_post_log?channel=in.(youtube,yt_reply)&at=lt.${encodeURIComponent(daysAgoIso(30))}`, { method: "DELETE" });
+  await rest(`analytics_top?source=eq.youtube&synced_at=lt.${encodeURIComponent(daysAgoIso(30))}`, { method: "DELETE" });
+  const a = await socialAccount("youtube");
+  if (a && a.refresh_token) {
+    const { cid, cs } = ytClient();
+    const tr = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: cid, client_secret: cs, refresh_token: a.refresh_token, grant_type: "refresh_token" }) });
+    const tj = await tr.json().catch(() => ({}));
+    if (tj.access_token) {
+      await rest("social_accounts?channel=eq.youtube", { method: "PATCH", headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ extra: { ...(a.extra || {}), auth_checked_at: new Date().toISOString() } }) });
+      return { authorised: true, token: tj.access_token as string, ch: a.account_id as string, notes };
+    }
+    if (tj.error === "invalid_grant") {           // access removed in Google's security settings (or the sign-in lapsed): delete everything
+      await ytPurge(); notes.push("YouTube access was removed in Google, so its stored data was deleted");
+      return { authorised: false, notes };
+    }
+    notes.push("could not re-check the YouTube sign-in today (" + (tj.error_description || tj.error || tr.status) + ")");
+    return { authorised: false, unknown: true, notes };
+  }
+  // no channel sign-in: figures read with the API key alone are kept for 30 days at most
+  await rest(`analytics_daily?source=eq.youtube&metric_date=lt.${ymd(daysAgo(30))}`, { method: "DELETE" });
+  return { authorised: false, notes };
+}
+
 // ── YouTube ──
 // Part 1 (API key, public data): subscribers, total views, video count and the latest videos.
 // Part 2 (optional, needs YT_REFRESH_TOKEN from an account that manages the channel): daily views, watch time, likes, comments, new subscribers.
 async function syncYouTube(days) {
+  const hk = await ytHousekeeping().catch((e) => ({ authorised: false, notes: ["housekeeping: " + String(e.message || e).slice(0, 120)] }) as any);
   const key = Deno.env.get("YT_API_KEY"), raw = String(Deno.env.get("YT_CHANNEL_ID") || "").trim();
-  if (!key || !raw) throw new Error("NOT_CONFIGURED: YT_API_KEY / YT_CHANNEL_ID not set");
+  const auth = hk.authorised ? hk.token as string : "";
+  if (!auth && (!key || !raw)) throw new Error("NOT_CONFIGURED: connect YouTube, or set YT_API_KEY / YT_CHANNEL_ID" + (hk.notes.length ? " (" + hk.notes.join("; ") + ")" : ""));
+  // With the channel's sign-in every read uses it (Authorized Data); otherwise the API key (public data, kept 30 days)
+  const q = (u: string) => auth ? u : `${u}&key=${encodeURIComponent(key || "")}`;
+  const hdr = auth ? { headers: { Authorization: `Bearer ${auth}` } } : {};
   // YT_CHANNEL_ID can be the UC… id, the @handle, or the channel link
   const idm = raw.match(/(UC[\w-]{22})/), hm = raw.match(/@([\w.\-]+)/);
-  const sel = idm ? `id=${idm[1]}` : `forHandle=${encodeURIComponent("@" + (hm ? hm[1] : raw.replace(/^.*\//, "")))}`;
-  const cr = await fetch(`https://www.googleapis.com/youtube/v3/channels?part=statistics,contentDetails,snippet&${sel}&key=${encodeURIComponent(key)}`);
+  const sel = auth && hk.ch ? `id=${hk.ch}` : idm ? `id=${idm[1]}` : `forHandle=${encodeURIComponent("@" + (hm ? hm[1] : raw.replace(/^.*\//, "")))}`;
+  const cr = await fetch(q(`https://www.googleapis.com/youtube/v3/channels?part=statistics,contentDetails,snippet&${sel}`), hdr);
   const c = await cr.json();
   if (!cr.ok) throw new Error("YouTube: " + ((c.error && c.error.message) || cr.status));
   if (!c.items || !c.items.length) throw new Error("YouTube: channel not found for " + raw);
@@ -438,34 +488,29 @@ async function syncYouTube(days) {
   const up = c.items[0].contentDetails && c.items[0].contentDetails.relatedPlaylists && c.items[0].contentDetails.relatedPlaylists.uploads;
   let top = [], vids = 0;
   if (up) {
-    const pr = await fetch(`https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&maxResults=50&playlistId=${up}&key=${encodeURIComponent(key)}`);
+    const pr = await fetch(q(`https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&maxResults=50&playlistId=${up}`), hdr);
     const pd = await pr.json();
     const ids = (pd.items || []).map((i) => i.contentDetails.videoId).filter(Boolean);
     vids = ids.length;
     if (ids.length) {
-      const vr = await fetch(`https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&id=${ids.join(",")}&key=${encodeURIComponent(key)}`);
+      const vr = await fetch(q(`https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&id=${ids.join(",")}`), hdr);
       const vd = await vr.json();
       top = (vd.items || []).map((v) => ({ v, views: num((v.statistics || {}).viewCount) })).sort((a, b) => b.views - a.views).slice(0, 10)
         .map((x, i) => ({ kind: "video", rank: i + 1, label: String(x.v.snippet.title || "").slice(0, 140), v1: x.views, v2: num(x.v.statistics.likeCount), v3: num(x.v.statistics.commentCount), v4: 0, url: `https://youtu.be/${x.v.id}`, period_end: today }));
     }
   }
-  let note = "";
-  // optional daily analytics
-  const ya = await socialAccount("youtube");
-  if ((ya && ya.refresh_token) || Deno.env.get("YT_REFRESH_TOKEN")) {
+  let note = hk.notes.length ? ", " + hk.notes.join("; ") : "";
+  // daily analytics (needs the channel's sign-in)
+  if (auth || Deno.env.get("YT_REFRESH_TOKEN")) {
     try {
-      const { token: at } = await ytAccess();
+      const at = auth || (await ytAccess()).token;
       const ad = await ytQuery(at, { ids: `channel==${ch}`, startDate: ymd(daysAgo(days)), endDate: ymd(new Date()), dimensions: "day", sort: "day", metrics: YT_M });
       (ad.rows || []).forEach((r) => YT_K.forEach((m, i) => daily.push({ metric_date: r[0], metric: m, value: num(r[i + 1]) })));
-      note = `, ${(ad.rows || []).length} days of analytics`;
-    } catch (e) { note = ", daily analytics skipped (" + String(e.message || e).slice(0, 160) + ")"; }
+      note += `, ${(ad.rows || []).length} days of analytics`;
+    } catch (e) { note += ", daily analytics skipped (" + String(e.message || e).slice(0, 160) + ")"; }
   } else {
-    // No analytics sign-in: work out today's new views and subscribers from the change in the channel totals since the last sync
-    const prev = async (m) => { const r = await rest(`analytics_daily?source=eq.youtube&metric=eq.${m}&metric_date=lt.${today}&order=metric_date.desc&limit=1&select=value`, { headers: { Prefer: "return=representation" } }); const j = r.ok ? await r.json() : []; return Array.isArray(j) && j[0] ? num(j[0].value) : null; };
-    const pv = await prev("views_total"), ps = await prev("subscribers");
-    if (pv != null) daily.push({ metric_date: today, metric: "views", value: Math.max(0, num(st.viewCount) - pv) });
-    if (ps != null && !st.hiddenSubscriberCount) daily.push({ metric_date: today, metric: "subs_gained", value: Math.max(0, num(st.subscriberCount) - ps) });
-    note = pv == null ? ", daily views start from tomorrow (worked out from the channel totals)" : ", daily views worked out from the channel totals";
+    // No channel sign-in: only YouTube's own channel totals are saved (no figures worked out by One View), and only for 30 days
+    note += ", connect YouTube for daily views, watch time and history";
   }
   await saveDaily("youtube", daily);
   await saveTop("youtube", ["video"], top);
@@ -600,7 +645,7 @@ Deno.serve(async (req) => {
     if (!service && !(await isUser(token))) return json({ error: "Unauthorized" }, 401);
     const a = await socialAccount("youtube");
     let client = true; try { ytClient(); } catch (_) { client = false; }
-    return json({ ok: true, connected: !!(a && a.refresh_token), channel: a ? a.username : "", since: a ? a.token_set_at : null, client });
+    return json({ ok: true, connected: !!(a && a.refresh_token), channel: a ? a.username : "", channel_id: a ? a.account_id : "", since: a ? a.token_set_at : null, checked: a && a.extra ? a.extra.auth_checked_at || null : null, client });
   }
   if (body.action === "report" || body.action === "realtime") {     // read-only, live from Google
     if (!service && !(await isUser(token))) return json({ error: "Unauthorized" }, 401);
@@ -683,10 +728,15 @@ Deno.serve(async (req) => {
     } catch (e) { return json({ error: String((e as Error).message || e).replace(/^NOT_CONFIGURED: /, "") }, 500); }
   }
   if (body.action === "yt_disconnect") {
+    // Revoke the Google token straight away, then delete every piece of stored YouTube data (Developer Policies III.D.2)
     const a = await socialAccount("youtube");
-    if (a && a.refresh_token) { try { await fetch("https://oauth2.googleapis.com/revoke?token=" + encodeURIComponent(a.refresh_token), { method: "POST" }); } catch (_) { /* ignore */ } }
-    await rest("social_accounts?channel=eq.youtube", { method: "DELETE" });
-    return json({ ok: true });
+    let revoked = !a || !a.refresh_token;
+    if (a && a.refresh_token) {
+      try { const r = await fetch("https://oauth2.googleapis.com/revoke", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: a.refresh_token }) }); revoked = r.ok || r.status === 400; } catch (_) { revoked = false; }
+    }
+    const deleted = await ytPurge();
+    await log("youtube", "ok", "YouTube disconnected; Google access " + (revoked ? "revoked" : "revoke request failed (remove it at myaccount.google.com/permissions)") + "; stored YouTube data deleted");
+    return json({ ok: true, revoked, deleted });
   }
   if (String(body.action || "") !== "sync") return json({ error: "Unknown action" }, 400);
   const src = String(body.source || "all");

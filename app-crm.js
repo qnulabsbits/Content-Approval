@@ -1647,12 +1647,12 @@ async function anxYtBar() {
   const admin = anxCanSync();
   if (st.connected) {
     el.innerHTML = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12.5px;margin-bottom:12px;padding:8px 12px;border-radius:8px;background:#ECFDF5;border:1px solid #A7F3D0">
-      <span><b>YouTube Analytics connected</b>${st.channel ? ' for ' + esc(st.channel) : ''}: any date range, history, watch time, traffic sources and countries.</span>
+      ${typeof ytBrand === 'function' ? ytBrand(st.channel_id, 20) : ''}<span><b>YouTube Analytics connected</b>${st.channel ? ' for ' + esc(st.channel) : ''}: any date range, history, watch time, traffic sources and countries. Figures come from YouTube; percent changes are worked out by One View.</span>
       ${admin ? `<button class="btn btn-secondary btn-xs" style="margin-left:auto" onclick="anxYtDisconnect()">Disconnect</button>` : ''}</div>`;
     return;
   }
   el.innerHTML = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12.5px;margin-bottom:12px;padding:10px 12px;border-radius:8px;background:#FFF7ED;border:1px solid #FED7AA">
-    <span style="flex:1;min-width:260px">For <b>past months, watch time, likes, traffic sources and countries</b>, someone who manages the QNu Labs channel signs in to Google once.
+    ${typeof ytBrand === 'function' ? ytBrand('', 20) : ''}<span style="flex:1;min-width:260px">For <b>past months, watch time, likes, traffic sources and countries</b>, someone who manages the QNu Labs channel signs in to Google once. One View uses YouTube API Services; by connecting you agree to the <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener">YouTube Terms of Service</a> and the <a href="privacy.html" target="_blank" rel="noopener">One View Privacy Policy</a>.
       ${st.client ? '' : '<br><span style="color:#c0392b">First add GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET (from the OneView analytics OAuth client) to the Supabase secrets.</span>'}</span>
     ${admin ? `<button class="btn btn-primary btn-sm" ${st.client ? '' : 'disabled'} onclick="anxYtConnect(this)">Connect YouTube</button>` : '<span style="color:var(--muted)">An admin can connect it.</span>'}</div>`;
 }
@@ -1666,8 +1666,8 @@ async function anxYtConnect(btn) {
   } catch (e) { toast(e.message, 'error'); btn.disabled = false; }
 }
 async function anxYtDisconnect() {
-  if (!confirm('Disconnect YouTube Analytics? One View goes back to the daily saved figures.')) return;
-  try { await anxCall({ action: 'yt_disconnect' }); toast('YouTube Analytics disconnected', 'success'); anxLoad('youtube'); } catch (e) { toast(e.message, 'error'); }
+  if (!confirm('Disconnect YouTube?\n\nOne View will cancel its Google access to the channel now and delete the stored YouTube sign-in, saved YouTube figures and history, top-videos list, comment status records and YouTube activity log.\n\nUploading, editing and replying to comments from Social Media also stop until someone connects again.')) return;
+  try { const r = await anxCall({ action: 'yt_disconnect' }); toast(r.revoked ? 'YouTube disconnected and its stored data deleted' : 'Stored YouTube data deleted. Google did not confirm the access was cancelled: remove One View at myaccount.google.com/permissions', r.revoked ? 'success' : 'error'); anxLoad('youtube'); } catch (e) { toast(e.message, 'error'); }
 }
 function anxSetPage(v) { _anxPage = String(v || '').trim(); anxLoad('gsc'); }
 function anxPick(src, k) { _anxMetric[src] = k; anxLoad(src); }

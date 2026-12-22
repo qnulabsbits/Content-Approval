@@ -10,6 +10,15 @@ const YT_LANGS = [['en', 'English'], ['en-IN', 'English (India)'], ['hi', 'Hindi
 const YT_CATS = [['28', 'Science & Technology'], ['27', 'Education'], ['25', 'News & Politics'], ['22', 'People & Blogs'], ['24', 'Entertainment'], ['2', 'Autos & Vehicles'], ['10', 'Music'], ['17', 'Sports'], ['19', 'Travel & Events'], ['26', 'Howto & Style'], ['29', 'Nonprofits & Activism']];
 let socYt = { st: null, meta: null, view: 'upload', f: null, file: null, fileUrl: '', dur: 0, thumb: null, thumbUrl: '', cap: null, up: null, list: null, next: '', loadingList: false, edit: null };
 
+// YouTube attribution (YouTube Branding Guidelines): the official logo, at least 20 px tall, next to every YouTube feature,
+// linking to the QNu Labs channel on YouTube
+function ytBrand(chId, h) {
+  const url = chId ? 'https://www.youtube.com/channel/' + encodeURIComponent(chId) : 'https://www.youtube.com/@QNuLabs';
+  return `<a href="${url}" target="_blank" rel="noopener" title="Open the QNu Labs channel on YouTube" style="display:inline-flex;align-items:center;line-height:0;flex:none"><img src="yt-logo.svg" alt="YouTube" style="height:${Math.max(20, h || 20)}px;width:auto"></a>`;
+}
+const YT_LEGAL = `<a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener">YouTube Terms of Service</a>`;
+const YT_PRIVACY_LINKS = `<a href="privacy.html" target="_blank" rel="noopener">One View Privacy Policy</a> · <a href="terms.html" target="_blank" rel="noopener">Terms</a> · <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google Privacy Policy</a>`;
+
 function socYtBlank() {
   return { post: null, title: '', description: '', hashtags: '', tags: '', categoryId: '28', privacy: 'private', schedule: false, publishAt: '', madeForKids: false, synthetic: false,
     language: 'en', recordingDate: '', license: 'youtube', embeddable: true, publicStats: true, notify: true, playlists: [], capLang: 'en', capName: '' };
@@ -36,13 +45,15 @@ async function socRenderYt() {
   const st = socYt.st;
   const tab = (k, l) => `<button class="btn btn-sm ${socYt.view === k ? 'btn-primary' : 'btn-secondary'}" onclick="socYtView('${k}')">${l}</button>`;
   let head = `<div class="card card-pad" style="margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-    <span style="display:inline-flex;align-items:center;gap:8px;font-weight:800;color:#FF0000"><svg width="22" height="16" viewBox="0 0 22 16"><rect width="22" height="16" rx="4" fill="#FF0000"/><path d="M9 4.5v7l6-3.5z" fill="#fff"/></svg>YouTube</span>
+    ${ytBrand(st.channel_id, 22)}
     <span style="font-size:12.5px;color:var(--muted)">${st.connected ? `Channel: <b style="color:var(--text)">${esc(st.channel || '')}</b>` : 'Not connected'}</span>
-    <span style="flex:1"></span>${st.connected ? tab('upload', 'Upload a video') + tab('videos', 'Our videos') : ''}</div>`;
+    <span style="flex:1"></span>${st.connected ? tab('upload', 'Upload a video') + tab('videos', 'Our videos') : ''}
+    <div style="width:100%;font-size:11px;color:var(--muted)">These features use YouTube API Services. By using them you agree to the ${YT_LEGAL}. ${YT_PRIVACY_LINKS}</div></div>`;
   if (!st.connected) {
     $('socBody').innerHTML = head + `<div class="card card-pad"><div class="empty-state"><div class="empty-title">Connect YouTube first</div>
       <div class="empty-sub" style="max-width:620px;margin:0 auto">${st.error ? esc(st.error) + '<br><br>' : ''}Press Connect YouTube, sign in with the Google account that manages the QNu Labs channel, pick the channel, and allow One View to manage videos.</div>
-      <button class="btn btn-sm" style="background:#FF0000;color:#fff;margin-top:14px" onclick="socYtConnect(this)">Connect YouTube</button></div></div>`;
+      <button class="btn btn-sm" style="background:#FF0000;color:#fff;margin-top:14px" onclick="socYtConnect(this)">Connect YouTube</button>
+      <div style="font-size:11px;color:var(--muted);margin-top:8px">By connecting, you agree to the ${YT_LEGAL} and the <a href="privacy.html" target="_blank" rel="noopener">One View Privacy Policy</a>.</div></div></div>`;
     return;
   }
   if (!st.canPublish) head += `<div class="card card-pad" style="margin-bottom:14px;background:#FFF7ED;border-color:#FED7AA;font-size:13px">The current YouTube sign-in was made for Analytics and can only read. To upload and edit videos, press
@@ -266,7 +277,8 @@ async function socYtUpload(resume) {
     const ok = await socAsk('Upload to YouTube?', `<div style="font-size:13px;line-height:1.6"><b>${esc(meta.title)}</b><br>${esc(file.name)} · ${socYtFmtBytes(file.size)}<br>
       Channel: <b>${esc(socYt.st.channel || '')}</b> · Visibility: <b>${audited ? vis : 'Private (locked until the audit is approved)'}</b><br>
       Made for kids: ${meta.madeForKids ? 'yes' : 'no'} · Altered / AI content: ${meta.synthetic ? 'yes' : 'no'}${f.playlists.length ? ' · ' + f.playlists.length + ' playlist(s)' : ''}${socYt.thumb ? ' · custom thumbnail' : ''}${socYt.cap ? ' · captions' : ''}
-      ${audited ? '' : '<div style="margin-top:8px;padding:8px 10px;background:#FEF2F2;border-radius:8px;color:#991B1B">Google has not approved One View\'s project yet, so YouTube will lock this upload to private. Use this for a test, or upload real videos in YouTube Studio for now.</div>'}</div>`, audited ? 'Upload' : 'Upload as private test', '#FF0000');
+      ${audited ? '' : '<div style="margin-top:8px;padding:8px 10px;background:#FEF2F2;border-radius:8px;color:#991B1B">Google has not approved One View\'s project yet, so YouTube will lock this upload to private. Use this for a test, or upload real videos in YouTube Studio for now.</div>'}
+      <div style="margin-top:10px;font-size:11.5px;color:var(--muted)">By uploading, you confirm QNu Labs has the rights to this video, its thumbnail and captions, and you agree to the ${YT_LEGAL} and <a href="https://www.youtube.com/howyoutubeworks/policies/community-guidelines/" target="_blank" rel="noopener">Community Guidelines</a>.</div></div>`, audited ? 'Upload to YouTube' : 'Upload as private test', '#FF0000');
     if (!ok) return;
     if (!audited) { meta.privacy = 'private'; meta.publishAt = ''; }
     socYt.up = { running: true, total: file.size, next: 0, stage: 'Starting…', meta };
@@ -374,6 +386,11 @@ function socYtEdit(i) {
 }
 async function socYtSaveEdit(btn) {
   const f = socYt.edit; const bad = socYtCheck(f, true); if (bad) return toast(bad, 'error');
+  const meta = socYtMeta(f, true), vis = meta.publishAt ? 'Scheduled for ' + new Date(meta.publishAt).toLocaleString('en-IN') : { public: 'Public', unlisted: 'Unlisted', private: 'Private' }[meta.privacy] || meta.privacy;
+  const extra = [f.playlists.length ? f.playlists.length + ' playlist(s)' : '', socYt.thumb ? 'new thumbnail' : '', socYt.cap ? 'captions' : ''].filter(Boolean).join(' · ');
+  if (!(await socAsk('Save these details on YouTube?', `<div style="font-size:13px;line-height:1.6">The video <b>${esc(f.title)}</b> on the channel <b>${esc(socYt.st.channel || '')}</b> will be updated on YouTube with the title, description, tags and settings shown in the form.<br>
+      Visibility: <b>${esc(vis)}</b> · Made for kids: ${meta.madeForKids ? 'yes' : 'no'}${extra ? ' · ' + esc(extra) : ''}
+      <div style="margin-top:8px;font-size:11.5px;color:var(--muted)">You agree to the ${YT_LEGAL}.</div></div>`, 'Save to YouTube', '#FF0000'))) return;
   btn.disabled = true; btn.textContent = 'Saving…';
   const notes = [];
   try {
@@ -399,9 +416,12 @@ async function socYtConnect(btn) {
 function socYtSetupHtml() {
   const st = socYt.st || {};
   return `<div class="card card-pad" style="max-width:780px;margin-top:16px" id="socYtSetup">
-    <div style="font-weight:800;font-size:15px;color:#FF0000">YouTube</div>
+    <div style="display:flex;align-items:center;gap:10px">${ytBrand(st.channel_id, 22)}<span style="font-size:12px;color:var(--muted)">Upload and edit videos, reply to comments, channel analytics</span></div>
     <div style="margin:8px 0;font-size:13px">${st.connected ? `Connected: <b>${esc(st.channel || '')}</b>. ${st.canPublish ? 'One View can upload and edit videos and reply to comments.' : '<span style="color:#B45309">Only reading is allowed (Analytics). Connect again to upload and edit videos.</span>'}` : (st.error ? esc(st.error) : 'Not connected.')}</div>
-    <button class="btn btn-sm" style="background:#FF0000;color:#fff" onclick="socYtConnect(this)">${st.connected ? 'Connect again' : 'Connect YouTube'}</button>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm" style="background:#FF0000;color:#fff" onclick="socYtConnect(this)">${st.connected ? 'Connect again' : 'Connect YouTube'}</button>
+    ${st.connected ? '<button class="btn btn-secondary btn-sm" style="color:#c0392b" onclick="socYtDisconnect(this)">Disconnect and delete data</button>' : ''}</div>
+    <div style="font-size:11.5px;color:var(--muted);margin-top:6px">One View uses YouTube API Services. By connecting, you agree to the ${YT_LEGAL}; see the ${YT_PRIVACY_LINKS}.
+      You can also remove One View's access at any time in <a href="https://security.google.com/settings/security/permissions" target="_blank" rel="noopener">Google's security settings</a>; One View notices at its daily check and deletes the stored YouTube data.</div>
     <div style="font-size:11.5px;color:var(--muted);margin-top:6px">Sign in with the Google account that manages the QNu Labs channel and pick the channel. Google may say the app is not verified yet: choose Advanced → Go to One View. The same sign-in is used by Analytics → YouTube.</div>
     <div style="font-weight:700;font-size:13px;margin-top:14px">YouTube API audit</div>
     <div style="font-size:12.5px;margin:4px 0;line-height:1.5">Google locks videos uploaded through apps it has not audited to private. The audit is free: fill in the form at <a href="https://support.google.com/youtube/contact/yt_api_form" target="_blank" rel="noopener" style="color:#FF0000">support.google.com/youtube/contact/yt_api_form</a> for the Google Cloud project that holds the One View sign-in. Tick this once Google confirms:</div>
@@ -409,6 +429,19 @@ function socYtSetupHtml() {
     <label class="field-label" style="margin-top:14px">Standard footer for video descriptions</label>
     <textarea id="socYtFoot" class="field-input" rows="6" placeholder="e.g.&#10;About QNu Labs: …&#10;Website: https://www.qnulabs.com&#10;LinkedIn: …&#10;Contact: …">${esc(st.footer || socSettings.yt_footer || '')}</textarea>
     <button class="btn btn-secondary btn-sm" style="margin-top:8px" onclick="socSaveSetting('yt_footer', $('socYtFoot').value);if(socYt.st)socYt.st.footer=$('socYtFoot').value">Save footer</button></div>`;
+}
+async function socYtDisconnect(btn) {
+  if (!(await socAsk('Disconnect YouTube?', `<div style="font-size:13px;line-height:1.6">One View will:<ul style="margin:6px 0 0 18px;padding:0">
+      <li>ask Google to cancel One View's access to the channel now</li>
+      <li>delete the stored sign-in, the saved YouTube figures and history, the top-videos list, the comment status records and the YouTube activity log</li></ul>
+      <div style="margin-top:8px">Uploading, editing, comments and YouTube analytics stop until someone connects again. Video drafts written in One View are kept.</div></div>`, 'Disconnect and delete', '#c0392b'))) return;
+  if (btn) btn.disabled = true;
+  try {
+    const r = await anxCall({ action: 'yt_disconnect' });
+    toast(r.revoked ? 'YouTube disconnected and its stored data deleted' : 'Stored YouTube data deleted. Google did not confirm the access was cancelled: remove One View at myaccount.google.com/permissions', r.revoked ? 'success' : 'error');
+    socYt.st = null; socYt.meta = null; socYt.list = null;
+    await socYtSetupLoad();
+  } catch (e) { toast(e.message, 'error'); if (btn) btn.disabled = false; }
 }
 async function socYtSetupLoad() {
   if (!socYt.st) { try { socYt.st = await socYtCall({ action: 'yt_status' }); } catch (e) { socYt.st = { connected: false, error: e.message }; } }

@@ -491,6 +491,7 @@ async function socRenderComments(reload) {
       <span style="flex:1"></span>
       ${needs ? `<button class="btn btn-secondary btn-sm" onclick="socCmSuggestAll(this)">Suggest replies for all ${needs}</button>` : ''}
       <button class="btn btn-secondary btn-sm" onclick="socRenderComments(true)">Refresh</button>
+      ${socCm.channel === 'youtube' && typeof ytBrand === 'function' ? `<div style="width:100%;display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted)">${ytBrand(socYt && socYt.st && socYt.st.channel_id, 20)} Comments from YouTube. Replies are posted publicly on YouTube as the QNu Labs channel, only when you press Post reply and confirm.</div>` : ''}
       ${d ? `<div style="width:100%;font-size:11px;color:var(--muted)">${d.ai ? 'Suggested replies are written by AI (Gemini) using your reply guidelines in Connections. Always read before posting.' : 'Suggested replies come from ready-made answers. Add a free Gemini key to get replies written for each comment (see Connections).'} Showing the latest 15 posts.</div>` : ''}</div>`;
   if (!d) {
     b.innerHTML = top + `<div class="card card-pad"><div class="empty-state"><div class="empty-title">Could not read comments</div><div class="empty-sub" style="max-width:640px;margin:0 auto">${esc(socCm.err || '')}</div></div></div>`;
@@ -524,7 +525,7 @@ function socCmCard(p, c) {
       ${c.state_by && c.state ? `<span style="font-size:10px;color:var(--muted)">by ${esc(c.state_by)}</span>` : ''}</div>
     <div style="font-size:13.5px;margin-top:4px;white-space:pre-wrap">${esc(c.text)}</div>${reps}
     <div id="socCmS${i}" style="margin-top:8px">${s ? socCmSuggHtml(i, s) : ''}</div>
-    <textarea id="socCmT${i}" class="field-input" rows="2" placeholder="Write a reply, or press Suggest replies" style="margin-top:6px;resize:vertical" oninput="socCm.drafts[socCm.idx[${i}].c.id]=this.value">${esc(socCm.drafts[c.id] || '')}</textarea>
+    <textarea id="socCmT${i}" class="field-input" rows="2" placeholder="${yt ? 'Your public YouTube reply (posted as QNu Labs). Write it, or press Suggest replies' : 'Write a reply, or press Suggest replies'}" aria-label="${yt ? 'YouTube comment reply' : 'Reply'}" style="margin-top:6px;resize:vertical" oninput="socCm.drafts[socCm.idx[${i}].c.id]=this.value">${esc(socCm.drafts[c.id] || '')}</textarea>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
       <button class="btn btn-primary btn-sm" onclick="socCmReply(${i},this)">Post reply</button>
       <button class="btn btn-secondary btn-sm" onclick="socCmSuggest(${i},this)">${s ? 'Suggest again' : 'Suggest replies'}</button>
