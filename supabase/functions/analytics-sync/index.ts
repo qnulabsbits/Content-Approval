@@ -8,7 +8,7 @@
 //   GA4_PROPERTY_ID      numeric GA4 property id, e.g. 123456789
 //   GSC_REFRESH_TOKEN, GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET  (optional: Search Console via your own sign-in)
 //   GSC_SITE_URL         exactly as listed in Search Console, e.g. sc-domain:qnulabs.com
-//   LINKEDIN_ACCESS_TOKEN, LINKEDIN_ORG_ID, (optional LINKEDIN_API_VERSION, default 202511)
+//   LINKEDIN_ACCESS_TOKEN, LINKEDIN_ORG_ID, (optional LINKEDIN_API_VERSION, default 202610)
 //   YT_API_KEY, YT_CHANNEL_ID  (YouTube Data API key + channel id UC...: subscribers, total views, recent videos)
 //   YT_REFRESH_TOKEN (optional, plus the GOOGLE_OAUTH_CLIENT_ID/SECRET above): daily views, watch time, likes, comments from YouTube Analytics
 //   X_ACCESS_TOKEN, X_USER_ID
@@ -295,7 +295,7 @@ async function syncLinkedIn(days) {
     if (a && a.token) { token = a.token; org = a.account_id; }
   }
   if (!token || !org) throw new Error("NOT_CONFIGURED: connect LinkedIn under Social Media → Connections (waiting for LinkedIn's approval)");
-  const ver = Deno.env.get("LINKEDIN_API_VERSION") || "202511";
+  const ver = Deno.env.get("LINKEDIN_API_VERSION") || Deno.env.get("LINKEDIN_VERSION") || "202610";   // same version as Social Media; LinkedIn retires each version after about a year
   const H = { Authorization: `Bearer ${token}`, "LinkedIn-Version": ver, "X-Restli-Protocol-Version": "2.0.0" };
   const urn = `urn:li:organization:${org}`;
   const start = daysAgo(days).getTime(), end = Date.now();

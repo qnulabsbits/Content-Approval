@@ -477,7 +477,7 @@ async function socRenderComments(reload) {
   if (!socCm.data || reload) {
     b.innerHTML = '<div class="loading-row"><span class="spinner"></span> Reading comments…</div>';
     socCm.err = ''; socCm.sugg = {}; socCm.idx = [];
-    try { socCm.data = await socCall({ action: 'comments', channel: socCm.channel, limit: 15 }); }
+    try { socCm.data = await socCall({ action: 'comments', channel: socCm.channel, limit: socCm.channel === 'linkedin' ? 10 : 15 }); }
     catch (e) { socCm.data = null; socCm.err = e.message; }
   }
   const d = socCm.data, chBtn = (k, l, col) => `<button class="btn btn-sm" style="${socCm.channel === k ? `background:${col};color:#fff` : ''}" onclick="socCmChannel('${k}')">${l}</button>`;
@@ -492,7 +492,7 @@ async function socRenderComments(reload) {
       ${needs ? `<button class="btn btn-secondary btn-sm" onclick="socCmSuggestAll(this)">Suggest replies for all ${needs}</button>` : ''}
       <button class="btn btn-secondary btn-sm" onclick="socRenderComments(true)">Refresh</button>
       ${socCm.channel === 'youtube' && typeof ytBrand === 'function' ? `<div style="width:100%;display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted)">${ytBrand(socYt && socYt.st && socYt.st.channel_id, 20)} Comments from YouTube. Replies are posted publicly on YouTube as the QNu Labs channel, only when you press Post reply and confirm.</div>` : ''}
-      ${d ? `<div style="width:100%;font-size:11px;color:var(--muted)">${d.ai ? 'Suggested replies are written by AI (Gemini) using your reply guidelines in Connections. Always read before posting.' : 'Suggested replies come from ready-made answers. Add a free Gemini key to get replies written for each comment (see Connections).'} Showing the latest 15 posts.</div>` : ''}</div>`;
+      ${d ? `<div style="width:100%;font-size:11px;color:var(--muted)">${d.ai ? 'Suggested replies are written by AI (Gemini) using your reply guidelines in Connections. Always read before posting.' : 'Suggested replies come from ready-made answers. Add a free Gemini key to get replies written for each comment (see Connections).'} Showing the latest ${socCm.channel === 'linkedin' ? 10 : 15} posts.</div>` : ''}</div>`;
   if (!d) {
     b.innerHTML = top + `<div class="card card-pad"><div class="empty-state"><div class="empty-title">Could not read comments</div><div class="empty-sub" style="max-width:640px;margin:0 auto">${esc(socCm.err || '')}</div></div></div>`;
     return;

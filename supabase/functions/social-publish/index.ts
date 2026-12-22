@@ -156,6 +156,9 @@ async function liComments(limit: number) {
       const d = await liJson(await li(`socialActions/${encodeURIComponent(urn)}/comments?count=50`, token));
       comments = await Promise.all((d.elements || []).filter((c: any) => !c.parentComment).map(async (c: any) => {
         const x: any = conv(c); x.replies = [];
+        // Development tier allows 100 LinkedIn calls per person a day: only ask for replies when the comment has some
+        const cs = c.commentsSummary || {}, n = cs.aggregatedTotalComments ?? cs.totalFirstLevelComments;
+        if (n === 0) return x;
         try { const r = await liJson(await li(`socialActions/${encodeURIComponent(x.id)}/comments?count=50`, token)); x.replies = (r.elements || []).map(conv); } catch (_) { /* no replies */ }
         return x;
       }));
