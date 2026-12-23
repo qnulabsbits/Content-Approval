@@ -514,10 +514,13 @@ async function socRenderComments(reload) {
       <button class="btn btn-sm ${socCm.filter === 'needs' ? 'btn-primary' : 'btn-secondary'}" onclick="socCmFilter('needs')">Needs reply (${needs})</button>
       <button class="btn btn-sm ${socCm.filter === 'all' ? 'btn-primary' : 'btn-secondary'}" onclick="socCmFilter('all')">All comments (${all})</button>
       <span style="flex:1"></span>
-      ${needs ? `<button class="btn btn-secondary btn-sm" onclick="socCmSuggestAll(this)">Suggest replies for all ${needs}</button>` : ''}
+      ${socCm.channel === 'linkedin' && d ? (() => { const n = socCmApprovedQueue().length; return n ? `<button class="btn btn-primary btn-sm" onclick="socCmPostApproved(this)">Post approved replies (${n})</button>` : ''; })() : ''}
+      ${socCm.channel === 'linkedin' ? `<button class="btn btn-secondary btn-sm" onclick="socRulesOpen()">Reply types</button>` : ''}
+      ${needs && socCm.channel !== 'linkedin' ? `<button class="btn btn-secondary btn-sm" onclick="socCmSuggestAll(this)">Suggest replies for all ${needs}</button>` : ''}
       <button class="btn btn-secondary btn-sm" onclick="socRenderComments(true)">Refresh</button>
       ${socCm.channel === 'youtube' && typeof ytBrand === 'function' ? `<div style="width:100%;display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted)">${ytBrand(socYt && socYt.st && socYt.st.channel_id, 20)} Comments from YouTube. Replies are posted publicly on YouTube as the QNu Labs channel, only when you press Post reply and confirm.</div>` : ''}
-      ${d ? `<div style="width:100%;font-size:11px;color:var(--muted)">${d.ai ? 'Suggested replies are written by AI (Gemini) using your reply guidelines in Connections. Always read before posting.' : 'Suggested replies come from ready-made answers. Add a free Gemini key to get replies written for each comment (see Connections).'} Showing the latest ${socCm.channel === 'linkedin' ? 10 : 15} posts.</div>` : ''}</div>`;
+      ${d && socCm.channel === 'linkedin' ? `<div style="width:100%;font-size:11px;color:var(--muted)">LinkedIn: each comment is sorted into a type, and the reply your team approved for that type is filled in. LinkedIn's rules do not allow AI to write replies from people's comments, so no AI is used here. ${(d.rules || []).some(r => r.auto) ? '<b>Automatic replies are on for: ' + esc(d.rules.filter(r => r.auto).map(r => r.label).join(', ')) + '</b> (checked every 4 hours, at most 20 a day).' : 'Automatic replies are off; switch them on per type under Reply types.'} Showing the latest 10 posts.</div>` : ''}
+      ${d && socCm.channel !== 'linkedin' ? `<div style="width:100%;font-size:11px;color:var(--muted)">${d.ai ? 'Suggested replies are written by AI (Gemini) using your reply guidelines in Connections. Always read before posting.' : 'Suggested replies come from ready-made answers. Add a free Gemini key to get replies written for each comment (see Connections).'} Showing the latest ${socCm.channel === 'linkedin' ? 10 : 15} posts.</div>` : ''}</div>`;
   if (!d) {
     b.innerHTML = top + `<div class="card card-pad"><div class="empty-state"><div class="empty-title">Could not read comments</div><div class="empty-sub" style="max-width:640px;margin:0 auto">${esc(socCm.err || '')}</div></div></div>`;
     return;
@@ -546,11 +549,11 @@ function socCmCard(p, c) {
       ${r.own && (ig || yt) ? `<button class="btn btn-xs btn-secondary" style="float:right" onclick="socCmDelete(${i},'${esc(r.id)}')">Delete</button>` : ''}<div style="margin-top:2px;white-space:pre-wrap">${esc(r.text)}</div></div>`).join('');
   const s = socCm.sugg[i];
   return `<div id="socCm${i}" style="border-top:1px solid var(--border);padding:12px 0">
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:13px">${esc(ig ? '@' + c.user : c.user)}</b><span style="color:var(--muted);font-size:11px">${socAgo(c.at)}${c.likes ? ' · ' + c.likes + ' likes' : ''}</span>${st}
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:13px">${esc(ig ? '@' + c.user : c.user)}</b><span style="color:var(--muted);font-size:11px">${socAgo(c.at)}${c.likes ? ' · ' + c.likes + ' likes' : ''}</span>${st}${socCm.channel === 'linkedin' && c.cat ? socCmTypeChip(c.cat) : ''}
       ${c.state_by && c.state ? `<span style="font-size:10px;color:var(--muted)">by ${esc(c.state_by)}</span>` : ''}</div>
     <div style="font-size:13.5px;margin-top:4px;white-space:pre-wrap">${esc(c.text)}</div>${reps}
     <div id="socCmS${i}" style="margin-top:8px">${s ? socCmSuggHtml(i, s) : ''}</div>
-    <textarea id="socCmT${i}" class="field-input" rows="2" placeholder="${yt ? 'Your public YouTube reply (posted as QNu Labs). Write it, or press Suggest replies' : 'Write a reply, or press Suggest replies'}" aria-label="${yt ? 'YouTube comment reply' : 'Reply'}" style="margin-top:6px;resize:vertical" oninput="socCm.drafts[socCm.idx[${i}].c.id]=this.value">${esc(socCm.drafts[c.id] || '')}</textarea>
+    <textarea id="socCmT${i}" class="field-input" rows="2" placeholder="${yt ? 'Your public YouTube reply (posted as QNu Labs). Write it, or press Suggest replies' : 'Write a reply, or press Suggest replies'}" aria-label="${yt ? 'YouTube comment reply' : 'Reply'}" style="margin-top:6px;resize:vertical" oninput="socCm.drafts[socCm.idx[${i}].c.id]=this.value">${esc(socCm.drafts[c.id] != null ? socCm.drafts[c.id] : (socCmNeeds(c) ? socCmApproved(c) : ''))}</textarea>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
       <button class="btn btn-primary btn-sm" onclick="socCmReply(${i},this)">Post reply</button>
       <button class="btn btn-secondary btn-sm" onclick="socCmSuggest(${i},this)">${s ? 'Suggest again' : 'Suggest replies'}</button>
@@ -558,8 +561,90 @@ function socCmCard(p, c) {
       <button class="btn btn-secondary btn-sm" onclick="socCmMark(${i},'${c.state === 'done' ? '' : 'done'}')">${c.state === 'done' ? 'Undo done' : 'No reply needed'}</button></div></div>`;
 }
 function socCmSuggHtml(i, s) {
-  return `<div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:4px">${s.source === 'ai' ? 'AI suggestions' : 'Suggestions'} · click one to use it, then edit if needed${s.note ? ` <span style="font-weight:400" title="${esc(s.note)}">(AI unavailable, showing ready-made replies)</span>` : ''}</div>
+  return `<div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:4px">${s.source === 'ai' ? 'AI suggestions' : s.source === 'approved' ? 'Approved reply for this type first, then ready-made options' : 'Suggestions'} · click one to use it, then edit if needed${s.note ? ` <span style="font-weight:400" title="${esc(s.note)}">(AI unavailable, showing ready-made replies)</span>` : ''}</div>
     <div style="display:flex;flex-direction:column;gap:6px">${s.replies.map((r, k) => `<button onclick="socCmUse(${i},${k})" style="text-align:left;border:1px solid var(--border);background:var(--surface,#fff);border-radius:8px;padding:8px 10px;font-size:12.5px;cursor:pointer;line-height:1.4"><b style="color:#FF4801">${k + 1}.</b> ${esc(r)}</button>`).join('')}</div>`;
+}
+// ── Approved replies by type (LinkedIn) ──
+const SOC_TYPE_COL = { praise: '#10B981', sales: '#FF4801', question: '#2563EB', careers: '#7C3AED', partnership: '#0891B2', negative: '#DC2626', spam: '#6B7280', other: '#6B7280' };
+const SOC_NEVER_AUTO = ['negative', 'spam', 'other'];
+function socCmRule(id) { return ((socCm.data && socCm.data.rules) || []).find(r => r.id === id); }
+function socCmTypeChip(id) {
+  const r = socCmRule(id), col = SOC_TYPE_COL[id] || '#6B7280';
+  return `<span title="Comment type" style="font-size:10px;font-weight:700;border-radius:20px;padding:2px 9px;color:${col};border:1px solid ${col}55">${esc(r ? r.label : id)}${r && r.auto ? ' · automatic' : ''}</span>`;
+}
+function socCmApproved(c) {
+  if (socCm.channel !== 'linkedin' || !c.cat) return '';
+  const r = socCmRule(c.cat); return r && r.reply ? r.reply.replace(/,?\s*\{name\}/g, '').replace(/\{name\},?\s*/g, '').trim() : '';
+}
+function socCmApprovedQueue() {
+  return socCm.idx.map((x, i) => [x, i]).filter(([x, i]) => socCmNeeds(x.c) && x.c.cat && !SOC_NEVER_AUTO.includes(x.c.cat) && socCmApproved(x.c)
+    && !(socCm.drafts[x.c.id] != null && socCm.drafts[x.c.id].trim() !== socCmApproved(x.c)));
+}
+async function socCmPostApproved(btn) {
+  const q = socCmApprovedQueue(); if (!q.length) return;
+  const rows = q.map(([x]) => `<div style="border-top:1px solid var(--border);padding:7px 0;font-size:12px"><div style="color:var(--muted)">${socCmTypeChip(x.c.cat)} ${esc(String(x.c.text).slice(0, 140))}</div>
+    <div style="margin-top:3px"><b>Reply:</b> ${esc(socCmApproved(x.c))}</div></div>`).join('');
+  if (!(await socAsk(`Post ${q.length} approved repl${q.length === 1 ? 'y' : 'ies'}?`, `<div style="font-size:12px;color:var(--muted);margin-bottom:6px">Each comment gets the reply your team approved for its type, posted publicly on LinkedIn as QNu Labs. Negative comments, spam and unsorted comments are not included.</div><div style="max-height:50vh;overflow:auto">${rows}</div>`, 'Post replies', '#0A66C2'))) return;
+  btn.disabled = true; let ok = 0, bad = 0;
+  for (let n = 0; n < q.length; n++) {
+    const [x] = q[n], msg = socCmApproved(x.c); btn.textContent = `Posting ${n + 1} of ${q.length}…`;
+    try {
+      const r = await socCall({ action: 'reply', channel: 'linkedin', comment_id: x.c.id, message: msg, post_id: x.p.id, object: x.c.object || x.p.id, link: x.p.link, comment_text: x.c.text });
+      (x.c.replies = x.c.replies || []).push({ id: r.id || '', text: msg, user: socCm.data.own, at: new Date().toISOString(), own: true }); x.c.state = 'replied'; ok++;
+    } catch (e) { bad++; if (/429|throttl/i.test(e.message)) { toast('LinkedIn asked One View to slow down; try the rest in a minute', 'error'); break; } }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  toast(`${ok} repl${ok === 1 ? 'y' : 'ies'} posted${bad ? `, ${bad} failed` : ''}`, bad ? 'error' : 'success'); socRenderComments();
+}
+async function socRulesOpen() {
+  let rules = (socCm.data && socCm.data.rules) || null, saved = {};
+  try { saved = JSON.parse(socSettings.reply_rules || '[]').reduce((m, r) => (m[r.id] = r, m), {}); } catch (_) {}
+  if (!rules) { toast('Open the LinkedIn comments first', 'error'); return; }
+  rules = rules.map(r => ({ ...r, approved_by: r.approved_by || (saved[r.id] && saved[r.id].approved_by), approved_at: r.approved_at || (saved[r.id] && saved[r.id].approved_at) }));
+  const ov = document.createElement('div'); ov.id = 'socRules';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow:auto';
+  ov.innerHTML = `<div style="background:var(--surface);border-radius:12px;max-width:860px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,.25)">
+    <div style="padding:16px 22px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px">
+      <div><div style="font-weight:800;font-size:16px">LinkedIn reply types</div><div style="font-size:12px;color:var(--muted);max-width:640px">One View sorts each LinkedIn comment into a type. Write the reply for each type once; saving it records you as the approver. One View then fills it in, and for types switched to automatic it posts it on its own (checked every 4 hours, at most 20 replies a day, only comments from the last 3 days). LinkedIn does not give apps commenters' names, so write replies that read well without one.</div></div>
+      <button class="btn btn-secondary btn-xs" onclick="document.getElementById('socRules').remove()">✕</button></div>
+    <div style="padding:8px 22px 4px">${rules.map(r => {
+      const never = SOC_NEVER_AUTO.includes(r.id), col = SOC_TYPE_COL[r.id] || '#6B7280';
+      return `<div style="border-top:1px solid var(--border);padding:12px 0" data-rule="${esc(r.id)}">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><b style="color:${col}">${esc(r.label)}</b>
+          ${never ? `<span style="font-size:11px;color:var(--muted)">${r.id === 'spam' ? 'Never answered automatically. Usually best left without a reply.' : 'Always answered by a person.'}</span>`
+            : `<label style="font-size:12px;display:flex;align-items:center;gap:6px;margin-left:auto"><input type="checkbox" class="rAuto" ${r.auto ? 'checked' : ''}> Post automatically</label>`}</div>
+        ${r.id === 'other' ? '<div style="font-size:12px;color:var(--muted);margin-top:4px">Comments that match no other type. A person replies.</div>' : `
+        <textarea class="field-input rReply" rows="2" style="margin-top:6px" placeholder="${r.id === 'spam' ? 'Leave empty: spam gets no reply' : 'The approved reply for this type'}">${esc(r.reply || '')}</textarea>
+        <input class="field-input rKw" style="margin-top:6px;font-size:12px" value="${esc((r.keywords || []).join(', '))}" placeholder="Words that put a comment in this type">
+        <div style="font-size:11px;color:var(--muted);margin-top:3px">Words that put a comment in this type, separated by commas. Negative and spam are checked first, then the other types from top to bottom. ${r.approved_by ? 'Reply approved by ' + esc(r.approved_by) + (r.approved_at ? ' on ' + esc(new Date(r.approved_at).toLocaleDateString('en-IN')) : '') + '.' : 'Not approved yet: the built-in wording is used until someone saves it.'}</div>`}
+      </div>`; }).join('')}</div>
+    <div style="padding:12px 22px;border-top:1px solid var(--border);display:flex;gap:8px;justify-content:flex-end">
+      <button class="btn btn-secondary btn-sm" onclick="document.getElementById('socRules').remove()">Cancel</button>
+      <button class="btn btn-primary btn-sm" onclick="socRulesSave(this)">Approve and save</button></div></div>`;
+  ov.onclick = e => { if (e.target === ov) ov.remove(); };
+  document.body.appendChild(ov);
+  socRulesOpen.rules = rules;
+}
+async function socRulesSave(btn) {
+  const who = (typeof SESSION !== 'undefined' && SESSION && SESSION.email) || '', now = new Date().toISOString();
+  const out = socRulesOpen.rules.map(r => {
+    const el = document.querySelector(`#socRules [data-rule="${r.id}"]`);
+    const reply = el && el.querySelector('.rReply') ? el.querySelector('.rReply').value.trim() : (r.reply || '');
+    const kwv = el && el.querySelector('.rKw') ? el.querySelector('.rKw').value.split(',').map(x => x.trim()).filter(Boolean) : [];
+    const auto = !!(el && el.querySelector('.rAuto') && el.querySelector('.rAuto').checked) && !!reply;
+    const o = { id: r.id, label: r.label, reply, auto, approved_by: who, approved_at: now };
+    if (kwv.length) o.keywords = kwv;
+    return o;
+  });
+  const autos = out.filter(r => r.auto);
+  if (autos.length && !(await socAsk('Turn on automatic replies?', `<div style="font-size:13px;line-height:1.6">One View will post these replies on LinkedIn as QNu Labs without anyone checking each comment first:<ul style="margin:6px 0 0 18px;padding:0">${autos.map(r => `<li><b>${esc(r.label)}:</b> ${esc(r.reply)}</li>`).join('')}</ul>
+      <div style="margin-top:8px;color:var(--muted);font-size:12px">Saving records you (${esc(who)}) as the approver. Negative comments, spam and unsorted comments are never answered automatically. At most 20 automatic replies a day.</div></div>`, 'Approve', '#0A66C2'))) return;
+  btn.disabled = true;
+  try {
+    await sbFetch('social_settings', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify([{ key: 'reply_rules', value: JSON.stringify(out) }]) });
+    socSettings.reply_rules = JSON.stringify(out);
+    document.getElementById('socRules').remove(); toast('Reply types approved and saved', 'success'); socCm.drafts = {}; socRenderComments(true);
+  } catch (e) { toast(e.message, 'error'); btn.disabled = false; }
 }
 function socCmChannel(k) { if (socCm.channel === k) return; socCm.channel = k; socCm.data = null; socCm.drafts = {}; socRenderComments(true); }
 function socCmFilter(f) { socCm.filter = f; socRenderComments(); }
@@ -699,7 +784,7 @@ function socDmThreadHtml(t) {
         <span id="socDmN" style="margin-left:auto;font-size:11px;color:var(--muted)"></span></div></div>`;
 }
 function socDmSuggHtml(id, s) {
-  return `<div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:4px">${s.source === 'ai' ? 'AI suggestions' : 'Suggestions'} · click one to use it, then edit if needed${s.note ? ' <span style="font-weight:400">(AI unavailable, showing ready-made replies)</span>' : ''}</div>
+  return `<div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:4px">${s.source === 'ai' ? 'AI suggestions' : s.source === 'approved' ? 'Approved reply for this type first, then ready-made options' : 'Suggestions'} · click one to use it, then edit if needed${s.note ? ' <span style="font-weight:400">(AI unavailable, showing ready-made replies)</span>' : ''}</div>
     <div style="display:flex;flex-direction:column;gap:6px">${s.replies.map((r, k) => `<button onclick="socDmUse('${esc(id)}',${k})" style="text-align:left;border:1px solid var(--border);background:var(--surface,#fff);border-radius:8px;padding:8px 10px;font-size:12.5px;cursor:pointer;line-height:1.4"><b style="color:#C13584">${k + 1}.</b> ${esc(r)}</button>`).join('')}</div>`;
 }
 function socDmCount() { const t = $('socDmT'), n = $('socDmN'); if (!t || !n) return; const b = socDmBytes(t.value); n.textContent = b + ' / 1000'; n.style.color = b > 1000 ? '#c0392b' : 'var(--muted)'; }

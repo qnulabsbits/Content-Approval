@@ -1,5 +1,6 @@
 // social-publish: posts to Instagram for One View's Social Media module (Instagram API with Instagram Login, no Facebook Page needed).
-// Comments: comments {channel}, reply, hide_comment, delete_reply, mark_comment, suggest_replies (Gemini when GEMINI_API_KEY is set, else templates).
+// Comments: comments {channel}, reply, hide_comment, delete_reply, mark_comment, suggest_replies (Gemini when GEMINI_API_KEY is set, else templates;
+// LinkedIn never uses AI: approved replies by type, see RULES_DEFAULT). auto_reply_tick (service only): approved automatic LinkedIn replies.
 // Actions (Admin / CMO only): status, ig_connect {token}, ig_disconnect, ig_publish {kind: "post"|"story", media_url, media_type: "image"|"video", caption, post_id}
 // The Instagram token is kept in public.social_accounts (no client access) and refreshed automatically after 30 days.
 // YouTube (youtube.ts): yt_status, yt_meta, yt_videos, yt_upload_start, yt_after_upload, yt_update, yt_playlist_create, and
@@ -175,6 +176,106 @@ function permHelp(e: unknown, ch: string) {
     return "LinkedIn did not allow reading comments yet. This works once the Community Management API is approved and LinkedIn is connected. (" + m + ")";
   return m;
 }
+// ── Approved replies by type of comment ──
+// LinkedIn's AI policy allows sorting other members' comments into types, but not AI that writes replies from their text.
+// So a person writes and approves one reply per type in advance; One View fills it in (or, for the types switched to
+// automatic, posts it on a schedule). Negative comments, spam and anything unsorted are never answered automatically.
+const NEVER_AUTO = new Set(["negative", "spam", "other"]);
+const RULE_ORDER = ["negative", "spam", "careers", "partnership", "sales", "question", "praise"];
+const RULES_DEFAULT: any[] = [
+  { id: "negative", label: "Negative or complaint", keywords: ["scam", "fraud", "fake", "worst", "disappointed", "complaint", "not working", "useless", "misleading", "overhyped", "refund", "terrible", "waste", "poor service"],
+    reply: "Thank you for raising this. We would like to understand more, so please write to us at info@qnulabs.com and our team will help.", auto: false },
+  { id: "spam", label: "Spam or promotion", keywords: ["http", "www.", "check my", "follow me", "dm me", "whatsapp", "telegram", "crypto", "bitcoin", "forex", "earn money", "investment opportunity", "click here", "visit my"], reply: "", auto: false },
+  { id: "careers", label: "Jobs and internships", keywords: ["job", "jobs", "hiring", "vacancy", "vacancies", "opening", "internship", "intern", "resume", "cv", "career", "fresher", "apply for"],
+    reply: "Thank you for your interest in joining QNu Labs! Please keep an eye on our LinkedIn job posts and website for current openings.", auto: false },
+  { id: "partnership", label: "Partnership or collaboration", keywords: ["partner", "partnership", "collaborat", "reseller", "distributor", "integration", "tie-up", "tie up", "alliance", "oem"],
+    reply: "Thank you for reaching out! Please write to info@qnulabs.com with a few details and our team will get in touch.", auto: false },
+  { id: "sales", label: "Interest, demo or pricing", keywords: ["interested", "demo", "pricing", "price", "cost", "quote", "quotation", "buy", "purchase", "contact", "connect with", "get in touch", "reach out", "more details", "more info", "brochure", "poc", "pilot", "trial"],
+    reply: "Thank you for your interest! Our team would be glad to walk you through it. Please write to info@qnulabs.com and we will set up a conversation.", auto: false },
+  { id: "question", label: "Question", keywords: ["?", "how does", "how do", "what is", "which", "does it", "can it", "is it", "when will", "where can"],
+    reply: "Thank you for the question! Please write to info@qnulabs.com and our team will share the details.", auto: false },
+  { id: "praise", label: "Praise and congratulations", keywords: ["congrat", "great", "amazing", "awesome", "proud", "well done", "kudos", "impressive", "wonderful", "fantastic", "excellent", "brilliant", "good work", "nice", "superb", "inspiring", "thank", "best wishes", "all the best", "\u{1F44F}", "\u{1F389}", "\u{1F64C}", "\u{1F44D}", "\u{1F525}", "\u{1F4AF}", "\u2764", "\u{1F680}"],
+    reply: "Thank you for the kind words and support!", auto: false },
+  { id: "other", label: "Everything else", keywords: [], reply: "", auto: false },
+];
+async function loadRules(): Promise<any[]> {
+  try {
+    const r = await (await rest("social_settings?key=eq.reply_rules&select=value")).json();
+    const v = Array.isArray(r) && r[0] && r[0].value ? JSON.parse(r[0].value) : null;
+    if (Array.isArray(v) && v.length) {
+      const by: Record<string, any> = {}; v.forEach((x: any) => by[x.id] = x);
+      return RULES_DEFAULT.map((d) => ({ ...d, ...(by[d.id] || {}), id: d.id, auto: !!(by[d.id] && by[d.id].auto) && !NEVER_AUTO.has(d.id) }));
+    }
+  } catch (_) { /* defaults */ }
+  return RULES_DEFAULT.map((d) => ({ ...d }));
+}
+function kwHit(text: string, k: string) {
+  k = String(k || "").trim().toLowerCase(); if (!k) return false;
+  if (!/^[a-z0-9 \-]+$/.test(k)) return text.includes(k);                 // emoji, "?" or "www." style: plain match
+  return new RegExp("(^|[^a-z0-9])" + k.replace(/[-]/g, "\\-")).test(text);   // word start: "congrat" finds "congratulations"
+}
+function classify(text: string, rules: any[]) {
+  const t = " " + String(text || "").toLowerCase() + " ";
+  for (const id of RULE_ORDER) {
+    const r = rules.find((x) => x.id === id);
+    if (r && (r.keywords || []).some((k: string) => kwHit(t, k))) return id;
+  }
+  return "other";
+}
+function fillReply(tpl: string, user: string, channel: string) {
+  const name = channel === "linkedin" ? "" : String(user || "").replace(/^@/, "");   // LinkedIn does not give apps commenters' names
+  let out = String(tpl || "");
+  out = name ? out.replace(/\{name\}/g, name) : out.replace(/,?\s*\{name\}/g, "").replace(/\{name\},?\s*/g, "");
+  return out.trim();
+}
+async function liPostReply(cid: string, object: string, msg: string) {
+  const a = await liAccount(); if (!a || !a.token) throw new Error("LinkedIn is not connected yet.");
+  const token = await liToken(a), org = `urn:li:organization:${a.account_id}`;
+  const r = await li(`socialActions/${encodeURIComponent(cid)}/comments`, token, { method: "POST",
+    body: JSON.stringify({ actor: org, object, parentComment: cid, message: { text: msg.slice(0, 1250) } }) });
+  const d = await liJson(r); return d.commentUrn || d.id || r.headers.get("x-restli-id") || "";
+}
+// Scheduled job: post the approved reply to new LinkedIn comments of the types switched to automatic.
+// Limits keep it well inside LinkedIn's Development tier (100 calls per person a day) and avoid looking like spam.
+const AUTO_PER_RUN = 8, AUTO_PER_DAY = 20, AUTO_MAX_AGE_H = 72, AUTO_POSTS = 4;
+async function autoReplyTick() {
+  const rules = await loadRules(), auto = rules.filter((r) => r.auto && r.reply && !NEVER_AUTO.has(r.id));
+  if (!auto.length) return { ok: true, skipped: "no reply types are set to automatic" };
+  const a = await liAccount(); if (!a || !a.token) return { ok: true, skipped: "LinkedIn is not connected" };
+  const ist = new Date(Date.now() + 5.5 * 3600e3), dayStart = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) - 5.5 * 3600e3).toISOString();
+  const done = await (await rest(`social_post_log?channel=eq.li_reply&by_email=eq.auto-reply&at=gte.${encodeURIComponent(dayStart)}&select=id`)).json();
+  let left = Math.min(AUTO_PER_RUN, AUTO_PER_DAY - (Array.isArray(done) ? done.length : 0));
+  if (left <= 0) return { ok: true, skipped: "daily limit reached" };
+  const r = await liComments(AUTO_POSTS);
+  const ids: string[] = []; r.posts.forEach((p: any) => p.comments.forEach((c: any) => ids.push(c.id)));
+  const st = await commentState(ids);
+  const posted: any[] = [], skipped: Record<string, number> = {};
+  for (const p of r.posts) for (const c of p.comments) {
+    if (left <= 0) break;
+    const why = c.own ? "our own comment" : (st[c.id] && st[c.id].status) ? "already handled" : (c.replies || []).some((x: any) => x.own) ? "already replied"
+      : (c.at && Date.now() - new Date(c.at).getTime() > AUTO_MAX_AGE_H * 3600e3) ? "older than 3 days" : "";
+    if (why) { skipped[why] = (skipped[why] || 0) + 1; continue; }
+    const cat = classify(c.text, rules), rule = auto.find((x) => x.id === cat);
+    if (!rule) { skipped["type not automatic: " + cat] = (skipped["type not automatic: " + cat] || 0) + 1; continue; }
+    const msg = fillReply(rule.reply, c.user, "linkedin");
+    try {
+      await liPostReply(c.id, c.object || p.id, msg);
+      await setState({ comment_id: c.id, channel: "linkedin", post_ref: p.id, status: "replied", reply_text: msg, comment_text: String(c.text || "").slice(0, 2000), by_email: "auto-reply (" + rule.label + ")" });
+      await log({ channel: "li_reply", status: "posted", by_email: "auto-reply", permalink: p.link || "", message: ("Automatic reply (" + rule.label + ", approved by " + (rule.approved_by || "an admin") + "): " + msg).slice(0, 500) });
+      posted.push({ type: rule.label }); left--;
+    } catch (e) {
+      await log({ channel: "li_reply", status: "failed", by_email: "auto-reply", message: ("Automatic reply failed (" + rule.label + "): " + String((e as Error).message || e)).slice(0, 500) });
+      if (/429|throttl/i.test(String((e as Error).message))) break;
+    }
+  }
+  return { ok: true, posted: posted.length, skipped };
+}
+async function isService(token: string) {
+  if (!token) return false;
+  if (SERVICE_KEY && token === SERVICE_KEY) return true;
+  try { const r = await fetch(`${SUPA_URL}/auth/v1/admin/users?per_page=1`, { headers: { apikey: token, Authorization: `Bearer ${token}` } }); return r.ok; } catch (_) { return false; }
+}
+
 async function igComments(limit: number) {
   const a = await account(); if (!a || !a.token) throw new Error("Instagram is not connected yet.");
   const token = await freshToken(a), uid = String(a.account_id).replace(/^fb\|/, ""), own = String(a.username || "").toLowerCase();
@@ -460,7 +561,13 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const url = new URL(req.url), bin = url.searchParams.get("action") || "";
   let body: any = {}; if (!bin) { try { body = await req.json(); } catch (_) {} }
-  const user = await adminUser((req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, ""));
+  const bearer = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!bin && (body.action === "auto_reply_tick" || body.action === "tick") && await isService(bearer)) {
+    const bg = (globalThis as any).EdgeRuntime;
+    if (bg && bg.waitUntil && !body.wait) { bg.waitUntil(autoReplyTick().catch(() => {})); return json({ ok: true, background: true }); }
+    try { return json(await autoReplyTick()); } catch (e) { return json({ error: String((e as Error).message || e) }, 500); }
+  }
+  const user = await adminUser(bearer);
   if (!user) return json({ error: "Only Admin and CMO can do this." }, 401);
   if (bin) return await ytBinary(bin, url, req, user);
   try {
@@ -677,8 +784,9 @@ Deno.serve(async (req) => {
         else r = ch === "linkedin" ? await liComments(limit) : await igComments(limit);
         const ids: string[] = []; r.posts.forEach((p: any) => p.comments.forEach((c: any) => ids.push(c.id)));
         const st = await commentState(ids);
-        r.posts.forEach((p: any) => p.comments.forEach((c: any) => { const s = st[c.id]; if (s) { c.state = s.status; c.state_by = s.by_email; c.state_at = s.at; } }));
-        return json({ ok: true, channel: ch, ai: !!Deno.env.get("GEMINI_API_KEY"), ...r });
+        const rules = await loadRules();
+        r.posts.forEach((p: any) => p.comments.forEach((c: any) => { const s = st[c.id]; if (s) { c.state = s.status; c.state_by = s.by_email; c.state_at = s.at; } if (!c.own) c.cat = classify(c.text, rules); }));
+        return json({ ok: true, channel: ch, ai: ch !== "linkedin" && !!Deno.env.get("GEMINI_API_KEY"), rules: rules.map((x) => ({ id: x.id, label: x.label, reply: x.reply, auto: !!x.auto, keywords: x.keywords || [], approved_by: x.approved_by || "", approved_at: x.approved_at || "" })), ...r });
       } catch (e) { return json({ error: permHelp(e, ch) }, 500); }
     }
     if (body.action === "reply") {
@@ -694,11 +802,7 @@ Deno.serve(async (req) => {
           const a = await account(); if (!a || !a.token) return json({ error: "Instagram is not connected yet." }, 400);
           rid = (await igPost(`${cid}/replies`, { message: msg.slice(0, 2200) }, await freshToken(a))).id || "";
         } else {
-          const a = await liAccount(); if (!a || !a.token) return json({ error: "LinkedIn is not connected yet." }, 400);
-          const token = await liToken(a), org = `urn:li:organization:${a.account_id}`;
-          const r = await li(`socialActions/${encodeURIComponent(cid)}/comments`, token, { method: "POST",
-            body: JSON.stringify({ actor: org, object: String(body.object || body.post_id || ""), parentComment: cid, message: { text: msg.slice(0, 1250) } }) });
-          const d = await liJson(r); rid = d.commentUrn || d.id || r.headers.get("x-restli-id") || "";
+          rid = await liPostReply(cid, String(body.object || body.post_id || ""), msg);
         }
         await setState({ comment_id: cid, channel: ch, post_ref: String(body.post_id || ""), status: "replied", reply_text: msg, comment_text: String(body.comment_text || "").slice(0, 2000), by_email: user.email });
         await log({ channel: logCh, status: "posted", by_email: user.email, permalink: String(body.link || ""), message: ("Reply: " + msg).slice(0, 500) });
@@ -746,6 +850,11 @@ Deno.serve(async (req) => {
       const o = { channel: ch, post: String(body.post_text || ""), comment: String(body.comment || ""), user: String(body.user || "").replace(/^@/, ""), guide: "" };
       const g = await (await rest("social_settings?key=eq.reply_guidelines&select=value")).json();
       o.guide = (Array.isArray(g) && g[0] && String(g[0].value || "").trim()) || DEFAULT_GUIDE;
+      if (ch === "linkedin") {
+        const rules = await loadRules(), cat = classify(o.comment, rules), rule = rules.find((x) => x.id === cat);
+        const approved = rule && rule.reply ? [fillReply(rule.reply, o.user, ch)] : [];
+        return json({ ok: true, source: "approved", type: cat, type_label: rule ? rule.label : "", replies: [...approved, ...templateReplies(o.comment, o.user, ch)].slice(0, 3) });
+      }
       try { const ai = await aiReplies(o); if (ai) return json({ ok: true, source: "ai", model: ai.model, replies: ai.replies }); }
       catch (e) { return json({ ok: true, source: "template", note: String((e as Error).message || e).slice(0, 200), replies: templateReplies(o.comment, o.user, ch) }); }
       return json({ ok: true, source: "template", replies: templateReplies(o.comment, o.user, ch) });
