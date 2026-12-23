@@ -549,7 +549,7 @@ function socCmCard(p, c) {
       ${r.own && (ig || yt) ? `<button class="btn btn-xs btn-secondary" style="float:right" onclick="socCmDelete(${i},'${esc(r.id)}')">Delete</button>` : ''}<div style="margin-top:2px;white-space:pre-wrap">${esc(r.text)}</div></div>`).join('');
   const s = socCm.sugg[i];
   return `<div id="socCm${i}" style="border-top:1px solid var(--border);padding:12px 0">
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:13px">${esc(ig ? '@' + c.user : c.user)}</b><span style="color:var(--muted);font-size:11px">${socAgo(c.at)}${c.likes ? ' · ' + c.likes + ' likes' : ''}</span>${st}${socCm.channel === 'linkedin' && c.cat ? socCmTypeChip(c.cat) : ''}
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:13px">${esc(ig ? '@' + c.user : c.user)}</b><span style="color:var(--muted);font-size:11px">${socAgo(c.at)}${c.likes ? ' · ' + c.likes + ' likes' : ''}</span>${st}${socCm.channel === 'linkedin' && c.cat ? socCmTypeChip(c.cat) : ''}${c.emailed && socCmNeeds(c) ? `<span title="Emailed to ${esc((c.emailed.to || []).join(', '))}" style="font-size:10px;color:var(--muted)">emailed for review ${socAgo(c.emailed.at)}</span>` : ''}
       ${c.state_by && c.state ? `<span style="font-size:10px;color:var(--muted)">by ${esc(c.state_by)}</span>` : ''}</div>
     <div style="font-size:13.5px;margin-top:4px;white-space:pre-wrap">${esc(c.text)}</div>${reps}
     <div id="socCmS${i}" style="margin-top:8px">${s ? socCmSuggHtml(i, s) : ''}</div>
@@ -618,6 +618,12 @@ async function socRulesOpen() {
         <input class="field-input rKw" style="margin-top:6px;font-size:12px" value="${esc((r.keywords || []).join(', '))}" placeholder="Words that put a comment in this type">
         <div style="font-size:11px;color:var(--muted);margin-top:3px">Words that put a comment in this type, separated by commas. Negative and spam are checked first, then the other types from top to bottom. ${r.approved_by ? 'Reply approved by ' + esc(r.approved_by) + (r.approved_at ? ' on ' + esc(new Date(r.approved_at).toLocaleDateString('en-IN')) : '') + '.' : 'Not approved yet: the built-in wording is used until someone saves it.'}</div>`}
       </div>`; }).join('')}</div>
+    <div style="padding:12px 22px 14px;border-top:1px solid var(--border);background:var(--bg-soft, rgba(0,0,0,.02))">
+      <div style="font-weight:700;font-size:13px">Email comments that need a person</div>
+      <div style="font-size:12px;color:var(--muted);margin-top:2px;max-width:700px">Comments that are not answered automatically (questions, negative comments, everything else, and types not switched to automatic) are emailed to these people every 4 hours with the suggested reply. Each comment has a <b>Review, edit and post</b> button that opens a page where the reply can be edited and posted as QNu Labs, without signing in. Whoever acts first answers it. Spam is never emailed. Up to 3 @qnulabs.com addresses.</div>
+      <input id="socRvTo" class="field-input" style="margin-top:8px;font-size:13px" value="${esc(socSettings.reply_email_to || '')}" placeholder="name@qnulabs.com, name2@qnulabs.com">
+      <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap"><button class="btn btn-secondary btn-xs" onclick="socRvCheckNow(this)">Check comments and send the email now</button><span id="socRvOut" style="font-size:12px;color:var(--muted)"></span></div>
+    </div>
     <div style="padding:12px 22px;border-top:1px solid var(--border);display:flex;gap:8px;justify-content:flex-end">
       <button class="btn btn-secondary btn-sm" onclick="document.getElementById('socRules').remove()">Cancel</button>
       <button class="btn btn-primary btn-sm" onclick="socRulesSave(this)">Approve and save</button></div></div>`;
@@ -639,12 +645,36 @@ async function socRulesSave(btn) {
   const autos = out.filter(r => r.auto);
   if (autos.length && !(await socAsk('Turn on automatic replies?', `<div style="font-size:13px;line-height:1.6">One View will post these replies on LinkedIn as QNu Labs without anyone checking each comment first:<ul style="margin:6px 0 0 18px;padding:0">${autos.map(r => `<li><b>${esc(r.label)}:</b> ${esc(r.reply)}</li>`).join('')}</ul>
       <div style="margin-top:8px;color:var(--muted);font-size:12px">Saving records you (${esc(who)}) as the approver. Negative comments, spam and unsorted comments are never answered automatically. At most 20 automatic replies a day.</div></div>`, 'Approve', '#0A66C2'))) return;
+  const to = socRvList(); if (to === null) return;
   btn.disabled = true;
   try {
-    await sbFetch('social_settings', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify([{ key: 'reply_rules', value: JSON.stringify(out) }]) });
-    socSettings.reply_rules = JSON.stringify(out);
+    await sbFetch('social_settings', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify([{ key: 'reply_rules', value: JSON.stringify(out) }, { key: 'reply_email_to', value: to.join(', ') }]) });
+    socSettings.reply_rules = JSON.stringify(out); socSettings.reply_email_to = to.join(', ');
     document.getElementById('socRules').remove(); toast('Reply types approved and saved', 'success'); socCm.drafts = {}; socRenderComments(true);
   } catch (e) { toast(e.message, 'error'); btn.disabled = false; }
+}
+// Up to 3 @qnulabs.com reviewers; returns null (and says why) when the box has a mistake
+function socRvList() {
+  const el = document.getElementById('socRvTo'); if (!el) return (socSettings.reply_email_to || '').split(/[,;\s]+/).filter(Boolean);
+  const list = [...new Set(el.value.split(/[,;\s]+/).map(x => x.trim().toLowerCase()).filter(Boolean))];
+  const bad = list.filter(x => !/^[^@\s]+@qnulabs\.com$/.test(x));
+  if (bad.length) { toast('Use @qnulabs.com addresses only: ' + bad.join(', '), 'error'); el.focus(); return null; }
+  if (list.length > 3) { toast('At most 3 people', 'error'); el.focus(); return null; }
+  return list;
+}
+async function socRvCheckNow(btn) {
+  const to = socRvList(); if (to === null) return;
+  if ((to.join(', ') !== (socSettings.reply_email_to || ''))) {
+    try { await sbFetch('social_settings', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify([{ key: 'reply_email_to', value: to.join(', ') }]) }); socSettings.reply_email_to = to.join(', '); }
+    catch (e) { toast(e.message, 'error'); return; }
+  }
+  const out = document.getElementById('socRvOut'); btn.disabled = true; out.textContent = 'Checking LinkedIn comments…';
+  try {
+    const r = await socCall({ action: 'review_check_now' });
+    out.textContent = r.skipped && typeof r.skipped === 'string' ? r.skipped
+      : `${r.posted || 0} automatic repl${r.posted === 1 ? 'y' : 'ies'} posted · ${r.emailed || 0} new comment${r.emailed === 1 ? '' : 's'} emailed${r.recipients ? ' to ' + r.recipients + ' reviewer' + (r.recipients === 1 ? '' : 's') : ''}${r.error ? ' · email problem: ' + r.error : ''}${(r.for_review || 0) > (r.emailed || 0) ? ' (' + ((r.for_review || 0) - (r.emailed || 0)) + ' were emailed before)' : ''}`;
+  } catch (e) { out.textContent = e.message; }
+  btn.disabled = false;
 }
 function socCmChannel(k) { if (socCm.channel === k) return; socCm.channel = k; socCm.data = null; socCm.drafts = {}; socRenderComments(true); }
 function socCmFilter(f) { socCm.filter = f; socRenderComments(); }

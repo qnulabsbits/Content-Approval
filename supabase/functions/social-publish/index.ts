@@ -240,23 +240,28 @@ async function liPostReply(cid: string, object: string, msg: string) {
 const AUTO_PER_RUN = 8, AUTO_PER_DAY = 20, AUTO_MAX_AGE_H = 72, AUTO_POSTS = 4;
 async function autoReplyTick() {
   const rules = await loadRules(), auto = rules.filter((r) => r.auto && r.reply && !NEVER_AUTO.has(r.id));
-  if (!auto.length) return { ok: true, skipped: "no reply types are set to automatic" };
+  await rest(`social_reply_requests?created_at=lt.${encodeURIComponent(new Date(Date.now() - 30 * 864e5).toISOString())}`, { method: "DELETE" });   // keep comment copies 30 days at most
+  const toList = await reviewers();
+  if (!auto.length && !toList.length) return { ok: true, skipped: "no automatic reply types and no review email recipients" };
   const a = await liAccount(); if (!a || !a.token) return { ok: true, skipped: "LinkedIn is not connected" };
   const ist = new Date(Date.now() + 5.5 * 3600e3), dayStart = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) - 5.5 * 3600e3).toISOString();
   const done = await (await rest(`social_post_log?channel=eq.li_reply&by_email=eq.auto-reply&at=gte.${encodeURIComponent(dayStart)}&select=id`)).json();
   let left = Math.min(AUTO_PER_RUN, AUTO_PER_DAY - (Array.isArray(done) ? done.length : 0));
-  if (left <= 0) return { ok: true, skipped: "daily limit reached" };
   const r = await liComments(AUTO_POSTS);
   const ids: string[] = []; r.posts.forEach((p: any) => p.comments.forEach((c: any) => ids.push(c.id)));
   const st = await commentState(ids);
-  const posted: any[] = [], skipped: Record<string, number> = {};
+  const posted: any[] = [], skipped: Record<string, number> = {}, review: any[] = [];
   for (const p of r.posts) for (const c of p.comments) {
-    if (left <= 0) break;
     const why = c.own ? "our own comment" : (st[c.id] && st[c.id].status) ? "already handled" : (c.replies || []).some((x: any) => x.own) ? "already replied"
       : (c.at && Date.now() - new Date(c.at).getTime() > AUTO_MAX_AGE_H * 3600e3) ? "older than 3 days" : "";
     if (why) { skipped[why] = (skipped[why] || 0) + 1; continue; }
     const cat = classify(c.text, rules), rule = auto.find((x) => x.id === cat);
-    if (!rule) { skipped["type not automatic: " + cat] = (skipped["type not automatic: " + cat] || 0) + 1; continue; }
+    c.cat = cat;
+    if (!rule || left <= 0) {
+      if (cat !== "spam") review.push({ p, c });      // a person decides: sent to the reviewers by email
+      else skipped["spam: no reply"] = (skipped["spam: no reply"] || 0) + 1;
+      continue;
+    }
     const msg = fillReply(rule.reply, c.user, "linkedin");
     try {
       await liPostReply(c.id, c.object || p.id, msg);
@@ -268,12 +273,109 @@ async function autoReplyTick() {
       if (/429|throttl/i.test(String((e as Error).message))) break;
     }
   }
-  return { ok: true, posted: posted.length, skipped };
+  let mail: any = { emailed: 0 };
+  try { mail = await emailForReview(review, rules); } catch (e) { mail = { error: String((e as Error).message || e).slice(0, 200) }; }
+  return { ok: true, posted: posted.length, for_review: review.length, ...mail, skipped };
 }
 async function isService(token: string) {
   if (!token) return false;
   if (SERVICE_KEY && token === SERVICE_KEY) return true;
   try { const r = await fetch(`${SUPA_URL}/auth/v1/admin/users?per_page=1`, { headers: { apikey: token, Authorization: `Bearer ${token}` } }); return r.ok; } catch (_) { return false; }
+}
+
+// ── Comments that need a person: email 2-3 reviewers a "Review and post" link ──
+// The link opens oneview.qnulabs.in/reply.html, where the reviewer can edit the suggested reply and post it as QNu Labs.
+// Posting needs a button press on that page (email link scanners only open pages, they never post). Each link is secret,
+// works once per comment (the first reviewer to act wins), and expires after 7 days.
+const APP_URL = (Deno.env.get("ONEVIEW_APP_URL") || "https://oneview.qnulabs.in").replace(/\/$/, "");
+const MAIL_DOMAINS = (Deno.env.get("ONEVIEW_ALLOWED_DOMAINS") || "qnulabs.com").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+const LINK_DAYS = 7, EMAIL_MAX = 15;
+async function sha256hex(t: string) {
+  const b = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)));
+  return Array.from(b).map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+function newSecret() {
+  const b = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function reviewers(): Promise<string[]> {
+  const r = await (await rest("social_settings?key=eq.reply_email_to&select=value")).json();
+  const v = Array.isArray(r) && r[0] ? String(r[0].value || "") : "";
+  return v.split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter((x) => /^[^@\s]+@[^@\s]+$/.test(x) && MAIL_DOMAINS.includes(x.split("@")[1])).slice(0, 3);
+}
+async function graphMail(to: string, subject: string, html: string) {
+  const tid = Deno.env.get("ONEVIEW_MS_TENANT_ID"), cid = Deno.env.get("ONEVIEW_MS_CLIENT_ID"), sec = Deno.env.get("ONEVIEW_MS_CLIENT_SECRET"), from = Deno.env.get("ONEVIEW_FROM_EMAIL");
+  if (!tid || !cid || !sec || !from) throw new Error("One View email is not set up (ONEVIEW_MS_* secrets)");
+  const t = await (await fetch(`https://login.microsoftonline.com/${tid}/oauth2/v2.0/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: cid, client_secret: sec, scope: "https://graph.microsoft.com/.default", grant_type: "client_credentials" }) })).json();
+  if (!t.access_token) throw new Error("Email sign-in failed");
+  const r = await fetch(`https://graph.microsoft.com/v1.0/users/${from}/sendMail`, { method: "POST", headers: { Authorization: `Bearer ${t.access_token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: { subject, body: { contentType: "HTML", content: html }, toRecipients: [{ emailAddress: { address: to } }] }, saveToSentItems: false }) });
+  if (!(r.status === 202 || r.ok)) throw new Error("Email failed: " + (await r.text()).slice(0, 200));
+}
+const hx = (t: unknown) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
+function reviewEmail(items: any[]) {
+  const blocks = items.map((it) => `<tr><td style="padding:14px 0;border-top:1px solid #E8E8E8">
+    <div style="font-size:11px;font-weight:700;color:#0A66C2;text-transform:uppercase;letter-spacing:.3px">${hx(it.type_label)}</div>
+    <div style="font-size:12px;color:#6E7178;margin-top:4px">On the post: ${hx(String(it.post_text || "").slice(0, 120))}${it.post_link ? ` · <a href="${hx(it.post_link)}" style="color:#0A66C2">open post</a>` : ""}</div>
+    <div style="font-size:14px;color:#1D2027;margin-top:8px;padding:10px 12px;border-left:3px solid #D0D4DA;background:#F6F7F9;white-space:pre-wrap">${hx(it.comment_text)}</div>
+    <div style="font-size:12px;color:#6E7178;margin-top:10px">Suggested reply (from your approved replies; edit it on the next page):</div>
+    <div style="font-size:14px;color:#1D2027;margin-top:4px;padding:10px 12px;background:#FFF4EE;border-radius:6px;white-space:pre-wrap">${hx(it.suggested || "(no suggestion: write the reply on the next page)")}</div>
+    <div style="margin-top:12px"><a href="${hx(it.url)}" style="display:inline-block;background:#FF4801;color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:10px 18px;border-radius:6px">Review, edit and post</a></div>
+  </td></tr>`).join("");
+  return `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#F3F4F6;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#fff;border-radius:6px">
+<tr><td style="height:4px;background:#FF4801;font-size:0;line-height:0;border-radius:6px 6px 0 0">&nbsp;</td></tr>
+<tr><td style="padding:20px 24px 6px"><div style="font-size:18px;font-weight:800;color:#1D2027">${items.length} LinkedIn comment${items.length === 1 ? "" : "s"} need${items.length === 1 ? "s" : ""} a reply</div>
+<div style="font-size:13px;color:#6E7178;margin-top:6px;line-height:1.5">These comments on QNu Labs' LinkedIn posts did not match a reply type that is answered automatically. Press the button under a comment to check the suggested reply, edit it if needed, and post it as QNu Labs. Whoever acts first answers it; the others' links then show who replied.</div></td></tr>
+<tr><td style="padding:4px 24px 10px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${blocks}</table></td></tr>
+<tr><td style="padding:14px 24px 20px;border-top:1px solid #E8E8E8;font-size:11px;line-height:1.6;color:#6E7178">Automated message from One View, for QNu Labs staff only. The buttons let you post on LinkedIn as QNu Labs, so please do not forward this email. Links work once and expire after ${LINK_DAYS} days. To change who gets these emails: One View, Social Media, Comments, LinkedIn, Reply types.</td></tr>
+<tr><td style="height:4px;background:#FF4801;font-size:0;line-height:0;border-radius:0 0 6px 6px">&nbsp;</td></tr></table></td></tr></table></body></html>`;
+}
+async function emailForReview(pending: any[], rules: any[]) {
+  const to = await reviewers(); if (!to.length || !pending.length) return { emailed: 0 };
+  const ids = pending.map((x) => x.c.id);
+  const seen = new Set<string>();
+  for (let i = 0; i < ids.length; i += 60) {
+    const q = ids.slice(i, i + 60).map((x) => `"${x.replace(/"/g, "")}"`).join(",");
+    const rows = await (await rest(`social_reply_requests?comment_id=in.(${encodeURIComponent(q)})&select=comment_id`)).json();
+    if (Array.isArray(rows)) rows.forEach((r: any) => seen.add(r.comment_id));
+  }
+  const fresh = pending.filter((x) => !seen.has(x.c.id)).slice(0, EMAIL_MAX);
+  if (!fresh.length) return { emailed: 0 };
+  const exp = new Date(Date.now() + LINK_DAYS * 864e5).toISOString();
+  let sent = 0;
+  for (const who of to) {
+    const items: any[] = [], rows: any[] = [];
+    for (const { p, c } of fresh) {
+      const rule = rules.find((r) => r.id === c.cat);
+      const opts = [...(rule && rule.reply ? [fillReply(rule.reply, c.user, "linkedin")] : []), ...templateReplies(c.text, c.user, "linkedin")].filter((v, i, a) => v && a.indexOf(v) === i).slice(0, 3);
+      const secret = newSecret();
+      rows.push({ token_hash: await sha256hex(secret), channel: "linkedin", comment_id: c.id, post_id: p.id, object: c.object || p.id, post_link: p.link || "", post_text: String(p.text || "").slice(0, 500),
+        comment_text: String(c.text || "").slice(0, 2000), comment_type: rule ? rule.label : c.cat, suggested: opts[0] || "", options: opts, recipient: who, expires_at: exp });
+      items.push({ type_label: rule ? rule.label : "Everything else", post_text: p.text, post_link: p.link, comment_text: c.text, suggested: opts[0] || "", url: `${APP_URL}/reply.html?t=${secret}` });
+    }
+    await rest("social_reply_requests", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(rows) });
+    try {
+      await graphMail(who, `${items.length} LinkedIn comment${items.length === 1 ? "" : "s"} need${items.length === 1 ? "s" : ""} a reply`, reviewEmail(items));
+      sent++;
+      await log({ channel: "li_reply", status: "emailed", by_email: "auto-reply", message: `Sent ${items.length} comment(s) for review to ${who}` });
+    } catch (e) {
+      await log({ channel: "li_reply", status: "failed", by_email: "auto-reply", message: ("Review email to " + who + " failed: " + String((e as Error).message || e)).slice(0, 500) });
+    }
+  }
+  return { emailed: fresh.length, recipients: sent };
+}
+// The reply page: read one request, then post (or mark "no reply needed") once
+async function replyLinkLoad(secret: string) {
+  if (!/^[A-Za-z0-9_-]{40,60}$/.test(secret)) return { error: "This link is not valid." };
+  const rows = await (await rest(`social_reply_requests?token_hash=eq.${await sha256hex(secret)}&select=*`)).json();
+  const r = Array.isArray(rows) && rows[0]; if (!r) return { error: "This link is not valid." };
+  const all = await (await rest(`social_reply_requests?comment_id=eq.${encodeURIComponent(r.comment_id)}&used_at=not.is.null&select=used_by,used_at,result&limit=1`)).json();
+  const st = (await commentState([r.comment_id]))[r.comment_id];
+  const done = (Array.isArray(all) && all[0]) || (st && st.status ? { used_by: st.by_email, used_at: st.at, result: st.status === "replied" ? "replied" : st.status } : null);
+  return { r, done, expired: new Date(r.expires_at).getTime() < Date.now() };
 }
 
 async function igComments(limit: number) {
@@ -567,6 +669,38 @@ Deno.serve(async (req) => {
     if (bg && bg.waitUntil && !body.wait) { bg.waitUntil(autoReplyTick().catch(() => {})); return json({ ok: true, background: true }); }
     try { return json(await autoReplyTick()); } catch (e) { return json({ error: String((e as Error).message || e) }, 500); }
   }
+  if (!bin && body.action === "reply_link") {
+    try {
+      const L: any = await replyLinkLoad(String(body.t || ""));
+      if (L.error) return json({ error: L.error }, 404);
+      const r = L.r, view = { comment: r.comment_text, post_text: r.post_text, post_link: r.post_link, type: r.comment_type, suggested: r.suggested, options: r.options || [], recipient: r.recipient,
+        expires_at: r.expires_at, expired: L.expired, done: L.done };
+      if (!body.do) return json({ ok: true, ...view });
+      if (L.done) return json({ error: (L.done.result === "replied" ? "Already answered" : "Already handled") + (L.done.used_by ? " by " + L.done.used_by : "") + ".", ...view }, 409);
+      if (L.expired) return json({ error: "This link has expired. Reply from One View instead.", ...view }, 410);
+      const now = new Date().toISOString();
+      // claim the comment first, so two reviewers pressing at the same moment cannot both post
+      const claim = await (await rest(`social_reply_requests?comment_id=eq.${encodeURIComponent(r.comment_id)}&used_at=is.null`, { method: "PATCH",
+        body: JSON.stringify({ used_at: now, used_by: r.recipient, result: body.do === "skip" ? "no reply needed" : "posting" }) })).json();
+      if (!Array.isArray(claim) || !claim.some((x: any) => x.id === r.id)) return json({ error: "Someone else has just handled this comment.", ...view }, 409);
+      if (body.do === "skip") {
+        await setState({ comment_id: r.comment_id, channel: "linkedin", post_ref: r.post_id, status: "done", by_email: r.recipient + " (email)" });
+        return json({ ok: true, result: "no reply needed" });
+      }
+      const msg = String(body.message || "").trim().slice(0, 1250);
+      if (!msg) { await rest(`social_reply_requests?comment_id=eq.${encodeURIComponent(r.comment_id)}`, { method: "PATCH", body: JSON.stringify({ used_at: null, used_by: null, result: null }) }); return json({ error: "Write a reply first." }, 400); }
+      try {
+        await liPostReply(r.comment_id, r.object || r.post_id, msg);
+      } catch (e) {
+        await rest(`social_reply_requests?comment_id=eq.${encodeURIComponent(r.comment_id)}`, { method: "PATCH", body: JSON.stringify({ used_at: null, used_by: null, result: null }) });
+        return json({ error: String((e as Error).message || e) }, 502);
+      }
+      await rest(`social_reply_requests?comment_id=eq.${encodeURIComponent(r.comment_id)}`, { method: "PATCH", body: JSON.stringify({ result: "replied" }) });
+      await setState({ comment_id: r.comment_id, channel: "linkedin", post_ref: r.post_id, status: "replied", reply_text: msg, comment_text: r.comment_text, by_email: r.recipient + " (email)" });
+      await log({ channel: "li_reply", status: "posted", by_email: r.recipient, permalink: r.post_link || "", message: ("Reply from the review email: " + msg).slice(0, 500) });
+      return json({ ok: true, result: "replied" });
+    } catch (e) { return json({ error: String((e as Error).message || e) }, 500); }
+  }
   const user = await adminUser(bearer);
   if (!user) return json({ error: "Only Admin and CMO can do this." }, 401);
   if (bin) return await ytBinary(bin, url, req, user);
@@ -776,6 +910,9 @@ Deno.serve(async (req) => {
       catch (e) { return json({ ok: true, source: "template", note: String((e as Error).message || e).slice(0, 200), replies: templateReplies(lastTheirs, o.user, "instagram_dm") }); }
       return json({ ok: true, source: "template", replies: templateReplies(lastTheirs, o.user, "instagram_dm") });
     }
+    if (body.action === "review_check_now") {   // run the 4-hourly check now: automatic replies, then the review email
+      try { return json(await autoReplyTick()); } catch (e) { return json({ error: String((e as Error).message || e) }, 500); }
+    }
     if (body.action === "comments") {
       const ch = chOf(body.channel), limit = Math.min(Math.max(parseInt(body.limit, 10) || 12, 1), 30);
       try {
@@ -786,6 +923,15 @@ Deno.serve(async (req) => {
         const st = await commentState(ids);
         const rules = await loadRules();
         r.posts.forEach((p: any) => p.comments.forEach((c: any) => { const s = st[c.id]; if (s) { c.state = s.status; c.state_by = s.by_email; c.state_at = s.at; } if (!c.own) c.cat = classify(c.text, rules); }));
+        if (ch === "linkedin" && ids.length) {   // which comments were emailed to the reviewers
+          const em: Record<string, any> = {};
+          for (let i = 0; i < ids.length; i += 60) {
+            const q = ids.slice(i, i + 60).map((x) => `"${x.replace(/"/g, "")}"`).join(",");
+            const rows = await (await rest(`social_reply_requests?comment_id=in.(${encodeURIComponent(q)})&select=comment_id,created_at,recipient`)).json();
+            if (Array.isArray(rows)) rows.forEach((x: any) => { const e = em[x.comment_id] || (em[x.comment_id] = { at: x.created_at, to: [] }); e.to.push(x.recipient); });
+          }
+          r.posts.forEach((p: any) => p.comments.forEach((c: any) => { if (em[c.id]) c.emailed = em[c.id]; }));
+        }
         return json({ ok: true, channel: ch, ai: ch !== "linkedin" && !!Deno.env.get("GEMINI_API_KEY"), rules: rules.map((x) => ({ id: x.id, label: x.label, reply: x.reply, auto: !!x.auto, keywords: x.keywords || [], approved_by: x.approved_by || "", approved_at: x.approved_at || "" })), ...r });
       } catch (e) { return json({ error: permHelp(e, ch) }, 500); }
     }

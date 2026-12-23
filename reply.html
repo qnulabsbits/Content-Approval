@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Reply to a LinkedIn comment · One View</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: #F3F4F6; color: #1D2027; margin: 0; }
+  main { max-width: 640px; margin: 28px auto; background: #fff; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.08); overflow: hidden; }
+  .bar { height: 4px; background: #FF4801; }
+  .in { padding: 22px 24px; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .muted { color: #6E7178; font-size: 13px; line-height: 1.5; }
+  .type { display: inline-block; font-size: 11px; font-weight: 700; color: #0A66C2; border: 1px solid #0A66C255; border-radius: 20px; padding: 2px 9px; margin-top: 10px; }
+  .comment { margin-top: 10px; padding: 10px 12px; border-left: 3px solid #D0D4DA; background: #F6F7F9; white-space: pre-wrap; font-size: 14px; }
+  textarea { width: 100%; box-sizing: border-box; min-height: 110px; font: inherit; font-size: 14px; padding: 10px 12px; border: 1px solid #D0D4DA; border-radius: 8px; margin-top: 6px; resize: vertical; }
+  textarea:focus { outline: 2px solid #FF480155; border-color: #FF4801; }
+  .opts button { display: block; width: 100%; text-align: left; border: 1px solid #E3E5E8; background: #fff; border-radius: 8px; padding: 8px 10px; font-size: 13px; cursor: pointer; margin-top: 6px; line-height: 1.4; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  .btn { border: 0; border-radius: 8px; padding: 11px 18px; font-size: 14px; font-weight: 700; cursor: pointer; }
+  .post { background: #0A66C2; color: #fff; }
+  .skip { background: #EEF0F3; color: #1D2027; }
+  .btn:disabled { opacity: .55; cursor: default; }
+  .note { margin-top: 14px; padding: 10px 12px; border-radius: 8px; font-size: 13px; }
+  .ok { background: #ECFDF5; color: #065F46; }
+  .err { background: #FEF2F2; color: #991B1B; }
+  .count { font-size: 11px; color: #6E7178; text-align: right; }
+  a { color: #0A66C2; }
+</style>
+</head>
+<body>
+<main><div class="bar"></div><div class="in" id="app"><div class="muted">Loading…</div></div></main>
+<script>
+// Opened from a One View review email. The secret in the link identifies one comment and one reviewer; nothing is posted
+// until the reviewer presses "Post reply" (email link scanners only open the page).
+const FN = 'https://imtoahbuliuywiljxvpg.supabase.co/functions/v1/social-publish';
+const ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImltdG9haGJ1bGl1eXdpbGp4dnBnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAyMjU5NjIsImV4cCI6MjEwNTgwMTk2Mn0.xQAsTj5JWRScHpAflWc42X7LzU6LiZZVD6nu47u9Bxo';
+const T = new URLSearchParams(location.search).get('t') || sessionStorage.getItem('ov_reply_t') || '';
+if (T) { try { sessionStorage.setItem('ov_reply_t', T); } catch (_) {} }
+history.replaceState(null, '', location.pathname);   // keep the secret out of the address bar and history
+const app = document.getElementById('app');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function call(extra) {
+  const r = await fetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: ANON }, body: JSON.stringify({ action: 'reply_link', t: T, ...extra }) });
+  const j = await r.json().catch(() => ({})); return { ok: r.ok, ...j };
+}
+function when(v) { try { return new Date(v).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }); } catch (_) { return v || ''; } }
+function render(d) {
+  if (!d.comment && d.error) { app.innerHTML = `<h1>This link cannot be used</h1><p class="muted">${esc(d.error)} You can still reply from One View: Social Media, Comments, LinkedIn.</p>`; return; }
+  const closed = d.done || d.expired;
+  app.innerHTML = `<h1>Reply to a LinkedIn comment</h1>
+    <div class="muted">On the QNu Labs post: ${esc(String(d.post_text || '').slice(0, 160))}${d.post_link ? ` · <a href="${esc(d.post_link)}" target="_blank" rel="noopener">open post</a>` : ''}</div>
+    <span class="type">${esc(d.type || 'Comment')}</span>
+    <div class="comment">${esc(d.comment)}</div>
+    ${closed ? `<div class="note ${d.done ? 'ok' : 'err'}">${d.done ? (d.done.result === 'replied' ? 'Already answered' : 'Already handled (' + esc(d.done.result || '') + ')') + (d.done.used_by ? ' by ' + esc(d.done.used_by) : '') + (d.done.used_at ? ' on ' + esc(when(d.done.used_at)) : '') + '.' : 'This link expired on ' + esc(when(d.expires_at)) + '. Reply from One View instead: Social Media, Comments, LinkedIn.'}</div>` : `
+    <div style="margin-top:16px;font-weight:700;font-size:14px">Your reply, posted publicly as QNu Labs</div>
+    <textarea id="msg" maxlength="1250" oninput="document.getElementById('cnt').textContent=this.value.length+' / 1250'">${esc(d.suggested || '')}</textarea>
+    <div class="count" id="cnt">${(d.suggested || '').length} / 1250</div>
+    ${(d.options || []).length > 1 ? `<div class="muted" style="margin-top:6px">Or start from another approved or ready-made reply:</div><div class="opts">${d.options.map((o, i) => `<button type="button" onclick="pick(${i})">${esc(o)}</button>`).join('')}</div>` : ''}
+    <div class="row"><button class="btn post" id="post" onclick="act('post')">Post reply on LinkedIn</button><button class="btn skip" id="skip" onclick="act('skip')">No reply needed</button></div>
+    <div id="out"></div>
+    <p class="muted" style="margin-top:16px">This link was sent to ${esc(d.recipient)}. The first reviewer to act answers this comment; it then shows as handled in One View and in the other reviewers' links.</p>`}`;
+  window._d = d;
+}
+function pick(i) { const t = document.getElementById('msg'); t.value = window._d.options[i]; t.dispatchEvent(new Event('input')); t.focus(); }
+async function act(what) {
+  const msg = what === 'post' ? document.getElementById('msg').value.trim() : '';
+  if (what === 'post' && !msg) { out('Write a reply first.', false); return; }
+  if (what === 'post' && !confirm('Post this reply publicly on LinkedIn as QNu Labs?\n\n' + msg)) return;
+  if (what === 'skip' && !confirm('Mark this comment as needing no reply? Nothing is posted.')) return;
+  document.getElementById('post').disabled = document.getElementById('skip').disabled = true;
+  out(what === 'post' ? 'Posting…' : 'Saving…', true);
+  const r = await call({ do: what, message: msg });
+  if (r.ok) { app.innerHTML = `<h1>${what === 'post' ? 'Reply posted' : 'Marked as no reply needed'}</h1><p class="muted">${what === 'post' ? 'Your reply is now on LinkedIn under the comment, posted as QNu Labs.' : 'The comment is marked as handled in One View.'} You can close this page.</p>${what === 'post' && window._d.post_link ? `<p><a href="${esc(window._d.post_link)}" target="_blank" rel="noopener">Open the post on LinkedIn</a></p>` : ''}`; return; }
+  out(r.error || 'Something went wrong. Try again, or reply from One View.', false);
+  if (r.done || r.expired) { render({ ...window._d, ...r }); return; }
+  document.getElementById('post').disabled = document.getElementById('skip').disabled = false;
+}
+function out(t, ok) { document.getElementById('out').innerHTML = `<div class="note ${ok ? 'ok' : 'err'}">${esc(t)}</div>`; }
+(async () => { if (!T) { render({ error: 'The link is incomplete.' }); return; } try { render(await call({})); } catch (e) { render({ error: 'Could not load this comment (' + e.message + ').' }); } })();
+</script>
+</body>
+</html>
