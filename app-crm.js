@@ -186,13 +186,13 @@ function crmBuild(k) {
     </div>
     <button id="${id('clear')}" class="btn btn-secondary btn-sm" style="color:#DC2626;display:none" onclick="crmClearAll('${k}')">✕ Clear filters</button>
     ${k === 'conv' ? '<button class="btn btn-primary btn-sm" onclick="crmPipeOpen()">Pipeline value</button>' : ''}
-    ${k === 'leads' ? '<button class="btn btn-primary btn-sm" onclick="crmLeadPipeOpen()">Pipeline value</button>' : ''}
+    ${k === 'leads' ? '<button class="btn btn-primary btn-sm" onclick="crmLeadPipeOpen()">Pipeline value</button><button class="btn btn-secondary btn-sm" onclick="crmLeadDlOpen()" title="Download every Zoho field for the leads in a date range you choose">⬇ Download leads (Excel)</button>' : ''}
   </div>
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px">
     <div id="${id('count')}" style="font-size:12px;color:var(--muted)"></div>
     <div style="display:flex;gap:8px;align-items:center">
       <select class="field-select" onchange="crmSetPer('${k}',this.value)" style="font-size:12px;width:auto;padding:6px 10px">${[25, 50, 100, 200].map(n => `<option value="${n}"${t.per === n ? ' selected' : ''}>${n} per page</option>`).join('')}</select>
-      <button onclick="${t.export}()" class="btn btn-secondary btn-sm">Export</button>
+      <button onclick="${t.export}()" class="btn btn-secondary btn-sm" title="The rows and columns shown in the table, with the current filters">Export</button>
       <button id="${id('prev')}" onclick="crmGo('${k}',-1)" class="btn btn-secondary btn-sm">◀</button>
       <span id="${id('pg')}" style="font-size:12px;color:var(--muted);min-width:80px;text-align:center"></span>
       <button id="${id('next')}" onclick="crmGo('${k}',1)" class="btn btn-secondary btn-sm">▶</button>
@@ -728,7 +728,7 @@ async function crmEnsure(k, force) {
       await crmPipeLoad();
       t.rows = crmBuildConvRows(); crmPipeApply(t.rows);
     }
-    t.loaded = true;
+    t.loaded = true; t.partial = partial;
     if (partial) toast('Loaded part of the list: ' + partial, 'error');
     crmBuild(k); crmRefresh(k);
   } catch (e) {
@@ -810,6 +810,155 @@ function crmExportConvExcel() {
   a.download = 'CRM_Converted_Leads_' + new Date().toISOString().slice(0, 10) + '.xlsx';
   document.body.appendChild(a); a.click(); document.body.removeChild(a); setTimeout(() => URL.revokeObjectURL(a.href), 1500);
   toast('Converted leads exported.');
+}
+
+// ── Download leads by date: every field Zoho returns, in Excel ──────
+// Columns are the fields the leads actually carry (Zoho's own labels from the field list), most-used first,
+// dates as real Excel dates, plus a Summary sheet. Uses the leads already loaded from Zoho; nothing is written to Zoho.
+let crmLeadMetaCache = null;
+async function crmLeadMeta() {
+  if (crmLeadMetaCache) return crmLeadMetaCache;
+  try {
+    const token = await getToken();
+    const r = await fetch(ZOHO_CRM_EDGE, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, apikey: SUPA_KEY }, body: JSON.stringify({ action: 'get_lead_meta' }) });
+    const j = await r.json();
+    if (j.success && Array.isArray(j.fields)) crmLeadMetaCache = j.fields.map(f => ({ a: f.a, l: f.l }));
+  } catch (_) { /* labels fall back to the field names */ }
+  return crmLeadMetaCache || [];
+}
+const CRM_DL_FIRST = ['Salutation', 'Full_Name', 'First_Name', 'Last_Name', 'Company', 'Designation', 'Email', 'Secondary_Email', 'Phone', 'Mobile', 'Phone_2', 'Website',
+  'Lead_Source', 'SP_Source', 'Lead_Status', 'Rating', 'Owner', '__GEN__', 'Customer_Segment', 'Industry', 'No_of_Employees', 'Annual_Revenue',
+  'Street', 'City', 'State', 'Zip_Code', 'Country', 'Description', 'Message', 'Average_Time_Spent_Minutes', 'Tag',
+  'Created_Time', 'Created_By', 'Modified_Time', 'Modified_By', 'Last_Activity_Time', 'Converted__s', 'Converted_Date_Time'];
+const CRM_DL_DATEF = [['Created_Time', 'Created date'], ['Modified_Time', 'Last modified date']];
+let crmDl = { from: '', to: '', df: 'Created_Time', useFilters: false };
+
+async function crmLeadDlOpen() {
+  const t = CRM_T.leads;
+  if (!t.loaded) { toast('Loading leads from Zoho first…'); await crmEnsure('leads'); if (!t.loaded) return; }
+  if (!crmDl.from && !crmDl.to) {
+    if (t.from || t.to) { crmDl.from = t.from; crmDl.to = t.to; crmDl.df = t.df; }
+    else { const n = new Date(); crmDl.from = crmDateKey(new Date(n.getFullYear(), n.getMonth(), 1).getTime()); crmDl.to = crmDateKey(n.getTime()); }
+  }
+  document.getElementById('crmDlOv')?.remove();
+  const ov = document.createElement('div'); ov.id = 'crmDlOv';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px';
+  ov.onclick = e => { if (e.target === ov) ov.remove(); };
+  ov.innerHTML = `<div style="background:var(--surface);border-radius:14px;width:100%;max-width:520px;box-shadow:0 10px 40px rgba(0,0,0,.25)">
+    <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
+      <div><div style="font-size:16px;font-weight:800">Download leads (Excel)</div><div style="font-size:12px;color:var(--muted);margin-top:2px">Every field from Zoho CRM, for the dates you choose</div></div>
+      <button onclick="document.getElementById('crmDlOv').remove()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--muted)">✕</button></div>
+    <div style="padding:16px 20px">
+      <label class="field-label">Dates are</label>
+      <select id="crmDlDf" class="field-select" onchange="crmDl.df=this.value;crmDlCount()" style="margin-bottom:12px">${CRM_DL_DATEF.map(([v, l]) => `<option value="${v}"${v === crmDl.df ? ' selected' : ''}>${l}</option>`).join('')}</select>
+      <div style="display:flex;gap:10px">
+        <label style="flex:1;font-size:12px;color:var(--muted)">From<input id="crmDlFrom" type="date" class="field-input" value="${crmDl.from}" onchange="crmDl.from=this.value;crmDlCount()" style="margin-top:3px"></label>
+        <label style="flex:1;font-size:12px;color:var(--muted)">To<input id="crmDlTo" type="date" class="field-input" value="${crmDl.to}" onchange="crmDl.to=this.value;crmDlCount()" style="margin-top:3px"></label>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+        ${[['today', 'Today'], ['7', 'Last 7 days'], ['month', 'This month'], ['last', 'Last month'], ['quarter', 'This quarter'], ['fy', 'This FY'], ['lastfy', 'Last FY'], ['all', 'All dates']].map(([v, l]) => `<button class="btn btn-secondary btn-xs" onclick="crmDlPreset('${v}')">${l}</button>`).join('')}
+      </div>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-top:14px;cursor:pointer"><input id="crmDlUseF" type="checkbox" ${crmDl.useFilters ? 'checked' : ''} onchange="crmDl.useFilters=this.checked;crmDlCount()" style="margin-top:3px">
+        <span>Only leads matching the table's other filters too (search, SP Source and column filters)</span></label>
+      <div id="crmDlInfo" style="margin-top:14px;padding:10px 12px;border-radius:8px;background:var(--surface2);font-size:13px"></div>
+    </div>
+    <div style="padding:12px 20px;border-top:1px solid var(--border);display:flex;gap:8px;justify-content:flex-end">
+      <button class="btn btn-secondary btn-sm" onclick="document.getElementById('crmDlOv').remove()">Cancel</button>
+      <button id="crmDlGo" class="btn btn-primary btn-sm" onclick="crmLeadDlGo(this)">Download Excel</button></div></div>`;
+  document.body.appendChild(ov);
+  crmDlCount();
+}
+function crmDlPreset(p) {
+  const n = new Date(), iso = d => crmDateKey(d.getTime()), fyStart = n.getMonth() >= 3 ? n.getFullYear() : n.getFullYear() - 1;
+  let a = null, b = null;
+  if (p === 'today') { a = b = n; }
+  else if (p === '7') { a = new Date(n.getTime() - 6 * 864e5); b = n; }
+  else if (p === 'month') { a = new Date(n.getFullYear(), n.getMonth(), 1); b = n; }
+  else if (p === 'last') { a = new Date(n.getFullYear(), n.getMonth() - 1, 1); b = new Date(n.getFullYear(), n.getMonth(), 0); }
+  else if (p === 'quarter') { const q = Math.floor(((n.getMonth() + 9) % 12) / 3), m0 = (3 + q * 3) % 12, y0 = m0 >= 3 ? fyStart : fyStart + 1; a = new Date(y0, m0, 1); b = n; }   // FY quarters: Apr-Jun, Jul-Sep, Oct-Dec, Jan-Mar
+  else if (p === 'fy') { a = new Date(fyStart, 3, 1); b = n; }
+  else if (p === 'lastfy') { a = new Date(fyStart - 1, 3, 1); b = new Date(fyStart, 2, 31); }
+  crmDl.from = a ? iso(a) : ''; crmDl.to = b ? iso(b) : '';
+  $('crmDlFrom').value = crmDl.from; $('crmDlTo').value = crmDl.to; crmDlCount();
+}
+function crmDlRows() {
+  const t = CRM_T.leads, base = crmDl.useFilters ? crmRowsFiltered('leads') : t.rows;
+  // the table's own date filter is replaced by the dates chosen here
+  const rows = crmDl.useFilters && (t.from || t.to) ? (() => { const sv = [t.from, t.to]; t.from = t.to = ''; const r = crmRowsFiltered('leads'); [t.from, t.to] = sv; return r; })() : base;
+  return rows.filter(r => { const d = crmDateKey(r[crmDl.df]); if (!crmDl.from && !crmDl.to) return true; if (!d) return false; return (!crmDl.from || d >= crmDl.from) && (!crmDl.to || d <= crmDl.to); });
+}
+function crmDlCount() {
+  const el = $('crmDlInfo'); if (!el) return;
+  const bad = crmDl.from && crmDl.to && crmDl.from > crmDl.to, n = bad ? 0 : crmDlRows().length, t = CRM_T.leads;
+  el.innerHTML = bad ? '<span style="color:#c0392b">The From date is after the To date.</span>'
+    : `<b>${n.toLocaleString('en-IN')}</b> lead${n === 1 ? '' : 's'} ${crmDl.from || crmDl.to ? 'in this range' : 'in total'}, with every field Zoho returns as columns, plus a Summary sheet.${t.partial ? `<div style="color:#B45309;margin-top:6px">Only part of the lead list could be loaded from Zoho (${esc(t.partial)}), so the file may be missing older leads.</div>` : ''}`;
+  $('crmDlGo').disabled = bad || !n;
+}
+function crmDlLabelOf(meta) {
+  const m = {}; meta.forEach(f => { if (f.a) m[f.a] = String(f.l || '').trim(); });
+  return k => m[k] || (k === 'id' ? 'Zoho Record ID' : k === 'Full_Name' ? 'Full Name' : k.replace(/__s$/, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim());
+}
+function crmDlVal(v) {
+  if (v == null || v === '') return '';
+  if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+  if (typeof v === 'number') return v;
+  if (Array.isArray(v)) return v.map(x => x && typeof x === 'object' ? (x.name || x.display_value || x.value || '') : String(x)).filter(Boolean).join('; ');
+  if (typeof v === 'object') return v.name || v.display_value || v.value || v.full_name || '';
+  const s = String(v);
+  if (/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(s)) { const d = new Date(s); if (!isNaN(d)) return d; }
+  if (/^\d{4}-\d\d-\d\d$/.test(s)) { const [y, m, dd] = s.split('-').map(Number); return new Date(y, m - 1, dd); }
+  return s.length > 32000 ? s.slice(0, 32000) + '…' : s;
+}
+async function crmLeadDlGo(btn) {
+  const rows = crmDlRows(); if (!rows.length) return;
+  btn.disabled = true; btn.textContent = 'Preparing…';
+  try {
+    const meta = await crmLeadMeta(), label = crmDlLabelOf(meta);
+    // every field present in these leads (skip Zoho's internal "$" fields and One View's own helpers)
+    const present = new Set();
+    rows.forEach(r => Object.keys(r).forEach(k => { if (!/^[$_]/.test(k) && k !== '__q') present.add(k); }));
+    const gen = crmGenKey && present.has(crmGenKey) ? crmGenKey : null;
+    const first = CRM_DL_FIRST.map(k => k === '__GEN__' ? gen : k).filter(k => k && present.has(k));
+    const metaOrder = meta.map(f => f.a).filter(k => k && present.has(k) && !first.includes(k));
+    const rest = [...present].filter(k => !first.includes(k) && !metaOrder.includes(k)).sort();
+    const keys = [...first, ...metaOrder, ...rest.filter(k => k !== 'id'), ...(present.has('id') ? ['id'] : [])];   // Zoho Record ID last
+    // user and lookup fields: name in the column, plus an e-mail column when Zoho gives one (Owner, Created By, ...)
+    const withMail = keys.filter(k => rows.some(r => r[k] && typeof r[k] === 'object' && !Array.isArray(r[k]) && r[k].email));
+    const cols = []; keys.forEach(k => { cols.push({ k, h: label(k) }); if (withMail.includes(k)) cols.push({ k, h: label(k) + ' Email', mail: 1 }); });
+    const seen = {}; cols.forEach(c => { const n = (seen[c.h] = (seen[c.h] || 0) + 1); if (n > 1) c.h += ' (' + c.k + ')'; });
+    const sorted = rows.slice().sort((a, b) => String(b[crmDl.df] || '').localeCompare(String(a[crmDl.df] || '')));
+    const aoa = [cols.map(c => c.h), ...sorted.map(r => cols.map(c => c.mail ? (r[c.k] && r[c.k].email) || '' : crmDlVal(r[c.k])))];
+    const ws = XLSX.utils.aoa_to_sheet(aoa, { cellDates: true });
+    // date formats, column widths, filter buttons on the header row
+    const range = XLSX.utils.decode_range(ws['!ref']);
+    for (let C = 0; C <= range.e.c; C++) for (let R = 1; R <= range.e.r; R++) {
+      const cell = ws[XLSX.utils.encode_cell({ r: R, c: C })];
+      if (cell && cell.t === 'd') { const v = cell.v; cell.z = v.getHours() || v.getMinutes() ? 'dd-mmm-yyyy hh:mm' : 'dd-mmm-yyyy'; }
+    }
+    ws['!cols'] = cols.map((c, i) => { let w = c.h.length; for (let R = 1; R < Math.min(aoa.length, 400); R++) { const v = aoa[R][i]; const l = v instanceof Date ? 17 : String(v).length; if (l > w) w = l; } return { wch: Math.min(Math.max(w + 2, 10), 60) }; });
+    ws['!autofilter'] = { ref: ws['!ref'] };
+    // Summary sheet
+    const dfLabel = (CRM_DL_DATEF.find(x => x[0] === crmDl.df) || [, 'Date'])[1];
+    const f = v => v ? new Date(v + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
+    const count = (key, title) => {
+      if (!key || !present.has(key)) return [];
+      const m = {}; rows.forEach(r => { const v = crmDlVal(r[key]); const s = v instanceof Date ? '' : String(v || '').trim() || '(blank)'; m[s] = (m[s] || 0) + 1; });
+      return [[], [title, 'Leads'], ...Object.entries(m).sort((a, b) => b[1] - a[1])];
+    };
+    const sum = [['QNu Labs leads export'], [], ['Dates', `${dfLabel}: ${crmDl.from || crmDl.to ? (f(crmDl.from) || 'start') + ' to ' + (f(crmDl.to) || 'today') : 'all dates'}`],
+      ['Other table filters applied', crmDl.useFilters ? 'Yes' : 'No'], ['Leads', rows.length], ['Columns', cols.length],
+      ['Downloaded', new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) + (typeof SESSION !== 'undefined' && SESSION && SESSION.email ? ' by ' + SESSION.email : '')],
+      ['Source', 'Zoho CRM, as loaded in One View'],
+      ...count('Lead_Source', 'By Lead Source'), ...count('SP_Source', 'By SP Source'), ...count('Lead_Status', 'By Lead Status'),
+      ...count('Customer_Segment', 'By Customer Segment'), ...count('Owner', 'By Lead Owner'), ...count(gen, 'By Lead Generator')];
+    const ws2 = XLSX.utils.aoa_to_sheet(sum); ws2['!cols'] = [{ wch: 34 }, { wch: 46 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Leads'); XLSX.utils.book_append_sheet(wb, ws2, 'Summary');
+    const name = 'QNu_Leads_' + (crmDl.from || crmDl.to ? (crmDl.from || 'start') + '_to_' + (crmDl.to || crmDateKey(Date.now())) : 'all_dates') + '.xlsx';
+    XLSX.writeFile(wb, name, { cellDates: true });
+    toast(`${rows.length.toLocaleString('en-IN')} leads downloaded with ${cols.length} columns`, 'success');
+    document.getElementById('crmDlOv')?.remove();
+  } catch (e) { toast('Could not make the file: ' + e.message, 'error'); btn.disabled = false; btn.textContent = 'Download Excel'; }
 }
 
 // ── Export ────────────────────────────────────────────────────────
