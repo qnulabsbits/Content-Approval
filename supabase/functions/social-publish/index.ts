@@ -29,6 +29,17 @@ async function adminUser(token: string) {
     return role === "admin" || role === "cmo" ? { id: u.id, email: String(u.email || "").toLowerCase() } : null;
   } catch (_) { return null; }
 }
+// Any signed-in One View user (post suggestions are for everyone who writes posts, not only Admin and CMO)
+async function signedInUser(token: string) {
+  if (!token) return null;
+  try {
+    const r = await fetch(`${SUPA_URL}/auth/v1/user`, { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${token}` } });
+    if (!r.ok) return null;
+    const u = await r.json(); if (!u || !u.id) return null;
+    const rows = await (await rest(`user_profiles?id=eq.${encodeURIComponent(u.id)}&select=role&limit=1`)).json();
+    return Array.isArray(rows) && rows[0] ? { id: u.id, email: String(u.email || "").toLowerCase() } : null;
+  } catch (_) { return null; }
+}
 // Meta error text plus its code numbers, so a block or missing access can be told apart
 function metaErr(d: any, status: number) {
   const e = d && d.error; if (!e) return String(status);
@@ -496,6 +507,75 @@ async function aiReplies(o: { channel: string; post: string; comment: string; us
   throw new Error("AI suggestion failed: " + last);
 }
 
+// ── Post suggestions: 3 versions of our own post for one channel, written by Gemini; a person picks one and publishes ──
+const POST_GUIDE_DEFAULT = "QNu Labs is an Indian deep-tech company building quantum-safe security: quantum key distribution (QKD), quantum random number generators (QRNG) and post-quantum cryptography (PQC). Audience: CISOs, CIOs and security leaders in banking, government, defence, telecom and critical infrastructure, plus partners, investors and engineers. Voice: confident, expert and clear; specific rather than hyped; no buzzword stacking, no clickbait, no exclamation-mark selling.";
+const SUG_CH: Record<string, { name: string; rules: string; versions: string[]; max: number }> = {
+  linkedin: { name: "LinkedIn (company page)", max: 3000,
+    rules: "LinkedIn shows about the first 210 characters before 'see more', so the first one or two lines must make a busy security leader want to read on. Use short paragraphs with blank lines between them. Put the link on its own line near the end. Put 3 to 5 hashtags on the last line.",
+    versions: ["Sharper: the same content with a stronger opening line and tighter wording", "Insight-led: opens with the problem or the 'why it matters' for the reader, then the news", "Concise: about 500 to 700 characters, only the essentials"] },
+  x: { name: "X (the account has X Premium, so long posts are allowed)", max: 25000,
+    rules: "X shows roughly the first 280 characters before 'Show more', so the opening must work on its own. X counts every link as 23 characters. Use at most 2 hashtags. No threads: each version is one post.",
+    versions: ["Short: one post of at most 280 characters (counting the link as 23), with the link", "Medium: about 400 to 700 characters with a strong first line and line breaks", "Full: the whole message adapted for X, with line breaks, still opening strongly"] },
+  ig_post: { name: "Instagram (feed post caption)", max: 2200,
+    rules: "Instagram shows about the first 125 characters before 'more', so start with the hook. Links in captions are not clickable: never put a URL in the caption; if there is a link, say 'Link in bio.' instead. Use short lines and blank lines. Put 5 to 10 relevant hashtags at the very end, starting with the ones supplied. Stay under 2,200 characters.",
+    versions: ["Hook-first: a strong first line, then the story in short lines", "Explainer: a short plain-language explanation of why this matters, for a wider audience", "Short: 2 to 4 lines plus a call to action"] },
+};
+async function aiPostVersions(o: { channel: string; text: string; link: string; hashtags: string; guide: string }) {
+  const key = Deno.env.get("GEMINI_API_KEY"); if (!key) return null;
+  const C = SUG_CH[o.channel];
+  const prompt = [
+    `You are the social media editor at QNu Labs. Rewrite the company's post below for ${C.name}.`,
+    `About the company and its voice: ${o.guide}`,
+    "Write exactly 3 different versions:",
+    ...C.versions.map((v, i) => `${i + 1}. ${v}.`),
+    `Channel rules: ${C.rules}`,
+    "Strict rules for every version:",
+    "- Keep every fact exactly as in the original: names, numbers, percentages, dates, product names, places, partners and quotes. Do not add any fact, figure, customer, partner, date, price, award or claim that is not in the original.",
+    "- If the original has a link, keep it exactly as written (except on Instagram, where it becomes 'Link in bio.').",
+    "- Write in the same language as the original. Indian English spelling. No emojis unless the original uses them. No @mentions unless they are in the original.",
+    `- Each version must be under ${C.max} characters.`,
+    "- Make each version a finished post that can be published as it is: no placeholders, no notes, no quotation marks around the post.",
+    "For each version return: name (2 to 3 words), note (under 12 words, what is different about it), text (the full post).",
+    `HASHTAGS SUPPLIED: ${o.hashtags || "(none)"}`,
+    `LINK: ${o.link || "(none)"}`,
+    `ORIGINAL POST:\n${o.text.slice(0, 6000)}`,
+  ].join("\n");
+  const models = [Deno.env.get("GEMINI_MODEL") || "gemini-flash-latest", "gemini-2.5-flash", "gemini-flash-lite-latest"];
+  let last = "";
+  for (const m of models) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+      method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.8, responseMimeType: "application/json",
+          responseSchema: { type: "ARRAY", items: { type: "OBJECT", properties: { name: { type: "STRING" }, note: { type: "STRING" }, text: { type: "STRING" } }, required: ["name", "note", "text"] } } } }),
+    });
+    const d: any = await r.json().catch(() => ({}));
+    if (!r.ok) { last = (d.error && d.error.message) || String(r.status); if ([404, 400, 429, 500, 503].includes(r.status)) continue; break; }
+    try {
+      const txt = d.candidates[0].content.parts.map((p: any) => p.text || "").join("");
+      const arr = JSON.parse(txt);
+      if (Array.isArray(arr) && arr.length) return { versions: checkVersions(arr, o), model: m };
+    } catch (_) { last = "unreadable answer"; }
+  }
+  throw new Error(/quota|rate|exhausted|429/i.test(last) ? "The free Gemini limit is used up for now. Try again in a minute (or tomorrow if the daily limit is reached)." : "AI suggestion failed: " + last);
+}
+// Guard rails on what came back: right length, link kept, and any number that is not in the original is pointed out
+function checkVersions(arr: any[], o: { channel: string; text: string; link: string }) {
+  const C = SUG_CH[o.channel], src = o.text + " " + o.link;
+  const nums = (t: string) => (t.replace(/https?:\/\/\S+/g, " ").replace(/#\w+/g, " ").match(/\d[\d,.]*%?/g) || []).map((n) => n.replace(/[.,]+$/, "").replace(/,/g, ""));
+  const have = new Set(nums(src));
+  const xLen = (t: string) => t.replace(/https?:\/\/\S+/g, "x".repeat(23)).length;
+  return arr.slice(0, 3).map((v: any) => {
+    let text = String(v.text || "").trim().replace(/^["“]|["”]$/g, "");
+    if (o.channel === "ig_post") text = text.replace(/https?:\/\/\S+/g, "").replace(/[ \t]+\n/g, "\n").trim();
+    else if (o.link && !text.includes(o.link)) text = text.replace(/(\n\s*#[^\n]*)?$/, (tags) => `\n\n${o.link}${tags || ""}`);
+    const len = o.channel === "x" ? xLen(text) : text.length;
+    const added = [...new Set(nums(text).filter((n) => !have.has(n)))];
+    return { name: String(v.name || "").slice(0, 40), note: String(v.note || "").slice(0, 120), text, length: len, too_long: len > C.max,
+      check: added.length ? `Check these figures, they are not in your post: ${added.slice(0, 5).join(", ")}` : "" };
+  }).filter((v) => v.text);
+}
+
 // ── Instagram direct messages ──
 // Two ways in, both without a Facebook Page:
 //  1. Business system-user token (Unified login, graph.facebook.com) with instagram_manage_messages: the main Instagram connection.
@@ -700,6 +780,19 @@ Deno.serve(async (req) => {
       await log({ channel: "li_reply", status: "posted", by_email: r.recipient, permalink: r.post_link || "", message: ("Reply from the review email: " + msg).slice(0, 500) });
       return json({ ok: true, result: "replied" });
     } catch (e) { return json({ error: String((e as Error).message || e) }, 500); }
+  }
+  if (!bin && body.action === "suggest_post") {   // anyone who writes posts in One View
+    const who = await signedInUser(bearer);
+    if (!who) return json({ error: "Please sign in to One View again." }, 401);
+    const ch = String(body.channel || ""); if (!SUG_CH[ch]) return json({ error: "Unknown channel" }, 400);
+    const text = String(body.text || "").trim(); if (text.length < 20) return json({ error: "Write the post first (at least a sentence)." }, 400);
+    if (!Deno.env.get("GEMINI_API_KEY")) return json({ ok: false, needs_key: true, error: "AI suggestions are not set up yet: an Admin needs to add a free Gemini key (see Social Media, Connections)." });
+    const g = await (await rest("social_settings?key=eq.post_guidelines&select=value")).json();
+    const guide = (Array.isArray(g) && g[0] && String(g[0].value || "").trim()) || POST_GUIDE_DEFAULT;
+    try {
+      const r = await aiPostVersions({ channel: ch, text, link: String(body.link || "").trim(), hashtags: String(body.hashtags || "").trim(), guide });
+      return json({ ok: true, model: r && r.model, versions: (r && r.versions) || [] });
+    } catch (e) { return json({ error: String((e as Error).message || e).slice(0, 300) }, 502); }
   }
   const user = await adminUser(bearer);
   if (!user) return json({ error: "Only Admin and CMO can do this." }, 401);
@@ -1005,7 +1098,7 @@ Deno.serve(async (req) => {
       catch (e) { return json({ ok: true, source: "template", note: String((e as Error).message || e).slice(0, 200), replies: templateReplies(o.comment, o.user, ch) }); }
       return json({ ok: true, source: "template", replies: templateReplies(o.comment, o.user, ch) });
     }
-    if (body.action === "guide_default") return json({ ok: true, guide: DEFAULT_GUIDE });
+    if (body.action === "guide_default") return json({ ok: true, guide: DEFAULT_GUIDE, post_guide: POST_GUIDE_DEFAULT });
     if (body.action === "ig_disconnect") { await rest("social_accounts?channel=eq.instagram", { method: "DELETE" }); return json({ ok: true }); }
     if (body.action === "ig_publish") {
       const a = await account(); if (!a || !a.token) return json({ error: "Instagram is not connected yet." }, 400);

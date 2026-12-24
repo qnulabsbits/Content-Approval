@@ -107,11 +107,49 @@ function socRenderPreviews() {
     const t = socText(k), n = socLen(k, t), over = max && n > max;
     return `<div class="card card-pad" style="margin-bottom:12px;border-top:3px solid ${col}">
       <div style="display:flex;justify-content:space-between;align-items:center"><div style="font-weight:800;color:${col}">${l}</div>
-        <div id="socCnt_${k}" style="font-size:11px;color:${over ? '#c0392b' : 'var(--muted)'};font-weight:${over ? 700 : 400}">${n.toLocaleString('en-IN')} / ${max.toLocaleString('en-IN')}${socEdited[k] ? ' · changed for ' + l + ' <a href="#" onclick="socReset(\'' + k + '\');return false">' + (k === 'linkedin' ? 'reset' : 'use the LinkedIn text') + '</a>' : k === 'linkedin' ? '' : ' · same as LinkedIn'}</div></div>
+        <div style="display:flex;gap:8px;align-items:center">${k !== 'ig_story' ? `<button class="btn btn-secondary btn-xs" onclick="socSuggest('${k}')" ${socSug[k] && socSug[k].busy ? 'disabled' : ''} title="Get 3 versions of this post written for ${l} by AI (Gemini). Nothing changes until you pick one.">${socSug[k] && socSug[k].busy ? 'Writing…' : 'Suggest'}</button>` : ''}<div id="socCnt_${k}" style="font-size:11px;color:${over ? '#c0392b' : 'var(--muted)'};font-weight:${over ? 700 : 400}">${n.toLocaleString('en-IN')} / ${max.toLocaleString('en-IN')}${socEdited[k] ? ' · changed for ' + l + ' <a href="#" onclick="socReset(\'' + k + '\');return false">' + (k === 'linkedin' ? 'reset' : 'use the LinkedIn text') + '</a>' : k === 'linkedin' ? '' : ' · same as LinkedIn'}</div></div></div>
       <textarea id="socTa_${k}" class="field-input" rows="7" style="margin-top:6px;font-size:13px" oninput="socEdit('${k}',this.value)">${esc(t)}</textarea>
+      ${socSugHtml(k, l, max)}
       ${k === 'ig_post' && over ? '<div style="font-size:12px;color:#c0392b;margin-top:4px">Instagram allows at most 2,200 characters. Shorten the LinkedIn post, or shorten the text in this box for Instagram only.</div>' : ''}
       ${k === 'ig_post' && !p.media_url ? '<div style="font-size:12px;color:#c0392b">Add an image or video for Instagram.</div>' : ''}</div>`;
   }).join('') || '<div class="card card-pad" style="color:var(--muted)">Tick at least one channel.</div>';
+}
+/* ── AI suggestions (Gemini): 3 versions of the post for one channel; nothing changes until one is picked ── */
+let socSug = {};   // channel → { src, busy, items, error, model, needsKey }
+async function socSuggest(k) {
+  const src = socText('linkedin');
+  if (String(socPost.base_text || '').trim().length < 20) return toast('Write the post first', 'error');
+  socSug[k] = { src, busy: true }; socRenderPreviews();
+  try {
+    const r = await socCall({ action: 'suggest_post', channel: k, text: src, link: socPost.link || '', hashtags: socTags(15).join(' ') });
+    socSug[k] = r.ok === false ? { src, error: r.error, needsKey: !!r.needs_key } : { src, items: r.versions || [], model: r.model || '' };
+    if (r.ok !== false && !(r.versions || []).length) socSug[k].error = 'No suggestions came back. Try again.';
+  } catch (e) { socSug[k] = { src, error: e.message }; }
+  socRenderPreviews();
+}
+function socSugHtml(k, label, max) {
+  const S = socSug[k]; if (!S) return '';
+  if (S.busy) return `<div style="font-size:12px;color:var(--muted);margin-top:8px"><span class="spinner"></span> Writing 3 versions for ${label}…</div>`;
+  const close = `<a href="#" onclick="delete socSug['${k}'];socRenderPreviews();return false" style="font-size:11px">close</a>`;
+  if (S.error) return `<div style="font-size:12px;color:#c0392b;margin-top:8px">${esc(S.error)}${S.needsKey && socCanPublish() ? ' Open the Connections tab for the steps.' : ''} ${close}</div>`;
+  const stale = S.src !== socText('linkedin');
+  return `<div style="display:flex;justify-content:space-between;align-items:baseline;margin:10px 0 6px"><div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em">Suggestions for ${label}</div>${close}</div>
+    ${stale ? '<div style="font-size:11.5px;color:#B45309;margin-bottom:6px">These were written for an earlier version of the post. Press Suggest again for new ones.</div>' : ''}
+    <div style="display:grid;grid-template-columns:repeat(${Math.min(3, S.items.length)},1fr);gap:8px">${S.items.map((v, i) => {
+      const on = socText(k) === v.text;
+      return `<div style="border:${on ? '2px solid #FF4801' : '1px solid var(--border)'};background:${on ? 'rgba(255,72,1,.05)' : 'var(--surface2)'};border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;min-width:0">
+        <div style="font-size:12px;font-weight:800">${i + 1}. ${esc(v.name || 'Version ' + (i + 1))}${on ? ' <span style="color:#FF4801">✓ in use</span>' : ''}</div>
+        <div style="font-size:10.5px;color:${v.too_long ? '#c0392b' : 'var(--muted)'};margin:2px 0 4px">${esc(v.note || '')} · ${Number(v.length || 0).toLocaleString('en-IN')} / ${max.toLocaleString('en-IN')}</div>
+        ${v.check ? `<div style="font-size:10.5px;color:#B45309;margin-bottom:4px">${esc(v.check)}</div>` : ''}
+        <div style="font-size:11.5px;line-height:1.4;white-space:pre-wrap;max-height:150px;overflow:auto;margin-bottom:6px">${esc(v.text)}</div>
+        <button class="btn btn-xs ${on ? 'btn-secondary' : 'btn-primary'}" style="margin-top:auto;align-self:flex-start" ${on || v.too_long ? 'disabled' : ''} onclick="socUseSug('${k}',${i})">${on ? 'In use' : v.too_long ? 'Too long' : 'Use this'}</button></div>`;
+    }).join('')}</div>
+    <div style="font-size:10.5px;color:var(--muted);margin-top:5px">Written by AI (Google Gemini${S.model ? ', ' + esc(S.model) : ''}). Read it before publishing: it is told to keep your facts and figures, and figures that are not in your post are pointed out.${k === 'linkedin' ? ' X and Instagram follow the LinkedIn text, so a LinkedIn version you pick is used there too unless you change them.' : ''}</div>`;
+}
+function socUseSug(k, i) {
+  const v = socSug[k] && socSug[k].items[i]; if (!v) return;
+  socEdited[k] = true; socPost.texts[k] = v.text; socRenderPreviews();
+  toast('Using suggestion ' + (i + 1) + ' for ' + SOC_CH.find(c => c[0] === k)[1] + '. You can still edit it.', 'success');
 }
 function socSet(f, v, k) {
   if (f === 'ch') { socPost.channels[k] = v; socRenderPreviews(); return; }
@@ -137,7 +175,7 @@ function socSyncFollowers() {
   });
 }
 function socReset(k) { delete socEdited[k]; delete socPost.texts[k]; socRenderPreviews(); }
-function socNew() { socPost = socBlank(); socEdited = {}; socTab = 'compose'; socRenderCompose(); }
+function socNew() { socPost = socBlank(); socEdited = {}; socSug = {}; socTab = 'compose'; socRenderCompose(); }
 
 async function socUpload(input) {
   let file = input.files[0]; if (!file) return;
@@ -357,7 +395,7 @@ function socOpenPost(id) {
   const p = socList.find(x => x.id === id); if (!p) return;
   if (p.channels && p.channels.youtube && typeof socYtOpenDraft === 'function') return socYtOpenDraft(p);
   socPost = Object.assign(socBlank(), p, { channels: Object.assign({}, p.channels || {}), texts: Object.assign({}, p.texts || {}) });
-  socEdited = {};
+  socEdited = {}; socSug = {};
   if (Array.isArray(socPost.texts.edited)) socPost.texts.edited.forEach(k => { socEdited[k] = true; });
   else if (socPost.texts.linkedin && socPost.texts.linkedin !== socAuto('linkedin')) socEdited.linkedin = true;   // drafts saved before: X and Instagram follow the LinkedIn text again
   socTab = 'compose'; loadSocial();
@@ -406,6 +444,14 @@ function socRenderSetup() {
     <textarea id="socGuide" class="field-input" rows="5" placeholder="Leave empty to use the built-in QNu Labs guidelines">${esc(socSettings.reply_guidelines || '')}</textarea>
     <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-secondary btn-sm" onclick="socSaveSetting('reply_guidelines', $('socGuide').value)">Save guidelines</button>
       <button class="btn btn-secondary btn-sm" onclick="socGuideDefault()">Show built-in guidelines</button></div>
+  </div>
+  <div class="card card-pad" style="max-width:780px;margin-top:16px">
+    <div style="font-weight:800;font-size:15px">Post suggestions</div>
+    <div style="font-size:13px;margin:6px 0">The <b>Suggest</b> button on each channel in Compose writes 3 versions of the post for that channel with AI: <b>${socIg && socIg.ai ? 'ready (Gemini key is set)' : 'not set up yet'}</b>. ${socIg && socIg.ai ? '' : 'It uses Google Gemini, which is free: sign in at aistudio.google.com with a QNu Labs Google account, choose Get API key, then Create API key, and add it in Supabase → Edge Functions → Secrets with the name <b>GEMINI_API_KEY</b>. Please don\'t paste the key in a chat or email.'} On the free tier Google may keep and use the text sent to improve its products, so avoid using Suggest for announcements that must stay confidential until they are published.</div>
+    <label class="field-label">About QNu Labs and our voice, for suggestions (audience, tone, words to use or avoid)</label>
+    <textarea id="socPostGuide" class="field-input" rows="4" placeholder="Leave empty to use the built-in description">${esc(socSettings.post_guidelines || '')}</textarea>
+    <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-secondary btn-sm" onclick="socSaveSetting('post_guidelines', $('socPostGuide').value)">Save</button>
+      <button class="btn btn-secondary btn-sm" onclick="socPostGuideDefault()">Show built-in description</button></div>
   </div>${typeof socYtSetupHtml === 'function' ? socYtSetupHtml() : ''}`;
   if (typeof socYtSetupLoad === 'function') socYtSetupLoad();
 }
@@ -447,6 +493,7 @@ async function socIgDisconnect() {
   try { await socCall({ action: 'ig_disconnect' }); socIg = { connected: false }; socRenderSetup(); } catch (e) { toast(e.message, 'error'); }
 }
 async function socGuideDefault() { try { const r = await socCall({ action: 'guide_default' }); if (!$('socGuide').value.trim()) $('socGuide').value = r.guide; else socAsk('Built-in guidelines', esc(r.guide), 'Close'); } catch (e) { toast(e.message, 'error'); } }
+async function socPostGuideDefault() { try { const r = await socCall({ action: 'guide_default' }); if (!$('socPostGuide').value.trim()) $('socPostGuide').value = r.post_guide || ''; else socAsk('Built-in description', esc(r.post_guide || ''), 'Close'); } catch (e) { toast(e.message, 'error'); } }
 async function socSaveSetting(k, v) {
   try { await sbFetch('social_settings', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify([{ key: k, value: v }]) }); socSettings[k] = v; toast('Saved', 'success'); }
   catch (e) { toast('Could not save: ' + e.message, 'error'); }
