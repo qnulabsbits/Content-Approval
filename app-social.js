@@ -245,7 +245,7 @@ async function socPublish() {
   if (p.channels.x) {
     if (socX && socX.connected && p.media_type !== 'video') {
       try { const r = await socCall({ action: 'x_publish', text: socText('x'), media_url: p.media_url, media_type: p.media_type, post_id: p.id }); out.push(['x', 'posted', r.permalink]); }
-      catch (e) { out.push(['x', 'failed', '', e.message + (socLen('x', socText('x')) > 280 && /long|length|shorter|186|too many/i.test(e.message) ? ' (X allows posts over 280 characters only for X Premium accounts: check that the connected X account still has Premium)' : '')]); }
+      catch (e) { out.push(['x', 'failed', '', e.message + (/long|length|shorter|186|too many/i.test(e.message) ? ' (X refused the length: check that the connected X account still has X Premium)' : '')]); }
     } else out.push(['x', 'manual']);
   }
   const done = out.filter(o => o[1] === 'posted').length, failed = out.filter(o => o[1] === 'failed').length;
