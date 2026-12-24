@@ -1,5 +1,7 @@
 /* ═══════════════════════════════════════════════════
-   SOCIAL MEDIA: write once, adjust per channel, publish from One View
+   SOCIAL MEDIA: write once, publish the same text everywhere from One View
+   X and the Instagram post use the LinkedIn text exactly as written (no shortening or rewriting);
+   it can still be changed per channel by editing that channel's box.
    Instagram (post / story) posts directly through the social-publish function once connected.
    LinkedIn and X open with the text ready (free routes); you press Post there.
    Tables: social_posts, social_post_log, social_settings (social_media.sql)
@@ -7,8 +9,8 @@
 const SOC_FN = SUPA_URL + '/functions/v1/social-publish';
 const SOC_CH = [
   ['linkedin', 'LinkedIn', 3000, '#0A66C2'],
-  ['x', 'X', 280, '#111111'],
-  ['ig_post', 'Instagram post', 2200, '#C13584'],
+  ['x', 'X', 25000, '#111111'],                 // the QNu Labs X account has X Premium: posts up to 25,000 characters
+  ['ig_post', 'Instagram post', 2200, '#C13584'],   // Instagram's own caption limit
   ['ig_story', 'Instagram story', 0, '#E1306C']];
 let socX = null, socLi = null, socPost = null, socEdited = {}, socSettings = {}, socIg = null, socList = [], socTab = 'compose';
 
@@ -57,27 +59,13 @@ function socRender() {
 function socTags(max) {
   return String(socPost.hashtags || '').split(/[\s,]+/).map(t => t.replace(/^#*/, '').replace(/[^\p{L}\p{N}_]/gu, '')).filter(Boolean).slice(0, max).map(t => '#' + t);
 }
-function socCut(text, n) {
-  if (text.length <= n) return text;
-  let t = text.slice(0, n - 1);
-  const s = Math.max(t.lastIndexOf('. '), t.lastIndexOf('! '), t.lastIndexOf('? '));
-  if (s > n * 0.5) return t.slice(0, s + 1);
-  const w = t.lastIndexOf(' '); return (w > n * 0.5 ? t.slice(0, w) : t).replace(/[\s,;:-]+$/, '') + '…';
-}
 function socAuto(ch) {
   const base = String(socPost.base_text || '').trim(), link = String(socPost.link || '').trim();
   if (ch === 'linkedin') return [base, link, socTags(5).join(' ')].filter(Boolean).join('\n\n');
-  if (ch === 'x') {
-    const tags = socTags(3), linkLen = link ? 24 : 0;            // X counts every link as 23 characters
-    let keep = []; tags.forEach(t => { if (keep.join(' ').length + t.length + 1 <= 40) keep.push(t); });
-    const room = 280 - linkLen - (keep.length ? keep.join(' ').length + 2 : 0);
-    const flat = base.replace(/\n{2,}/g, '\n');
-    return [socCut(flat, room), link].filter(Boolean).join(' ') + (keep.length ? '\n\n' + keep.join(' ') : '');
-  }
-  if (ch === 'ig_post') return [base, link ? 'Link in bio.' : '', socTags(15).join(' ')].filter(Boolean).join('\n\n');
+  if (ch === 'x' || ch === 'ig_post') return socText('linkedin');   // the LinkedIn post as it is
   return '';
 }
-function socText(ch) { if (socEdited[ch]) return socPost.texts[ch] || ''; if (ch === 'x' || ch === 'ig_post') { const o = socOptions(ch); if (o.length) return o[0].text; } return socAuto(ch); }
+function socText(ch) { if (socEdited[ch]) return socPost.texts[ch] || ''; return socAuto(ch); }
 function socLen(ch, t) { return ch === 'x' ? t.replace(/https?:\/\/\S+/g, 'x'.repeat(23)).length : t.length; }
 
 function socRenderCompose() {
@@ -91,7 +79,7 @@ function socRenderCompose() {
       <div style="font-weight:800;margin-bottom:10px">${p.id ? 'Editing post #' + p.id : 'New post'}</div>
       <label class="field-label">Title (only for One View)</label><input class="field-input" value="${esc(p.title)}" oninput="socSet('title',this.value)" placeholder="e.g. ET front-page ad">
       <label class="field-label" style="margin-top:10px">LinkedIn post (main text)</label>
-      <textarea class="field-input" rows="9" oninput="socSet('base_text',this.value)" placeholder="Write the LinkedIn post. X and Instagram get 3 options each, made from it.">${esc(p.base_text)}</textarea>
+      <textarea class="field-input" rows="9" oninput="socSet('base_text',this.value)" placeholder="Write the LinkedIn post. X and Instagram post the same text as it is.">${esc(p.base_text)}</textarea>
       <label class="field-label" style="margin-top:10px">Link (optional)</label><input class="field-input" value="${esc(p.link)}" oninput="socSet('link',this.value)" placeholder="https://qnulabs.com/…">
       <label class="field-label" style="margin-top:10px">Hashtags</label><input class="field-input" value="${esc(p.hashtags)}" oninput="socSet('hashtags',this.value)" placeholder="QuantumSecurity PQC QNuLabs">
       <label class="field-label" style="margin-top:10px">Image or video</label>
@@ -119,58 +107,12 @@ function socRenderPreviews() {
     const t = socText(k), n = socLen(k, t), over = max && n > max;
     return `<div class="card card-pad" style="margin-bottom:12px;border-top:3px solid ${col}">
       <div style="display:flex;justify-content:space-between;align-items:center"><div style="font-weight:800;color:${col}">${l}</div>
-        <div style="font-size:11px;color:${over ? '#c0392b' : 'var(--muted)'};font-weight:${over ? 700 : 400}">${n} / ${max}${socEdited[k] ? ' · edited <a href="#" onclick="socReset(\'' + k + '\');return false">reset</a>' : ' · auto'}</div></div>
-      <textarea class="field-input" rows="${k === 'x' ? 4 : 7}" style="margin-top:6px;font-size:13px" oninput="socEdit('${k}',this.value)">${esc(t)}</textarea>
-      ${k === 'x' || k === 'ig_post' ? socOptionsHtml(k) : ''}
+        <div id="socCnt_${k}" style="font-size:11px;color:${over ? '#c0392b' : 'var(--muted)'};font-weight:${over ? 700 : 400}">${n.toLocaleString('en-IN')} / ${max.toLocaleString('en-IN')}${socEdited[k] ? ' · changed for ' + l + ' <a href="#" onclick="socReset(\'' + k + '\');return false">' + (k === 'linkedin' ? 'reset' : 'use the LinkedIn text') + '</a>' : k === 'linkedin' ? '' : ' · same as LinkedIn'}</div></div>
+      <textarea id="socTa_${k}" class="field-input" rows="7" style="margin-top:6px;font-size:13px" oninput="socEdit('${k}',this.value)">${esc(t)}</textarea>
+      ${k === 'ig_post' && over ? '<div style="font-size:12px;color:#c0392b;margin-top:4px">Instagram allows at most 2,200 characters. Shorten the LinkedIn post, or shorten the text in this box for Instagram only.</div>' : ''}
       ${k === 'ig_post' && !p.media_url ? '<div style="font-size:12px;color:#c0392b">Add an image or video for Instagram.</div>' : ''}</div>`;
   }).join('') || '<div class="card card-pad" style="color:var(--muted)">Tick at least one channel.</div>';
 }
-/* ── Three ready-made versions for X and Instagram, all made from the LinkedIn post ── */
-function socSentences(t) {
-  return String(t || '').split(/\n+/).map(x => x.trim()).filter(Boolean)
-    .flatMap(par => /^[-•*▪◦]\s*/.test(par) ? [par] : par.split(/(?<=[.!?])\s+(?=[A-Z0-9"“(])/))
-    .map(x => x.replace(/^[-•*▪◦]\s*/, '').replace(/#\w+/g, '').replace(/https?:\/\/\S+/g, '').replace(/\s{2,}/g, ' ').trim())
-    .filter(x => x.length > 2);
-}
-function socFit(parts, room) {             // as many whole sentences as fit, else a shortened first one
-  let out = '';
-  for (const s of parts) { const n = out ? out + ' ' + s : s; if (n.length <= room) { out = n; continue; } const left = room - out.length - 1; if (out && left > 70) out += ' ' + socCut(s, left); break; }
-  return out || socCut(parts[0] || '', room);
-}
-function socOptions(ch) {
-  const S = socSentences(socPost.base_text), link = String(socPost.link || '').trim();
-  if (!S.length) return [];
-  const stat = S.find(x => /\d/.test(x)) || S[0], rest = S.filter(x => x !== stat);
-  const tagsX = (() => { const k = []; socTags(3).forEach(t => { if (k.join(' ').length + t.length + 1 <= 40) k.push(t); }); return k.join(' '); })();
-  if (ch === 'x') {
-    const room = 280 - (link ? 24 : 0) - (tagsX ? tagsX.length + 2 : 0);
-    const end = t => [t, link].filter(Boolean).join(' ') + (tagsX ? '\n\n' + tagsX : '');
-    const q = socCut(S[0].replace(/[.!]$/, ''), room - 40);
-    return [
-      { name: 'Headline', note: 'Opening lines of the post', text: end(socFit(S, room)) },
-      { name: 'Key number', note: 'Leads with the main fact or figure', text: end(socFit([stat].concat(rest), room)) },
-      { name: 'Question', note: 'Starts a conversation', text: end(socCut(q + '. What does this mean for your organisation?', room)) }];
-  }
-  const tags = socTags(15).join(' '), cta = link ? 'Link in bio.' : 'Follow @qnu_labs for more.';
-  const full = S.join(' ');
-  return [
-    { name: 'Full caption', note: 'The whole post, Instagram style', text: [String(socPost.base_text || '').replace(/https?:\/\/\S+/g, '').replace(/#\w+/g, '').trim(), cta, tags].filter(Boolean).join('\n\n') },
-    { name: 'Short and punchy', note: 'Two lines and a call to action', text: [socFit(S, 280), cta, tags].filter(Boolean).join('\n\n') },
-    { name: 'Key points', note: 'Main points as a list', text: [S[0], S.slice(1, 6).map(x => '• ' + socCut(x, 140)).join('\n'), cta, tags].filter(Boolean).join('\n\n') }];
-}
-function socOptionsHtml(k) {
-  const o = socOptions(k); if (!o.length) return '';
-  const cur = socText(k);
-  return `<div style="font-size:11px;font-weight:700;color:var(--muted);margin:10px 0 6px;text-transform:uppercase;letter-spacing:.04em">Pick a version</div>
-    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${o.map((x, i) => {
-      const on = cur === x.text;
-      return `<div onclick="socPick('${k}',${i})" title="${esc(x.text)}" style="cursor:pointer;border:${on ? '2px solid #FF4801' : '1px solid var(--border)'};background:${on ? 'rgba(255,72,1,.06)' : 'var(--surface2)'};border-radius:10px;padding:8px 10px">
-        <div style="font-size:12px;font-weight:800">${i + 1}. ${x.name}${on ? ' <span style="color:#FF4801">✓</span>' : ''}</div>
-        <div style="font-size:10.5px;color:var(--muted);margin:2px 0 4px">${x.note} · ${socLen(k, x.text)} chars</div>
-        <div style="font-size:11px;line-height:1.35;max-height:58px;overflow:hidden">${esc(x.text.slice(0, 150))}</div></div>`;
-    }).join('')}</div>`;
-}
-function socPick(k, i) { const o = socOptions(k)[i]; if (!o) return; socEdited[k] = true; socPost.texts[k] = o.text; socRenderPreviews(); }
 function socSet(f, v, k) {
   if (f === 'ch') { socPost.channels[k] = v; socRenderPreviews(); return; }
   if (f === 'media') { socPost.media_url = v; socPost.media_type = ''; socRenderCompose(); return; }
@@ -179,7 +121,21 @@ function socSet(f, v, k) {
 // Keep the cursor in the field being typed in: only redraw previews that were not edited by hand
 let socTimer = null;
 function socRenderPreviewsSoft() { clearTimeout(socTimer); socTimer = setTimeout(socRenderPreviews, 250); }
-function socEdit(k, v) { socEdited[k] = true; socPost.texts[k] = v; }
+function socEdit(k, v) {
+  socEdited[k] = true; socPost.texts[k] = v;
+  if (k === 'linkedin') socSyncFollowers();
+}
+// Refresh the X and Instagram boxes that follow the LinkedIn text, without redrawing the box being typed in
+function socSyncFollowers() {
+  ['x', 'ig_post'].forEach(k => {
+    if (socEdited[k]) return;
+    const box = $('socTa_' + k), cnt = $('socCnt_' + k);
+    if (!box) return;
+    box.value = socText(k);
+    const max = SOC_CH.find(c => c[0] === k)[2], n = socLen(k, box.value), over = n > max;
+    if (cnt) { cnt.textContent = `${n.toLocaleString('en-IN')} / ${max.toLocaleString('en-IN')} · same as LinkedIn`; cnt.style.color = over ? '#c0392b' : 'var(--muted)'; cnt.style.fontWeight = over ? 700 : 400; }
+  });
+}
 function socReset(k) { delete socEdited[k]; delete socPost.texts[k]; socRenderPreviews(); }
 function socNew() { socPost = socBlank(); socEdited = {}; socTab = 'compose'; socRenderCompose(); }
 
@@ -205,6 +161,7 @@ async function socUpload(input) {
 
 function socRow() {
   const texts = {}; SOC_CH.forEach(([k]) => { if (k !== 'ig_story') texts[k] = socText(k); });
+  texts.edited = Object.keys(socEdited).filter(k => socEdited[k]);      // channels whose text was changed by hand
   return { title: socPost.title, base_text: socPost.base_text, link: socPost.link, hashtags: socPost.hashtags, media_url: socPost.media_url, media_type: socPost.media_type,
     channels: socPost.channels, texts, status: socPost.status || 'draft', updated_at: new Date().toISOString() };
 }
@@ -250,7 +207,7 @@ async function socPublish() {
   if (p.channels.x) {
     if (socX && socX.connected && p.media_type !== 'video') {
       try { const r = await socCall({ action: 'x_publish', text: socText('x'), media_url: p.media_url, media_type: p.media_type, post_id: p.id }); out.push(['x', 'posted', r.permalink]); }
-      catch (e) { out.push(['x', 'failed', '', e.message]); }
+      catch (e) { out.push(['x', 'failed', '', e.message + (socLen('x', socText('x')) > 280 && /long|length|shorter|186|too many/i.test(e.message) ? ' (X allows posts over 280 characters only for X Premium accounts: check that the connected X account still has Premium)' : '')]); }
     } else out.push(['x', 'manual']);
   }
   const done = out.filter(o => o[1] === 'posted').length, failed = out.filter(o => o[1] === 'failed').length;
@@ -346,7 +303,14 @@ async function socCopyImage() {
 }
 async function socOpenX(b) {
   socDoneBtn(b);
-  const w = window.open('https://x.com/intent/post?text=' + encodeURIComponent(socText('x')), '_blank', 'noopener');
+  const t = socText('x');
+  if (t.length > 1500) {                 // too long to pass in a link: copy it and open the X post box instead
+    const ok = await socCopy(t);
+    window.open('https://x.com/compose/post', '_blank', 'noopener');
+    toast(ok ? 'X text copied: paste it into the post box' + (socPost.media_url ? ', then add the image or video with the media button' : '') : 'Could not copy automatically: copy the X text from the preview', ok ? 'success' : 'error');
+    socLog('x', 'opened'); return;
+  }
+  const w = window.open('https://x.com/intent/post?text=' + encodeURIComponent(t), '_blank', 'noopener');
   const img = await socCopyImage();
   if (socPost.media_url) toast(img ? 'Image copied: click in the X post box and press Ctrl+V to add it' : (socPost.media_type === 'video' ? 'Add the video on X: use the media button there' : 'Could not copy the image: add it on X with the media button'), img ? 'success' : 'error');
   socLog('x', 'opened');
@@ -393,7 +357,9 @@ function socOpenPost(id) {
   const p = socList.find(x => x.id === id); if (!p) return;
   if (p.channels && p.channels.youtube && typeof socYtOpenDraft === 'function') return socYtOpenDraft(p);
   socPost = Object.assign(socBlank(), p, { channels: Object.assign({}, p.channels || {}), texts: Object.assign({}, p.texts || {}) });
-  socEdited = {}; Object.keys(socPost.texts).forEach(k => { if (socPost.texts[k] !== socAuto(k)) socEdited[k] = true; });
+  socEdited = {};
+  if (Array.isArray(socPost.texts.edited)) socPost.texts.edited.forEach(k => { socEdited[k] = true; });
+  else if (socPost.texts.linkedin && socPost.texts.linkedin !== socAuto('linkedin')) socEdited.linkedin = true;   // drafts saved before: X and Instagram follow the LinkedIn text again
   socTab = 'compose'; loadSocial();
 }
 
