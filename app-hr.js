@@ -10,8 +10,42 @@ let hrPosts = [], hrFilter = 'all', hrActive = null, hrPublishMode = 'draft';
 let hrApplications = [], hrActiveJobId = null;
 let hrEmailSettings = {};
 
-// Department options matching Webflow
-const HR_DEPARTMENTS = ['Engineering','Product','Marketing','Sales','Operations','HR','Finance','Legal','Design','Other'];
+// Department names exactly as the careers page on qnulabs.com shows them (Webflow field "Department", slug department-2).
+// "Others" lets HR type any other name; that name is saved and sent to the website as it is.
+const HR_DEPARTMENTS = ['Product & Engineering','Technology & Innovation','Sales & Marketing','Marketing','Corporate','Production'];
+const HR_DEPT_OTHERS = 'Others';
+const HR_DEPT_OLD = ['Engineering','Product','Sales','Operations','HR','Finance','Legal','Design'];   // One View's earlier list
+const hrDeptKey = v => String(v || '').toLowerCase().replace(/\band\b/g, '&').replace(/[^a-z0-9&]+/g, '');
+// A website name written another way ("product and engineering") becomes the website's spelling; anything else is kept as typed
+function hrDeptCanon(v) {
+  v = String(v || '').replace(/\s+/g, ' ').trim();
+  if (!v || /^others?$/i.test(v)) return '';
+  return HR_DEPARTMENTS.find(d => hrDeptKey(d) === hrDeptKey(v)) || v;
+}
+// Fill the Department dropdown and the "Others" box for a job (or a new one)
+function hrDeptFill(value) {
+  const sel = $('hrfs_department'), box = $('hrfs_department_other'), wrap = $('hrfs_dept_other_wrap');
+  if (!sel) return;
+  sel.innerHTML = '<option value="">Select...</option>' + HR_DEPARTMENTS.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('') + `<option value="${HR_DEPT_OTHERS}">${HR_DEPT_OTHERS}</option>`;
+  const v = hrDeptCanon(value), std = HR_DEPARTMENTS.includes(v);
+  sel.value = !v ? '' : std ? v : HR_DEPT_OTHERS;
+  if (box) box.value = v && !std ? v : '';
+  if (wrap) wrap.style.display = v && !std ? 'block' : 'none';
+}
+function hrDeptToggle() {
+  const sel = $('hrfs_department'), wrap = $('hrfs_dept_other_wrap'), box = $('hrfs_department_other');
+  const on = sel && sel.value === HR_DEPT_OTHERS;
+  if (wrap) wrap.style.display = on ? 'block' : 'none';
+  if (on && box) box.focus();
+}
+// The department to save: a website name, or the name typed under "Others". null when "Others" is picked but nothing is typed.
+function hrDeptRead() {
+  const sel = ($('hrfs_department')?.value || '').trim(), typed = ($('hrfs_department_other')?.value || '').replace(/\s+/g, ' ').trim();
+  if (sel !== HR_DEPT_OTHERS) return { department: sel, department_other: '' };
+  if (!typed || /^others?$/i.test(typed)) return null;
+  const v = hrDeptCanon(typed);
+  return { department: v, department_other: HR_DEPARTMENTS.includes(v) ? '' : v };
+}
 const HR_WORK_MODES  = ['Onsite','Remote','Hybrid'];
 const HR_EMP_TYPES   = ['Full-time','Part-time','Contract','Internship'];
 // Webflow stores Work Mode and Employment Type as option IDs: show and save their names instead
@@ -40,7 +74,7 @@ function hrDownloadTemplate() {
   const headers = [
     'Name (Job Title)*',
     'Job ID',
-    'Department',
+    'Department (Product & Engineering / Technology & Innovation / Sales & Marketing / Marketing / Corporate / Production, or another name)',
     'Location',
     'Work Mode (Onsite/Remote/Hybrid)',
     'Employment Type (Full-time/Part-time/Contract/Internship)',
@@ -61,7 +95,7 @@ function hrDownloadTemplate() {
   const sampleRow = [
     'Software Engineer, Backend',
     'QNU-0002',
-    'Engineering',
+    'Product & Engineering',
     'Bengaluru',
     'Onsite',
     'Full-time',
@@ -123,7 +157,7 @@ function hrParseBulkRow(row) {
   return {
     title:              get(['Name (Job Title)*','Name','Job Title','Title','name']),
     job_id:             get(['Job ID','job_id','JobID']),
-    department:         get(['Department','department']),
+    department:         hrDeptCanon(get(['Department (Product & Engineering / Technology & Innovation / Sales & Marketing / Marketing / Corporate / Production, or another name)','Department','department'])),
     location:           get(['Location','location']),
     work_mode:          get(['Work Mode (Onsite/Remote/Hybrid)','Work Mode','work_mode','WorkMode']),
     employment_type:    get(['Employment Type (Full-time/Part-time/Contract/Internship)','Employment Type','employment_type']),
@@ -317,6 +351,7 @@ async function loadHR() {
 // (2) live/draft status is refreshed. Runs on opening the module, every 3 minutes while
 // the HR page is open, when the browser tab is focused again, and from the Sync button.
 let _hrSyncBusy = false, _hrLastSync = null, _hrSyncErr = '', _hrAutoTimer = null;
+let _hrWfDept = {}, _hrDeptDiff = -1;   // Webflow item id → department on the careers page
 
 function hrFromWebflowItem(it) {
   const f = it.fields || {};
@@ -324,7 +359,7 @@ function hrFromWebflowItem(it) {
   const live = !it.isDraft && !!it.lastPublished;
   return {
     title: t(f.name) || it.name || 'Untitled job', slug: t(f.slug) || it.slug || slugify(t(f.name)),
-    job_id: t(f['job-id']), department: t(f['department-2']) || t(f.department), location: t(f.location), work_mode: t(f['work-mode']),
+    job_id: t(f['job-id']), department: hrDeptCanon(t(f['department-2']) || t(f.department)), location: t(f.location), work_mode: t(f['work-mode']),
     employment_type: t(f['employment-type']), experience: t(f.experience), short_description: t(f['short-description']),
     about_the_role: t(f['about-the-role']), responsibilities: t(f.responsibilities), qualifications: t(f.qualifications),
     benefits_and_culture: t(f['benefits-and-culture']), reports_to: t(f['reports-to']), team_size: t(f['team-size']),
@@ -394,7 +429,12 @@ async function hrSyncFromWebflow(manual) {
       const want = { posted_to_webflow:true, webflow_item_id:it.id, webflow_status: live?'live':'draft' };
       const fresh = hrFromWebflowItem(it);
       // fill fields that are empty here (or still hold a Webflow option code) from Webflow; never overwrite what HR typed
-      if (!p.department && fresh.department) want.department = fresh.department;
+      // Department: One View takes the website's value when it has none, or still has one of One View's old built-in names
+      // (Engineering, Product, Sales, ...). A website name or a name typed under Others in One View is never overwritten.
+      const curDept = hrDeptCanon(p.department);
+      let dept = curDept;
+      if (fresh.department && fresh.department !== curDept && (!curDept || HR_DEPT_OLD.includes(curDept))) dept = fresh.department;
+      if (dept !== (p.department || '')) { want.department = dept; want.department_other = HR_DEPARTMENTS.includes(dept) ? '' : dept; }
       if ((!p.work_mode || hrIsOptId(p.work_mode)) && fresh.work_mode) want.work_mode = fresh.work_mode;
       if ((!p.employment_type || hrIsOptId(p.employment_type)) && fresh.employment_type) want.employment_type = fresh.employment_type;
       if (Object.keys(want).some(k => p[k] !== want[k])) {
@@ -410,6 +450,9 @@ async function hrSyncFromWebflow(manual) {
         failed++; console.warn('HR import from Webflow failed for', it.name, e.message); }
     }
     if (added || removedDup) hrPosts = await sbFetch('hr_posts?order=created_at.desc&select=*') || hrPosts;
+    _hrWfDept = {}; d.items.forEach(it => { _hrWfDept[it.id] = hrFromWebflowItem(it).department || ''; });
+    const deptDiff = hrPosts.filter(p => p.webflow_item_id && _hrWfDept[p.webflow_item_id] && _hrWfDept[p.webflow_item_id] !== (p.department || '')).length;
+    if (deptDiff !== _hrDeptDiff) { _hrDeptDiff = deptDiff; renderHRTable(); }
     _hrLastSync = new Date(); _hrSyncErr = failed ? `${failed} job(s) could not be imported` : '';
     const parts = [added && `${added} new`, changed && `${changed} updated`, unlinked && `${unlinked} removed in Webflow`, removedDup && `${removedDup} duplicate${removedDup === 1 ? '' : 's'} removed`].filter(Boolean);
     hrSyncUI(`Webflow sync ${_hrLastSync.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})}${parts.length ? ' · ' + parts.join(', ') : ' · up to date'}${_hrSyncErr ? ' · ' + _hrSyncErr : ''}`, !!_hrSyncErr);
@@ -536,7 +579,7 @@ function renderHRTable() {
       ${multiOn?`<td><input type="checkbox" class="hr-row-chk" data-id="${p.id}" onchange="hrUpdateBulkBar()" onclick="event.stopPropagation()"/></td>`:''}
       <td class="td-num">${i+1}</td>
       <td style="font-weight:700">${esc(p.title||'-')}</td>
-      <td style="font-size:12px">${esc(p.department||'-')}</td>
+      <td style="font-size:12px">${esc(p.department||'-')}${(() => { const w = p.webflow_item_id && _hrWfDept[p.webflow_item_id]; return w && w !== (p.department || '') ? `<div style="font-size:10.5px;color:#B45309;margin-top:2px" title="The careers page shows a different department. Post the job to Webflow again to update the website, or choose ${esc(w)} here.">Website: ${esc(w)}</div>` : ''; })()}</td>
       <td style="font-size:12px">${esc(p.location||'-')}</td>
       <td style="font-size:12px">${esc(hrOpt(p.work_mode)||'-')}</td>
       <td style="font-size:12px">${esc(hrOpt(p.employment_type)||'-')}</td>
@@ -635,17 +678,9 @@ async function openHRModal(id, e) {
 
   set('hrfs_title',       post.title);
   set('hrfs_job_id',      post.job_id);
-  const stdDepts = ['Engineering','Product','Marketing','Sales','Operations','HR','Finance','Legal','Design','Other',''];
-  if (post.department && !stdDepts.includes(post.department)) {
-    set('hrfs_department', 'Other');
-    set('hrfs_department_other', post.department);
-    const wrap = document.getElementById('hrfs_dept_other_wrap');
-    if (wrap) wrap.style.display = 'block';
-  } else {
-    set('hrfs_department', post.department||'');
-    const wrap = document.getElementById('hrfs_dept_other_wrap');
-    if (wrap) wrap.style.display = 'none';
-  }
+  hrDeptFill(post.department);
+  const siteDept = post.webflow_item_id && _hrWfDept[post.webflow_item_id], hint = $('hrfs_dept_site');
+  if (hint) { hint.textContent = siteDept && siteDept !== (post.department || '') ? 'The careers page shows ' + siteDept + '. Posting this job again updates the website.' : ''; hint.style.display = hint.textContent ? 'block' : 'none'; }
   set('hrfs_location',    post.location);
   set('hrfs_work_mode',   hrOpt(post.work_mode));
   set('hrfs_emp_type',    hrOpt(post.employment_type));
@@ -705,11 +740,13 @@ async function hrSaveEditsInner(quiet) {
   const title = get('hrfs_title');
   if (!title) { toast('Job title is required.','error'); return false; }
 
+  const dept = hrDeptRead();
+  if (!dept) { toast('You chose Others under Department: type the department name.','error'); $('hrfs_department_other')?.focus(); return false; }
   const data = {
     title,
     job_id:          get('hrfs_job_id'),
-    department:      get('hrfs_department')==='Other' ? (get('hrfs_department_other')||'Other') : get('hrfs_department'),
-    department_other: get('hrfs_department_other'),
+    department:      dept.department,
+    department_other: dept.department_other,
     location:        get('hrfs_location'),
     work_mode:       get('hrfs_work_mode')||'Onsite',
     employment_type: get('hrfs_emp_type')||'Full-time',
@@ -785,8 +822,8 @@ async function hrPostInner() {
       fields: {
         'name':                hrActive.title,
         'job-id':              hrActive.job_id||'',
-        // department field — only send if non-empty to avoid schema errors
-        ...(hrActive.department && hrActive.department !== '' ? { 'department': hrActive.department==='Other' ? (hrActive.department_other||'Other') : hrActive.department } : {}),
+        // Department: the website's field is "department-2" (plain text). "department" is still sent too, as before.
+        ...(hrDeptCanon(hrActive.department) ? { 'department-2': hrDeptCanon(hrActive.department), 'department': hrDeptCanon(hrActive.department) } : {}),
         'location':            hrActive.location||'',
         'work-mode':           hrActive.work_mode||'',
         'employment-type':     hrActive.employment_type||'',
@@ -890,12 +927,9 @@ function openAddJobPosting() {
   clear('hrfs_closing');
   clearRich('hrfs_major_req');
   // Set defaults
-  clear('hrfs_department','');
+  hrDeptFill(''); if ($('hrfs_dept_site')) $('hrfs_dept_site').style.display = 'none';
   clear('hrfs_work_mode','Onsite');
   clear('hrfs_emp_type','Full-time');
-  // Hide department other box
-  const dw = document.getElementById('hrfs_dept_other_wrap');
-  if (dw) dw.style.display = 'none';
   // Set today's date
   clear('hrfs_posted_date', new Date().toISOString().slice(0,10));
   const chk = $('hrfs_new_badge'); if(chk) chk.checked = true;

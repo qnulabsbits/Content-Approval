@@ -950,22 +950,20 @@
           </div>
           <div class="field-group">
             <div class="field-label">Department</div>
-            <select class="field-select" id="hrfs_department" onchange="const o=document.getElementById('hrfs_dept_other_wrap');if(o)o.style.display=this.value==='Other'?'block':'none'" style="margin-bottom:6px">
+            <select class="field-select" id="hrfs_department" onchange="hrDeptToggle()" style="margin-bottom:6px">
               <option value="">Select...</option>
-              <option value="Engineering">Engineering</option>
-              <option value="Product">Product</option>
+              <option value="Product &amp; Engineering">Product &amp; Engineering</option>
+              <option value="Technology &amp; Innovation">Technology &amp; Innovation</option>
+              <option value="Sales &amp; Marketing">Sales &amp; Marketing</option>
               <option value="Marketing">Marketing</option>
-              <option value="Sales">Sales</option>
-              <option value="Operations">Operations</option>
-              <option value="HR">HR</option>
-              <option value="Finance">Finance</option>
-              <option value="Legal">Legal</option>
-              <option value="Design">Design</option>
-              <option value="Other">Other</option>
+              <option value="Corporate">Corporate</option>
+              <option value="Production">Production</option>
+              <option value="Others">Others</option>
             </select>
             <div id="hrfs_dept_other_wrap" style="display:none">
-              <input type="text" class="field-input" id="hrfs_department_other" placeholder="Type department name..."/>
+              <input type="text" class="field-input" id="hrfs_department_other" maxlength="80" placeholder="Type the department name (shown on the careers page as typed)"/>
             </div>
+            <div id="hrfs_dept_site" style="display:none;font-size:11px;color:#B45309;margin-top:4px"></div>
           </div>
           <div class="field-group">
             <div class="field-label">Location</div>
