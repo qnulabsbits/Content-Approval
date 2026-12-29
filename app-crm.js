@@ -2223,6 +2223,8 @@ function luxParse(raw) {
     // Blank or Government stays blank (-None- in Zoho); other values that are not Zoho options are worked out from Location / Industry / Company
     if (cells.segment && /govern|ministry|\bgovt\b|public sector|\bpsu\b/i.test(cells.segment)) delete cells.segment;
     else if (cells.segment && !luxMatch('segment', cells.segment).ok) { cells.segment = luxAutoSeg(cells); }
+    // "Event" and "Events" mean the same Lead Source: use whichever spelling Zoho has
+    if (cells.source && /^events?$/i.test(cells.source.trim())) { const ev = (m.pick.source || []).find(x => /^events?$/i.test(String(x.l).trim())); if (ev) cells.source = ev.l; }
     Object.keys(LUX_DROPS).forEach(role => {
       const v = cells[role]; if (!v) return;
       const hd = LUX_DROPS[role];
@@ -2245,7 +2247,7 @@ function luxParse(raw) {
     const email = luxFakeEmail(cells.email) ? '' : (cells.email || '').toLowerCase(), ph = _luxIdx.ph(cells.phone), nk = luxNameKey(rec.First_Name === rec.Last_Name ? rec.Last_Name : [rec.First_Name, rec.Last_Name].filter(Boolean).join(' '));
     disp.contact = disp.contact || cells.contact || '';
     if (!rec.Last_Name) { row.status = 'bad'; row.note = 'Last Name is missing'; }
-    else if (badSrc) { row.status = 'bad'; row.note = `Lead Source "${badSrc}" is not allowed: use Website or Events`; }
+    else if (badSrc) { row.status = 'bad'; row.note = `Lead Source "${badSrc}" is not allowed: use ${(m.pick.source || []).map(x => x.l).join(' or ') || 'Website or Event'}`; }
     else if (cells.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cells.email)) { row.status = 'bad'; row.note = 'Email looks invalid'; }
     // Duplicate = the same contact name is already in Zoho, or earlier in this file
     else if (nk && _luxIdx.names.has(nk)) { const x = _luxIdx.names.get(nk); row.status = 'dup'; row.note = 'Contact name already in Zoho: ' + x.name + (x.company ? ' (' + x.company + ')' : ''); }
