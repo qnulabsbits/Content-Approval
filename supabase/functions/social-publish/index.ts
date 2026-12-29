@@ -896,6 +896,19 @@ Deno.serve(async (req) => {
   const user = await adminUser(bearer);
   if (!user) return json({ error: "Only Admin and CMO can do this." }, 401);
   if (bin) return await ytBinary(bin, url, req, user);
+  // A post's picture or document passed through One View, for browsers that block LinkedIn's or Instagram's
+  // picture servers (tracking protection in Edge, Firefox, Brave, or a blocker extension). Only those servers.
+  if (body.action === "media") {
+    const okHost = (h: string) => /(^|\.)(licdn\.com|cdninstagram\.com|fbcdn\.net|ytimg\.com)$/.test(h);
+    let u: URL; try { u = new URL(String(body.url || "")); } catch (_) { return json({ error: "Not a picture address." }, 400); }
+    if (u.protocol !== "https:" || !okHost(u.hostname)) return json({ error: "Only pictures from LinkedIn, Instagram or YouTube." }, 400);
+    const r = await fetch(u.toString());
+    if (!r.ok || !okHost(new URL(r.url).hostname)) return json({ error: `The picture could not be loaded (${r.status}).` }, 502);
+    const ct = r.headers.get("content-type") || "application/octet-stream";
+    if (!/^(image\/|application\/pdf|application\/octet-stream|binary\/octet-stream)/i.test(ct)) return json({ error: "That address is not a picture or document." }, 415);
+    if (Number(r.headers.get("content-length") || 0) > 40e6) return json({ error: "Too large to show." }, 413);
+    return new Response(r.body, { headers: { ...CORS, "Content-Type": ct, "Cache-Control": "private, max-age=3600" } });
+  }
   try {
     if (String(body.action || "").startsWith("yt_")) return await ytAction(body, user);
     if (body.action === "status") {

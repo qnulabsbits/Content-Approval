@@ -577,7 +577,7 @@ async function socRenderComments(reload) {
 // a video's thumbnail, or a document's first page
 function socCmMedia(p, pi) {
   const imgs = (p.images && p.images.length ? p.images : (p.image ? [p.image] : []));
-  const big = (src, extra) => `<div style="position:relative;margin-bottom:8px"><img id="socPi${pi}" src="${esc(src)}" alt="Picture in the post" style="width:100%;max-height:320px;object-fit:contain;border-radius:8px;background:#fff;display:block" onerror="this.parentNode.style.display='none'">${extra || ''}</div>`;
+  const big = (src, extra) => `<div style="position:relative;margin-bottom:8px"><img id="socPi${pi}" src="${esc(src)}" alt="Picture in the post" style="width:100%;max-height:320px;object-fit:contain;border-radius:8px;background:#fff;display:block" onerror="socImgFallback(this,1)">${extra || ''}</div>`;
   if (p.document) {
     return `<div class="soc-doc" data-url="${esc(p.document.url || '')}" style="position:relative;margin-bottom:8px;border-radius:8px;background:#fff;border:1px solid var(--border);min-height:120px;display:flex;align-items:center;justify-content:center;overflow:hidden">
       <div class="soc-doc-msg" style="font-size:12px;color:var(--muted);padding:20px;text-align:center">${p.document.url ? 'Loading the document\u2026' : 'Document'}</div>
@@ -588,7 +588,26 @@ function socCmMedia(p, pi) {
   if (p.video) return big(imgs[0], '<span style="position:absolute;left:8px;bottom:8px;background:rgba(0,0,0,.65);color:#fff;font-size:11px;font-weight:700;border-radius:6px;padding:2px 8px">\u25B6 Video</span>');
   if (imgs.length === 1) return big(imgs[0]);
   return big(imgs[0], `<span style="position:absolute;right:8px;top:8px;background:rgba(0,0,0,.65);color:#fff;font-size:11px;font-weight:700;border-radius:6px;padding:2px 8px">${imgs.length} pictures</span>`) +
-    `<div style="display:flex;gap:6px;overflow-x:auto;margin:-2px 0 8px">${imgs.map((u, k) => `<img src="${esc(u)}" alt="Picture ${k + 1}" title="Show picture ${k + 1}" onclick="document.getElementById('socPi${pi}').src=this.src;[...this.parentNode.children].forEach(x=>x.style.outline='');this.style.outline='2px solid #FF4801'" style="width:58px;height:58px;object-fit:cover;border-radius:6px;cursor:pointer;flex:none;background:#fff;${k === 0 ? 'outline:2px solid #FF4801;' : ''}outline-offset:1px" onerror="this.remove()">`).join('')}</div>`;
+    `<div style="display:flex;gap:6px;overflow-x:auto;margin:-2px 0 8px">${imgs.map((u, k) => `<img src="${esc(u)}" alt="Picture ${k + 1}" title="Show picture ${k + 1}" onclick="const b=document.getElementById('socPi${pi}');delete b.dataset.via;delete b.dataset.orig;b.parentNode.style.display='';b.src=this.src;[...this.parentNode.children].forEach(x=>x.style.outline='');this.style.outline='2px solid #FF4801'" style="width:58px;height:58px;object-fit:cover;border-radius:6px;cursor:pointer;flex:none;background:#fff;${k === 0 ? 'outline:2px solid #FF4801;' : ''}outline-offset:1px" onerror="socImgFallback(this,0)">`).join('')}</div>`;
+}
+// If this browser blocks LinkedIn's or Instagram's picture server (tracking protection, a blocker extension),
+// fetch the picture through One View instead
+async function socMediaViaUs(url) {
+  const token = await getToken();
+  const r = await fetch(SOC_FN, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPA_KEY, Authorization: 'Bearer ' + token }, body: JSON.stringify({ action: 'media', url }) });
+  if (!r.ok) throw new Error('Picture not available (' + r.status + ')');
+  return await r.blob();
+}
+const socViaCache = {};
+async function socImgFallback(img, big) {
+  const orig = img.dataset.orig || img.getAttribute('src');
+  const gone = () => { if (big) img.parentNode.style.display = 'none'; else img.remove(); };
+  if (img.dataset.via || !/^https:/.test(orig)) return gone();
+  img.dataset.via = '1'; img.dataset.orig = orig;
+  try {
+    if (!socViaCache[orig]) socViaCache[orig] = socMediaViaUs(orig).then(b => URL.createObjectURL(b));
+    img.src = await socViaCache[orig];
+  } catch (_) { delete socViaCache[orig]; gone(); }
 }
 let socPdfLib = null;
 function socPdfJs() {
@@ -613,7 +632,10 @@ async function socCmDrawDocs() {
     try {
       let hit = socDocCache[url];
       if (!hit) {
-        const pdf = await lib.getDocument({ url, disableAutoFetch: true }).promise, page = await pdf.getPage(1);
+        let pdf;
+        try { pdf = await lib.getDocument({ url, disableAutoFetch: true }).promise; }
+        catch (_) { pdf = await lib.getDocument({ data: new Uint8Array(await (await socMediaViaUs(url)).arrayBuffer()) }).promise; }
+        const page = await pdf.getPage(1);
         const vp0 = page.getViewport({ scale: 1 }), scale = Math.min(2, 900 / vp0.width), vp = page.getViewport({ scale });
         const cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height;
         await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
