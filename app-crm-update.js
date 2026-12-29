@@ -83,11 +83,20 @@ async function crmUpdOpen(mod, id, name) {
     </div>` + recent;
   setTimeout(() => o.querySelector('#crmUpdText')?.focus(), 50);
 }
+async function crmUpdUndo(btn, logId) {
+  if (!confirm('Undo this update? The note is deleted from Zoho and the fields it changed are put back.')) return;
+  btn.disabled = true; btn.textContent = 'Undoing\u2026';
+  try {
+    const r = await crmUpdCall({ action: 'undo', log_id: logId });
+    btn.outerHTML = `<span style="font-size:12px;font-weight:700;color:var(--muted)">Undone${(r.warnings || []).length ? ': ' + esc(r.warnings.join(' ')) : ''}</span>`;
+    toast('Update undone in Zoho', 'success');
+  } catch (e) { btn.disabled = false; btn.textContent = 'Undo'; toast(e.message, 'error'); }
+}
 function crmUpdResultHtml(r) {
   const lab = { note: 'note', Action_Items: (crmUpdMeta && crmUpdMeta.deal_log) || 'Status & Action Items', Sales_Feedback: (crmUpdMeta && crmUpdMeta.lead_log) || 'Sales Feedback',
     Stage: 'stage', Lead_Status: 'lead status', Last_Contact: 'last contact', Subform_1: 'next step', task: 'next-step task' };
   const saved = (r.done || []).map(k => lab[k] || k);
-  return `<div style="background:#ECFDF5;color:#065F46;border-radius:8px;padding:8px 12px;font-size:12.5px">Saved to Zoho: ${esc(saved.join(', '))}.</div>` +
+  return `<div style="background:#ECFDF5;color:#065F46;border-radius:8px;padding:8px 12px;font-size:12.5px;display:flex;justify-content:space-between;align-items:center;gap:10px"><span>Saved to Zoho: ${esc(saved.join(', '))}.</span>${r.log_id ? `<button class="btn btn-secondary btn-xs" onclick="crmUpdUndo(this,${Number(r.log_id)})">Undo</button>` : ''}</div>` +
     (r.warnings || []).map(w => `<div style="background:#FEF3C7;color:#92400E;border-radius:8px;padding:8px 12px;font-size:12.5px;margin-top:6px">${esc(w)}</div>`).join('');
 }
 async function crmUpdSave(mod, id) {
@@ -99,8 +108,8 @@ async function crmUpdSave(mod, id) {
       to_log: $('crmUpdLog').checked, last_contact: $('crmUpdLast') ? $('crmUpdLast').checked : false });
     msg.innerHTML = crmUpdResultHtml(r);
     $('crmUpdText').value = ''; $('crmUpdNext').value = ''; $('crmUpdBy').value = '';
-    btn.textContent = 'Saved'; toast('Update saved to Zoho', 'success');
-    setTimeout(() => { const o = btn.closest('.crm-upd-overlay'); if (o && !(r.warnings || []).length) o.remove(); }, 1600);
+    toast('Update saved to Zoho', 'success');
+    btn.disabled = false; btn.textContent = 'Save another update';
   } catch (e) {
     msg.innerHTML = `<div style="background:#FEE2E2;color:#B91C1C;border-radius:8px;padding:8px 12px;font-size:12.5px">${esc(e.message)}</div>`;
     btn.disabled = false; btn.textContent = 'Save to Zoho';
@@ -213,7 +222,7 @@ async function crmPasteSave() {
     st.style.color = 'var(--muted)'; st.textContent = 'Saving\u2026'; btn.textContent = `Saving ${ok + bad + 1}\u2026`;
     try {
       const r = await crmUpdCall({ action: 'add_update', module: mod, id, text, next_step: useNext ? b.next : '', to_log: $('crmPasteLog').checked, last_contact: $('crmPasteLast').checked });
-      st.style.color = (r.warnings || []).length ? '#B45309' : '#047857'; st.textContent = (r.warnings || []).length ? 'Saved, with a note' : 'Saved \u2713';
+      st.style.color = (r.warnings || []).length ? '#B45309' : '#047857'; st.innerHTML = ((r.warnings || []).length ? 'Saved, with a note' : 'Saved \u2713') + (r.log_id ? ` <button class="btn btn-secondary btn-xs" style="margin-left:6px" onclick="crmUpdUndo(this,${Number(r.log_id)})">Undo</button>` : '');
       if ((r.warnings || []).length) st.title = r.warnings.join(' ');
       sel.disabled = true; sel.dataset.saved = '1'; $('crmPasteTx' + i).disabled = true; ok++;
     } catch (e) { st.style.color = '#B91C1C'; st.textContent = 'Not saved'; st.title = e.message; bad++;

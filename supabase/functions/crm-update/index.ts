@@ -92,7 +92,39 @@ async function getRecord(mod: string, id: string) {
   const r = j.data && j.data[0]; if (!r) throw new Error("That " + (mod === "Deals" ? "deal" : "lead") + " was not found in Zoho.");
   return r;
 }
-async function logIt(row: any) { try { await rest("crm_update_log", { method: "POST", body: JSON.stringify(row) }); } catch (_) { /* best effort */ } }
+async function logIt(row: any) {
+  try { const r = await rest("crm_update_log", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify(row) }); const j = await r.json(); return Array.isArray(j) && j[0] ? j[0].id : null; }
+  catch (_) { return null; }
+}
+// Take an update back: delete its note and task, and put back the fields it changed, unless someone changed them since
+async function undoUpdate(me: any, logId: number) {
+  const rows = await (await rest(`crm_update_log?id=eq.${logId}&select=*`)).json();
+  const L = Array.isArray(rows) && rows[0]; if (!L) throw Object.assign(new Error("That update was not found."), { status: 404 });
+  if (L.undone_at) throw Object.assign(new Error("That update was already undone."), { status: 409 });
+  if (!me.boss && String(L.by_email || "").toLowerCase() !== me.email) throw Object.assign(new Error("Only the person who added the update, Admin or CMO can undo it."), { status: 403 });
+  if (Date.now() - new Date(L.at).getTime() > 7 * 864e5) throw Object.assign(new Error("Updates can be undone for 7 days. Change it in Zoho instead."), { status: 409 });
+  const U = L.undo || {}, mod = L.module, id = L.record_id, warn: string[] = [], done: string[] = [];
+  if (!MOD[mod]) throw new Error("Unknown record type.");
+  if (U.note_id) { try { await z(`Notes/${U.note_id}`, { method: "DELETE" }); done.push("note"); } catch (e) { try { await z(`${mod}/${id}/Notes/${U.note_id}`, { method: "DELETE" }); done.push("note"); } catch (_) { warn.push("The note could not be deleted; delete it in Zoho."); } } }
+  if (U.task_id) { try { await z(`Tasks/${U.task_id}`, { method: "DELETE" }); done.push("task"); } catch (_) { warn.push("The next-step task could not be deleted; delete it in Zoho."); } }
+  const set = U.set || {}, prev = U.prev || {};
+  if (Object.keys(set).length) {
+    const rec = await getRecord(mod, id), patch: any = {}, logF = MOD[mod].log, stF = MOD[mod].status;
+    if (set[logF] !== undefined) { if (String(rec[logF] || "") === String(set[logF] || "")) patch[logF] = prev.log || null; else warn.push(`${logF === "Action_Items" ? "Status & Action Items" : "Sales Feedback"} was changed after the update, so it was left as it is.`); }
+    if (set[stF] !== undefined) { if (rec[stF] === set[stF]) patch[stF] = prev.status || null; else warn.push(`The ${mod === "Deals" ? "stage" : "lead status"} was changed after the update, so it was left as it is.`); }
+    if (set.Last_Contact !== undefined && rec.Last_Contact === set.Last_Contact) patch.Last_Contact = prev.last_contact || null;
+    if (set.Subform_1 && Array.isArray(rec.Subform_1)) {
+      const keep = rec.Subform_1.filter((r: any) => r && r.id && !(!(prev.subform_ids || []).includes(r.id) && r.Next_Steps === set.Subform_1.next && r.Date === set.Subform_1.date));
+      if (keep.length !== rec.Subform_1.length) patch.Subform_1 = keep.map((r: any) => ({ id: r.id }));
+    }
+    if (Object.keys(patch).length) {
+      try { rowResult(await z(`${mod}/${id}`, { method: "PUT", body: JSON.stringify({ data: [patch] }) })); done.push(...Object.keys(patch)); }
+      catch (e) { warn.push("The fields could not be put back: " + String((e as Error).message).slice(0, 160)); }
+    }
+  }
+  await rest(`crm_update_log?id=eq.${logId}`, { method: "PATCH", body: JSON.stringify({ undone_at: new Date().toISOString(), undone_by: me.email }) });
+  return { ok: true, done, warnings: warn };
+}
 
 // ── Find leads and deals by the customer's email address ──────────
 async function findByEmail(me: any, email: string) {
@@ -130,8 +162,10 @@ async function addUpdate(me: any, b: any) {
   const done: string[] = [], warn: string[] = [];
   // 1. The update as a note on the lead or deal
   const content = text + (next ? `\n\nNext step: ${next}${by ? " (by " + nice(new Date(by + "T00:00:00Z")) + ")" : ""}` : "") + `\n\n— Added through One View by ${me.name}`;
-  rowResult(await z(`${mod}/${id}/Notes`, { method: "POST", body: JSON.stringify({ data: [{ Note_Title: `Update ${nice()} – ${me.name}`.slice(0, 120), Note_Content: content.slice(0, 32000) }] }) }));
+  const noteRes = rowResult(await z(`${mod}/${id}/Notes`, { method: "POST", body: JSON.stringify({ data: [{ Note_Title: `Update ${nice()} – ${me.name}`.slice(0, 120), Note_Content: content.slice(0, 32000) }] }) }));
   done.push("note");
+  const undo: any = { note_id: noteRes.details && noteRes.details.id, prev: { log: rec[MOD[mod].log] ?? null, status: rec[MOD[mod].status] ?? null, last_contact: rec.Last_Contact ?? null,
+    subform_ids: Array.isArray(rec.Subform_1) ? rec.Subform_1.map((r: any) => r && r.id).filter(Boolean) : [] }, set: {} };
   // 2. Fields: the running log field, status or stage, last contact, next step
   const patch: any = {};
   if (b.to_log !== false) {
@@ -150,18 +184,18 @@ async function addUpdate(me: any, b: any) {
     patch.Subform_1 = [...rows, row];
   }
   if (Object.keys(patch).length) {
-    try { rowResult(await z(`${mod}/${id}`, { method: "PUT", body: JSON.stringify({ data: [patch] }) })); done.push(...Object.keys(patch)); }
+    try { rowResult(await z(`${mod}/${id}`, { method: "PUT", body: JSON.stringify({ data: [patch] }) })); done.push(...Object.keys(patch)); Object.assign(undo.set, patch); }
     catch (e) {
       // keep the note; try again without the next-step row in case the form refused it
       if (patch.Subform_1) {
         delete patch.Subform_1;
-        try { if (Object.keys(patch).length) { rowResult(await z(`${mod}/${id}`, { method: "PUT", body: JSON.stringify({ data: [patch] }) })); done.push(...Object.keys(patch)); } warn.push("The next step could not be added to the Next Step Form; it is in the note."); }
+        try { if (Object.keys(patch).length) { rowResult(await z(`${mod}/${id}`, { method: "PUT", body: JSON.stringify({ data: [patch] }) })); done.push(...Object.keys(patch)); Object.assign(undo.set, patch); } warn.push("The next step could not be added to the Next Step Form; it is in the note."); }
         catch (e2) { warn.push("The note was saved, but the fields were not updated: " + String((e2 as Error).message).slice(0, 160)); }
       } else warn.push("The note was saved, but the fields were not updated: " + String((e as Error).message).slice(0, 160));
     }
   }
   if (st && st !== rec[MOD[mod].status]) {
-    try { rowResult(await z(`${mod}/${id}`, { method: "PUT", body: JSON.stringify({ data: [{ [MOD[mod].status]: st }] }) })); done.push(MOD[mod].status); }
+    try { rowResult(await z(`${mod}/${id}`, { method: "PUT", body: JSON.stringify({ data: [{ [MOD[mod].status]: st }] }) })); done.push(MOD[mod].status); undo.set[MOD[mod].status] = st; }
     catch (e) { warn.push(`Zoho did not accept "${st}" as the ${mod === "Deals" ? "stage of this deal" : "lead status"}: ` + String((e as Error).message).replace(/^Zoho: /, "").slice(0, 140)); }
   }
   // 3. A lead's next step becomes a Zoho task for the lead's owner
@@ -170,12 +204,13 @@ async function addUpdate(me: any, b: any) {
       const task: any = { Subject: ("Next step: " + next).slice(0, 255), What_Id: { id }, $se_module: "Leads", Description: text.slice(0, 2000) };
       if (by) task.Due_Date = by;
       if (rec.Owner && rec.Owner.id) task.Owner = { id: rec.Owner.id };
-      rowResult(await z("Tasks", { method: "POST", body: JSON.stringify({ data: [task] }) })); done.push("task");
+      const tr = rowResult(await z("Tasks", { method: "POST", body: JSON.stringify({ data: [task] }) })); done.push("task"); undo.task_id = tr.details && tr.details.id;
     } catch (e) { warn.push("The next step could not be added as a Zoho task; it is in the note."); }
   }
-  await logIt({ by_email: me.email, by_name: me.name, module: mod, record_id: id, record_name: name, text: text.slice(0, 4000), changes: { done, status: done.includes(MOD[mod].status) ? st : null, next_step: next || null, next_by: by || null },
-    result: warn.length ? "partly" : "saved", message: warn.join(" ").slice(0, 500) || null });
-  return { ok: true, name, done, warnings: warn };
+  if (undo.set.Subform_1) undo.set.Subform_1 = { next: next, date: today() };
+  const logId = await logIt({ by_email: me.email, by_name: me.name, module: mod, record_id: id, record_name: name, text: text.slice(0, 4000), changes: { done, status: done.includes(MOD[mod].status) ? st : null, next_step: next || null, next_by: by || null },
+    result: warn.length ? "partly" : "saved", message: warn.join(" ").slice(0, 500) || null, undo });
+  return { ok: true, name, done, warnings: warn, log_id: logId };
 }
 
 Deno.serve(async (req) => {
@@ -206,8 +241,9 @@ Deno.serve(async (req) => {
       return json({ ok: true, results: res });
     }
     if (body.action === "add_update") return json(await addUpdate(me, body));
+    if (body.action === "undo") return json(await undoUpdate(me, parseInt(body.log_id, 10)));
     if (body.action === "my_log") {
-      const rows = await (await rest(`crm_update_log?select=at,by_name,module,record_id,record_name,result,message&order=at.desc&limit=50${me.boss ? "" : "&by_email=eq." + encodeURIComponent(me.email)}`)).json();
+      const rows = await (await rest(`crm_update_log?select=id,at,by_name,module,record_id,record_name,result,message,undone_at&order=at.desc&limit=50${me.boss ? "" : "&by_email=eq." + encodeURIComponent(me.email)}`)).json();
       return json({ ok: true, rows: Array.isArray(rows) ? rows : [] });
     }
     return json({ error: "Unknown action" }, 400);

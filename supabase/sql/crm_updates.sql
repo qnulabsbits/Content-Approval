@@ -33,3 +33,8 @@ create policy crm_update_log_read on public.crm_update_log for select to authent
     or exists (select 1 from public.user_profiles p where p.id = auth.uid() and p.role in ('admin', 'cmo'))
   );
 create index if not exists crm_update_log_at on public.crm_update_log (at desc);
+
+-- Undo: what an update changed, so its author (or Admin/CMO) can take it back
+alter table public.crm_update_log add column if not exists undo jsonb;
+alter table public.crm_update_log add column if not exists undone_at timestamptz;
+alter table public.crm_update_log add column if not exists undone_by text;
