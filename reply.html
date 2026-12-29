@@ -28,6 +28,12 @@
   .err { background: #FEF2F2; color: #991B1B; }
   .count { font-size: 11px; color: #6E7178; text-align: right; }
   a { color: #0A66C2; }
+.pbox{border:1px solid #E4E6EA;border-radius:10px;background:#F7F7F8;padding:12px 14px;margin-top:10px}
+.pbox-h{display:flex;justify-content:space-between;gap:8px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#6E7178;margin-bottom:6px}
+.pbox-h a{text-transform:none;letter-spacing:0;font-weight:600}
+.post-t{font-size:13.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+.post-t.clip{max-height:10.5em;overflow:hidden}
+.more{font-size:12px;font-weight:600;color:#FF4801}
 </style>
 </head>
 <body>
@@ -51,7 +57,10 @@ function render(d) {
   if (!d.comment && d.error) { app.innerHTML = `<h1>This link cannot be used</h1><p class="muted">${esc(d.error)} You can still reply from One View: Social Media, Comments, LinkedIn.</p>`; return; }
   const closed = d.done || d.expired;
   app.innerHTML = `<h1>Reply to a LinkedIn comment</h1>
-    <div class="muted">On the QNu Labs post: ${esc(String(d.post_text || '').slice(0, 160))}${d.post_link ? ` · <a href="${esc(d.post_link)}" target="_blank" rel="noopener">open post</a>` : ''}</div>
+    <div class="pbox"><div class="pbox-h"><span>The QNu Labs post</span>${d.post_link ? `<a href="${esc(d.post_link)}" target="_blank" rel="noopener">Open on LinkedIn \u2197</a>` : ''}</div>
+      <div id="pt" class="post-t${String(d.post_text || '').length > 420 ? ' clip' : ''}">${esc(d.post_text || '') || '<i>No text</i>'}</div>
+      ${String(d.post_text || '').length > 420 ? `<a href="#" class="more" onclick="const t=document.getElementById('pt');t.classList.toggle('clip');this.textContent=t.classList.contains('clip')?'Show more':'Show less';return false">Show more</a>` : ''}</div>
+    <div class="muted" style="margin-top:14px;font-weight:700">The comment</div>
     <span class="type">${esc(d.type || 'Comment')}</span>
     <div class="comment">${esc(d.comment)}</div>
     ${closed ? `<div class="note ${d.done ? 'ok' : 'err'}">${d.done ? (d.done.result === 'replied' ? 'Already answered' : 'Already handled (' + esc(d.done.result || '') + ')') + (d.done.used_by ? ' by ' + esc(d.done.used_by) : '') + (d.done.used_at ? ' on ' + esc(when(d.done.used_at)) : '') + '.' : 'This link expired on ' + esc(when(d.expires_at)) + '. Reply from One View instead: Social Media, Comments, LinkedIn.'}</div>` : `

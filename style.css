@@ -542,3 +542,7 @@ td{padding:11px 14px;font-size:13px;vertical-align:middle;}
 .stat-card{cursor:pointer;transition:box-shadow 0.15s,border-color 0.15s;}
 .stat-card:hover{box-shadow:0 2px 12px rgba(0,0,0,0.10);}
 .stat-active{box-shadow:0 0 0 2px var(--accent)!important;border-color:var(--accent)!important;}
+
+/* Social Media > Comments: the post on the left (stays in view while scrolling its comments), comments on the right */
+.soc-cm-grid{display:grid;grid-template-columns:minmax(260px,2fr) minmax(320px,3fr);gap:18px}
+@media (max-width:900px){.soc-cm-grid{grid-template-columns:1fr}.soc-cm-grid img{max-height:220px!important}}

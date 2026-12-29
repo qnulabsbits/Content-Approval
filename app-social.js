@@ -544,16 +544,28 @@ async function socRenderComments(reload) {
   const errNote = readErrs.length ? `<div class="card card-pad" style="margin-bottom:14px;border-left:4px solid #DC2626;background:#FEF2F2">
       <div style="font-weight:700;color:#B91C1C;margin-bottom:4px">${socCm.channel === 'linkedin' ? 'LinkedIn' : 'The platform'} did not return the comments on ${readErrs.length} of ${d.posts.length} posts</div>
       <div style="font-size:12.5px;color:#7F1D1D;word-break:break-word">${esc(readErrs[0].read_error)}</div></div>` : '';
-  const posts = d.posts.map(p => {
+  const chName = { linkedin: 'LinkedIn', instagram: 'Instagram', youtube: 'YouTube' }[socCm.channel] || '';
+  const fullDate = v => { try { return new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (_) { return ''; } };
+  const posts = d.posts.map((p, pi) => {
     const list = p.comments.filter(c => !c.own && (socCm.filter === 'all' || socCmNeeds(c)));
     if (!list.length) return '';
+    const text = String(p.text || ''), long = text.length > 420 || text.split('\n').length > 8;
+    const art = p.article && (p.article.title || p.article.url) ? `<a href="${esc(p.article.url || p.link || '#')}" target="_blank" rel="noopener" style="display:block;border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-top:8px;text-decoration:none;color:inherit">
+        <div style="font-size:12.5px;font-weight:700">${esc(p.article.title || p.article.url)}</div>${p.article.url ? `<div style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.article.url.replace(/^https?:\/\//, ''))}</div>` : ''}</a>` : '';
+    const post = `<div style="position:sticky;top:10px;border:1px solid var(--border);border-radius:10px;padding:12px;background:var(--surface2,#F7F7F8)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+          <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em">${socCm.channel === 'youtube' ? 'Video' : 'Post'}${p.at ? ' · ' + esc(fullDate(p.at)) : ''}</div>
+          ${p.link ? `<a href="${esc(p.link)}" target="_blank" rel="noopener" class="btn btn-secondary btn-xs" style="white-space:nowrap;text-decoration:none">Open on ${chName} \u2197</a>` : ''}</div>
+        ${p.image ? `<div style="position:relative;margin-bottom:8px"><img src="${esc(p.image)}" alt="" style="width:100%;max-height:300px;object-fit:contain;border-radius:8px;background:#fff;display:block" onerror="this.parentNode.remove()">${p.video ? '<span style="position:absolute;left:8px;bottom:8px;background:rgba(0,0,0,.65);color:#fff;font-size:11px;font-weight:700;border-radius:6px;padding:2px 8px">\u25B6 Video</span>' : ''}</div>` : ''}
+        <div id="socPt${pi}" style="font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-word;${long ? 'max-height:12em;overflow:hidden;' : ''}">${esc(text) || '<i style="color:var(--muted)">No text</i>'}</div>
+        ${long ? `<a href="#" style="font-size:12px;color:#FF4801;font-weight:600" onclick="const t=document.getElementById('socPt${pi}');const o=t.style.maxHeight==='none';t.style.maxHeight=o?'12em':'none';this.textContent=o?'Show more':'Show less';return false">Show more</a>` : ''}
+        ${art}
+        <div style="font-size:11px;color:var(--muted);margin-top:8px">${p.comments_count} comment${p.comments_count === 1 ? '' : 's'}${p.likes ? ' · ' + p.likes + (p.likes === 1 ? ' like' : ' likes') : ''}</div></div>`;
     return `<div class="card card-pad" style="margin-bottom:14px">
-      <div style="display:flex;gap:12px;align-items:flex-start;margin-bottom:10px">
-        ${p.image ? `<img src="${esc(p.image)}" alt="" style="width:64px;height:64px;object-fit:cover;border-radius:8px;flex:none" onerror="this.remove()">` : ''}
-        <div style="flex:1;min-width:0"><div style="font-size:13px;line-height:1.4;max-height:3.9em;overflow:hidden">${esc(String(p.text || '').slice(0, 300)) || '<i style="color:var(--muted)">No caption</i>'}</div>
-          <div style="font-size:11px;color:var(--muted);margin-top:4px">${socAgo(p.at)} · ${p.comments_count} comment${p.comments_count === 1 ? '' : 's'}${p.likes ? ' · ' + p.likes + ' likes' : ''}
-          ${p.link ? ` · <a href="${esc(p.link)}" target="_blank" rel="noopener" style="color:#FF4801">open post</a>` : ''}</div></div></div>
-      ${list.map(c => socCmCard(p, c)).join('')}</div>`;
+      <div class="soc-cm-grid">
+        <div style="min-width:0">${post}</div>
+        <div style="min-width:0"><div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px">${list.length} comment${list.length === 1 ? '' : 's'}${socCm.filter === 'needs' ? ' needing a reply' : ''}</div>
+          ${list.map(c => socCmCard(p, c)).join('')}</div></div></div>`;
   }).join('');
   b.innerHTML = top + errNote + (posts || `<div class="card card-pad"><div class="empty-state"><div class="empty-title">${socCm.filter === 'needs' ? 'All caught up' : 'No comments yet'}</div>
     <div class="empty-sub">${socCm.filter === 'needs' ? 'Every comment on the latest posts has a reply, or was marked done.' : 'Comments on the latest posts will show here.'}</div></div></div>`);
@@ -567,7 +579,7 @@ function socCmCard(p, c) {
       ${r.own && (ig || yt) ? `<button class="btn btn-xs btn-secondary" style="float:right" onclick="socCmDelete(${i},'${esc(r.id)}')">Delete</button>` : ''}<div style="margin-top:2px;white-space:pre-wrap">${esc(r.text)}</div></div>`).join('');
   const s = socCm.sugg[i];
   return `<div id="socCm${i}" style="border-top:1px solid var(--border);padding:12px 0">
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:13px">${esc(ig ? '@' + c.user : c.user)}</b><span style="color:var(--muted);font-size:11px">${socAgo(c.at)}${c.likes ? ' · ' + c.likes + ' likes' : ''}</span>${st}${socCm.channel === 'linkedin' && c.cat ? socCmTypeChip(c.cat) : ''}${c.emailed && socCmNeeds(c) ? `<span title="Emailed to ${esc((c.emailed.to || []).join(', '))}" style="font-size:10px;color:var(--muted)">emailed for review ${socAgo(c.emailed.at)}</span>` : ''}
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:13px">${esc(ig ? '@' + c.user : c.user)}</b><span style="color:var(--muted);font-size:11px">${socAgo(c.at)}${c.likes ? ' · ' + c.likes + (c.likes === 1 ? ' like' : ' likes') : ''}</span>${st}${socCm.channel === 'linkedin' && c.cat ? socCmTypeChip(c.cat) : ''}${c.emailed && socCmNeeds(c) ? `<span title="Emailed to ${esc((c.emailed.to || []).join(', '))}" style="font-size:10px;color:var(--muted)">emailed for review ${socAgo(c.emailed.at)}</span>` : ''}
       ${c.state_by && c.state ? `<span style="font-size:10px;color:var(--muted)">by ${esc(c.state_by)}</span>` : ''}</div>
     <div style="font-size:13.5px;margin-top:4px;white-space:pre-wrap">${esc(c.text)}</div>${reps}
     <div id="socCmS${i}" style="margin-top:8px">${s ? socCmSuggHtml(i, s) : ''}</div>

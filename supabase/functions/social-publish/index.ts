@@ -262,7 +262,7 @@ async function autoReplyTick() {
   const ist = new Date(Date.now() + 5.5 * 3600e3), dayStart = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) - 5.5 * 3600e3).toISOString();
   const done = await (await rest(`social_post_log?channel=eq.li_reply&by_email=eq.auto-reply&at=gte.${encodeURIComponent(dayStart)}&select=id`)).json();
   let left = Math.min(AUTO_PER_RUN, AUTO_PER_DAY - (Array.isArray(done) ? done.length : 0));
-  const r = await liComments(AUTO_POSTS);
+  const r = await liComments(AUTO_POSTS, false);
   const ids: string[] = []; r.posts.forEach((p: any) => p.comments.forEach((c: any) => ids.push(c.id)));
   const st = await commentState(ids);
   const posted: any[] = [], skipped: Record<string, number> = {}, review: any[] = [];
@@ -332,7 +332,7 @@ const hx = (t: unknown) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&
 function reviewEmail(items: any[]) {
   const blocks = items.map((it) => `<tr><td style="padding:14px 0;border-top:1px solid #E8E8E8">
     <div style="font-size:11px;font-weight:700;color:#0A66C2;text-transform:uppercase;letter-spacing:.3px">${hx(it.type_label)}</div>
-    <div style="font-size:12px;color:#6E7178;margin-top:4px">On the post: ${hx(String(it.post_text || "").slice(0, 120))}${it.post_link ? ` · <a href="${hx(it.post_link)}" style="color:#0A66C2">open post</a>` : ""}</div>
+    <div style="font-size:12px;color:#6E7178;margin-top:4px">On the post: ${hx(String(it.post_text || "").length > 280 ? String(it.post_text).slice(0, 280).replace(/\s+\S*$/, "") + "…" : String(it.post_text || ""))}${it.post_link ? ` · <a href="${hx(it.post_link)}" style="color:#0A66C2">open post</a>` : ""}</div>
     <div style="font-size:14px;color:#1D2027;margin-top:8px;padding:10px 12px;border-left:3px solid #D0D4DA;background:#F6F7F9;white-space:pre-wrap">${hx(it.comment_text)}</div>
     <div style="font-size:12px;color:#6E7178;margin-top:10px">Suggested reply (from your approved replies; edit it on the next page):</div>
     <div style="font-size:14px;color:#1D2027;margin-top:4px;padding:10px 12px;background:#FFF4EE;border-radius:6px;white-space:pre-wrap">${hx(it.suggested || "(no suggestion: write the reply on the next page)")}</div>
@@ -367,7 +367,7 @@ async function emailForReview(pending: any[], rules: any[]) {
       const rule = rules.find((r) => r.id === c.cat);
       const opts = [...(rule && rule.reply ? [fillReply(rule.reply, c.user, "linkedin")] : []), ...templateReplies(c.text, c.user, "linkedin")].filter((v, i, a) => v && a.indexOf(v) === i).slice(0, 3);
       const secret = newSecret();
-      rows.push({ token_hash: await sha256hex(secret), channel: "linkedin", comment_id: c.id, post_id: p.id, object: c.object || p.id, post_link: p.link || "", post_text: String(p.text || "").slice(0, 500),
+      rows.push({ token_hash: await sha256hex(secret), channel: "linkedin", comment_id: c.id, post_id: p.id, object: c.object || p.id, post_link: p.link || "", post_text: String(p.text || "").slice(0, 3000),
         comment_text: String(c.text || "").slice(0, 2000), comment_type: rule ? rule.label : c.cat, suggested: opts[0] || "", options: opts, recipient: who, expires_at: exp });
       items.push({ type_label: rule ? rule.label : "Everything else", post_text: p.text, post_link: p.link, comment_text: c.text, suggested: opts[0] || "", url: `${APP_URL}/reply.html?t=${secret}` });
     }
@@ -405,15 +405,38 @@ async function igComments(limit: number) {
         own: String(c.username || "").toLowerCase() === own,
         replies: ((c.replies && c.replies.data) || []).map((r: any) => ({ id: r.id, text: r.text || "", user: r.username || "", at: r.timestamp, own: String(r.username || "").toLowerCase() === own })) }));
     }
-    return { id: m.id, text: m.caption || "", link: m.permalink || "", at: m.timestamp, image: m.media_type === "VIDEO" ? (m.thumbnail_url || "") : (m.media_url || ""),
+    return { id: m.id, text: m.caption || "", link: m.permalink || "", at: m.timestamp, image: m.media_type === "VIDEO" ? (m.thumbnail_url || "") : (m.media_url || ""), video: m.media_type === "VIDEO",
       comments_count: m.comments_count || 0, likes: m.like_count || 0, comments };
   }));
   return { own: a.username || "", posts };
 }
-async function liComments(limit: number) {
+// The picture shown with a post in One View: first image (or video thumbnail, or article thumbnail) of each post,
+// fetched in one batch call per kind. Best effort: a post without a picture just shows its text.
+function liMediaOf(p: any) {
+  const c = p.content || {};
+  if (c.media && c.media.id) return String(c.media.id);
+  if (c.multiImage && Array.isArray(c.multiImage.images) && c.multiImage.images[0]) return String(c.multiImage.images[0].id || "");
+  if (c.article && typeof c.article.thumbnail === "string") return c.article.thumbnail;
+  return "";
+}
+async function liMediaUrls(urns: string[], token: string) {
+  const out: Record<string, string> = {};
+  const kinds: [string, string][] = [["image", "images"], ["video", "videos"]];
+  for (const [kind, path] of kinds) {
+    const ids = [...new Set(urns.filter((u) => u.startsWith(`urn:li:${kind}:`)))];
+    if (!ids.length) continue;
+    try {
+      const d = await liJson(await li(`${path}?ids=List(${ids.map(encodeURIComponent).join(",")})`, token));
+      for (const [k, v] of Object.entries(d.results || {})) { const x: any = v; const u = kind === "image" ? x.downloadUrl : x.thumbnail; if (u) out[k] = String(u); }
+    } catch (_) { /* no pictures this time */ }
+  }
+  return out;
+}
+async function liComments(limit: number, withMedia = true) {
   const a = await liAccount(); if (!a || !a.token) throw new Error("LinkedIn is not connected yet.");
   const token = await liToken(a), org = `urn:li:organization:${a.account_id}`;
   const list = await liJson(await li(`posts?author=${encodeURIComponent(org)}&q=author&count=${limit}&sortBy=LAST_MODIFIED`, token));
+  const media = withMedia ? await liMediaUrls((list.elements || []).map(liMediaOf).filter(Boolean), token) : {};
   const who = (actor: string) => actor === org ? (a.username || "Our page") : "LinkedIn member";
   const conv = (c: any) => ({ id: c.commentUrn || c.$URN || `urn:li:comment:(${c.object},${c.id})`, text: (c.message && c.message.text) || "", user: who(String(c.actor || "")),
     at: c.created && c.created.time ? new Date(c.created.time).toISOString() : "", likes: (c.likesSummary && c.likesSummary.totalLikes) || 0, own: String(c.actor || "") === org, object: c.object || "" });
@@ -431,8 +454,11 @@ async function liComments(limit: number) {
         return x;
       }));
     } catch (e) { if (/403|not enough permissions|ACCESS_DENIED/i.test(String((e as Error).message))) throw e; readErr = String((e as Error).message || e).slice(0, 300); }
+    const m = liMediaOf(p), art = (p.content && p.content.article) || null;
     return { read_error: readErr || undefined, id: urn, text: String(p.commentary || "").replace(/\{hashtag\|\\#\|([^}]+)\}/g, "#$1").replace(/\\(.)/g, "$1"), link: `https://www.linkedin.com/feed/update/${urn}/`,
-      at: p.publishedAt || p.createdAt ? new Date(p.publishedAt || p.createdAt).toISOString() : "", image: "", comments_count: comments.length, likes: 0, comments };
+      at: p.publishedAt || p.createdAt ? new Date(p.publishedAt || p.createdAt).toISOString() : "", image: (m && media[m]) || "", video: m.startsWith("urn:li:video:"),
+      article: art ? { title: String(art.title || ""), url: String(art.source || ""), description: String(art.description || "").slice(0, 300) } : null,
+      comments_count: comments.length, likes: 0, comments };
   }));
   return { own: a.username || "", posts };
 }
