@@ -131,8 +131,7 @@ async function addUpdate(me: any, b: any) {
     if (all.length <= (M.logMax || 32000)) patch[MOD[mod].log] = all;
     else warn.push(`${M.logLabel || MOD[mod].log} is full in Zoho, so the update was saved as a note only.`);
   }
-  const st = String(b.status || "").trim();
-  if (st && st !== rec[MOD[mod].status]) { if ((M.statuses || []).includes(st)) patch[MOD[mod].status] = st; else warn.push(`"${st}" is not a ${mod === "Deals" ? "stage" : "lead status"} in Zoho; not changed.`); }
+  const st = String(b.status || "").trim().slice(0, 120);   // stages depend on the deal's pipeline, so this is saved on its own below
   if (mod === "Deals" && b.last_contact !== false) patch.Last_Contact = today();
   if (mod === "Deals" && next) {
     const rows = Array.isArray(rec.Subform_1) ? rec.Subform_1.filter((r: any) => r && r.id).map((r: any) => ({ id: r.id })) : [];
@@ -152,6 +151,10 @@ async function addUpdate(me: any, b: any) {
       } else warn.push("The note was saved, but the fields were not updated: " + String((e as Error).message).slice(0, 160));
     }
   }
+  if (st && st !== rec[MOD[mod].status]) {
+    try { rowResult(await z(`${mod}/${id}`, { method: "PUT", body: JSON.stringify({ data: [{ [MOD[mod].status]: st }] }) })); done.push(MOD[mod].status); }
+    catch (e) { warn.push(`Zoho did not accept "${st}" as the ${mod === "Deals" ? "stage of this deal" : "lead status"}: ` + String((e as Error).message).replace(/^Zoho: /, "").slice(0, 140)); }
+  }
   // 3. A lead's next step becomes a Zoho task for the lead's owner
   if (mod === "Leads" && next) {
     try {
@@ -161,7 +164,7 @@ async function addUpdate(me: any, b: any) {
       rowResult(await z("Tasks", { method: "POST", body: JSON.stringify({ data: [task] }) })); done.push("task");
     } catch (e) { warn.push("The next step could not be added as a Zoho task; it is in the note."); }
   }
-  await logIt({ by_email: me.email, by_name: me.name, module: mod, record_id: id, record_name: name, text: text.slice(0, 4000), changes: { done, status: patch[MOD[mod].status] || null, next_step: next || null, next_by: by || null },
+  await logIt({ by_email: me.email, by_name: me.name, module: mod, record_id: id, record_name: name, text: text.slice(0, 4000), changes: { done, status: done.includes(MOD[mod].status) ? st : null, next_step: next || null, next_by: by || null },
     result: warn.length ? "partly" : "saved", message: warn.join(" ").slice(0, 500) || null });
   return { ok: true, name, done, warnings: warn };
 }

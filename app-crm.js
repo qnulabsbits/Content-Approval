@@ -765,7 +765,8 @@ function crmShowLeadDetail(id) {
   overlay.innerHTML = `<div style="background:var(--surface);border-radius:14px;max-width:680px;width:100%;max-height:88vh;overflow-y:auto;box-shadow:0 8px 40px rgba(0,0,0,0.25)">
     <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:var(--surface)">
       <div style="font-size:15px;font-weight:700">${esc(lead.Full_Name||lead.Last_Name||'Lead')}</div>
-      <button onclick="this.closest('[style*=fixed]').remove()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--muted)">✕</button>
+      <div style="display:flex;gap:8px;align-items:center"><button class="btn btn-primary btn-sm" onclick="this.closest('[style*=fixed]').remove();crmUpdOpen('Leads','${esc(String(lead.id))}',${esc(JSON.stringify(lead.Full_Name||lead.Last_Name||'Lead'))})">+ Add update</button>
+      <button onclick="this.closest('[style*=fixed]').remove()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--muted)">✕</button></div>
     </div>
     <table style="width:100%">${rows}</table>
   </div>`;
@@ -787,7 +788,8 @@ function crmShowDealDetail(id) {
   overlay.innerHTML = `<div style="background:var(--surface);border-radius:14px;max-width:680px;width:100%;max-height:88vh;overflow-y:auto;box-shadow:0 8px 40px rgba(0,0,0,0.25)">
     <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:var(--surface)">
       <div style="font-size:15px;font-weight:700">${esc(deal.Deal_Name||'Deal')}</div>
-      <button onclick="this.closest('[style*=fixed]').remove()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--muted)">✕</button>
+      <div style="display:flex;gap:8px;align-items:center"><button class="btn btn-primary btn-sm" onclick="this.closest('[style*=fixed]').remove();crmUpdOpen('Deals','${esc(String(deal.id))}',${esc(JSON.stringify(deal.Deal_Name||'Deal'))})">+ Add update</button>
+      <button onclick="this.closest('[style*=fixed]').remove()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--muted)">✕</button></div>
     </div>
     <table style="width:100%">${rows}</table>
   </div>`;
