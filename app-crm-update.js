@@ -18,14 +18,14 @@ async function crmUpdLoadMeta() {
   return crmUpdMeta;
 }
 function crmUpdZohoLink(mod, id) { return `https://crm.zoho.in/crm/${CRM_ZOHO_ORG}/tab/${mod}/${encodeURIComponent(id)}`; }
-// Stages used by deals in One View plus the standard ones (each pipeline in Zoho has its own list)
+// Deal stages: the ones your deals actually use first (in pipeline order), then the other stages Zoho lists
+const CRM_STAGE_ORDER = ['Raw Lead', 'Qualified Lead', 'Qualification', 'Discovery and Validation', 'Needs Analysis', 'Value Proposition', 'Id. Decision Makers', 'Proposal',
+  'Proposal/Price Quote', 'Negotiation', 'Negotiation/Review', 'Closure', 'Closed Won', 'Lost', 'Retired'];
 function crmUpdStages(current) {
-  const std = (crmUpdMeta && crmUpdMeta.stages) || [];
-  const seen = new Set(std);
-  const used = [...new Set((typeof crmDeals !== 'undefined' ? crmDeals : []).map(d => d.Stage).filter(Boolean))].filter(s => !seen.has(s)).sort();   // stages Zoho did not list
-  const all = [...std, ...used];
-  if (current && !all.includes(current)) all.unshift(current);
-  return all;
+  const rank = s => { const i = CRM_STAGE_ORDER.indexOf(s); return i < 0 ? 99 : i; };
+  const used = [...new Set([current, ...(typeof crmDeals !== 'undefined' ? crmDeals : []).map(d => d.Stage)].filter(Boolean))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  const other = ((crmUpdMeta && crmUpdMeta.stages) || []).filter(s => !used.includes(s));
+  return { used, other };
 }
 function crmUpdModal(html, wide) {
   const o = document.createElement('div');
@@ -50,7 +50,8 @@ async function crmUpdOpen(mod, id, name) {
   try { await crmUpdLoadMeta(); rec = await crmUpdCall({ action: 'record', module: mod, id }); }
   catch (e) { o.querySelector('#crmUpdBody').innerHTML = `<div style="color:#B91C1C;font-size:13px">${esc(e.message)}</div>`; return; }
   const M = crmUpdMeta, logLabel = deal ? M.deal_log : M.lead_log;
-  const opts = deal ? crmUpdStages(rec.status) : (M.lead_statuses || []);
+  const st = deal ? crmUpdStages(rec.status) : { used: M.lead_statuses || [], other: [] };
+  const optHtml = st.used.filter(s => s !== rec.status).map(s => `<option>${esc(s)}</option>`).join('') + (st.other.length ? `<optgroup label="Other stages in Zoho">${st.other.map(s => `<option>${esc(s)}</option>`).join('')}</optgroup>` : '');
   const notes = (rec.notes || []).map(n => `<div style="border-top:1px solid var(--border);padding:8px 0"><div style="font-size:11px;color:var(--muted)">${esc(crmUpdFmt(n.at))}${n.by ? ' \u00B7 ' + esc(n.by) : ''}${n.title ? ' \u00B7 ' + esc(n.title) : ''}</div><div style="font-size:12.5px;white-space:pre-wrap;margin-top:2px">${esc(n.text)}</div></div>`).join('');
   const recent = `<div style="margin-top:18px"><div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px">Recent updates in Zoho</div>
     ${rec.log_tail ? `<div style="font-size:11px;font-weight:600;color:var(--muted);margin-top:6px">${esc(logLabel)}</div><div style="font-size:12.5px;white-space:pre-wrap;background:var(--surface2,#F7F7F8);border-radius:8px;padding:8px 10px;margin:4px 0 8px;max-height:180px;overflow:auto">${esc(rec.log_tail)}</div>` : ''}
@@ -66,7 +67,7 @@ async function crmUpdOpen(mod, id, name) {
     <textarea id="crmUpdText" class="field-input" rows="7" style="resize:vertical" placeholder="What happened: paste the summary from Claude, or write it here"></textarea>
     <div style="display:grid;grid-template-columns:1fr 1.4fr .8fr;gap:10px;margin-top:10px">
       <div><label class="field-label" for="crmUpdStatus">${deal ? 'Stage' : 'Lead status'}</label>
-        <select id="crmUpdStatus" class="field-input"><option value="">${deal ? 'Keep stage' : 'Keep status'}${rec.status ? ' (' + esc(rec.status) + ')' : ''}</option>${opts.filter(s => s !== rec.status).map(s => `<option>${esc(s)}</option>`).join('')}</select></div>
+        <select id="crmUpdStatus" class="field-input"><option value="">${deal ? 'Keep stage' : 'Keep status'}${rec.status ? ' (' + esc(rec.status) + ')' : ''}</option>${optHtml}</select></div>
       <div><label class="field-label" for="crmUpdNext">Next step</label><input id="crmUpdNext" class="field-input" maxlength="250" placeholder="${deal ? 'Added to the Next Step Form' : 'Added as a Zoho task'} (optional)"></div>
       <div><label class="field-label" for="crmUpdBy">By</label><input id="crmUpdBy" type="date" class="field-input"></div>
     </div>
