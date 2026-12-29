@@ -143,8 +143,11 @@ async function rptLoadLibrary(type) {
 // ── Upload dialog ─────────────────────────────────────────────────
 function rptUploadDialog(type) {
   const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-  const years = [2026, 2027];
-  showModal('rptUploadModal');
+  // Default to last month; offer last year, this year and next year
+  const now = new Date(), lastM = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const defMonth = months[lastM.getMonth()], defYear = lastM.getFullYear();
+  const years = [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1];
+  const old = $('rptUploadModal'); if (old) old.remove();   // the dialog is built fresh each time
   const body = $('rptUploadModalBody');
   if (!body) {
     // Create modal dynamically
@@ -162,19 +165,19 @@ function rptUploadDialog(type) {
             <div>
               <div class="field-label">Month *</div>
               <select id="rptUpMonth" class="field-select">
-                ${months.map(m=>`<option value="${m}"${m==='November'?' selected':''}>${m}</option>`).join('')}
+                ${months.map(m=>`<option value="${m}"${m===defMonth?' selected':''}>${m}</option>`).join('')}
               </select>
             </div>
             <div>
               <div class="field-label">Year *</div>
               <select id="rptUpYear" class="field-select">
-                ${years.map(y=>`<option value="${y}"${y===2026?' selected':''}>${y}</option>`).join('')}
+                ${years.map(y=>`<option value="${y}"${y===defYear?' selected':''}>${y}</option>`).join('')}
               </select>
             </div>
           </div>
           <div style="margin-bottom:14px">
             <div class="field-label">Report Title</div>
-            <input id="rptUpTitle" class="field-input" placeholder="e.g. Monthly Marketing Report — November 2026" value="Monthly Marketing Report — November 2026"/>
+            <input id="rptUpTitle" class="field-input" placeholder="e.g. Monthly Marketing Report — ${defMonth} ${defYear}" value="Monthly Marketing Report — ${defMonth} ${defYear}"/>
           </div>
           <div style="margin-bottom:14px">
             <div class="field-label">Upload Files (PPT, Word, PDF, HTML)</div>
