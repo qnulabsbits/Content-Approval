@@ -131,7 +131,9 @@ function b64(bytes: Uint8Array) {
 // Secrets: LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET. Optional LINKEDIN_VERSION (YYYYMM).
 const LI_REDIRECT = Deno.env.get("LINKEDIN_REDIRECT_URL") || "https://oneview.qnulabs.in/linkedin-callback.html";
 const LI_VER = Deno.env.get("LINKEDIN_VERSION") || "202610";
-const LI_SCOPES = "w_organization_social r_organization_social rw_organization_admin";
+// Posts need w/r_organization_social. Reading and replying to comments on the page's posts needs the *_feed
+// permissions (LinkedIn split them out in June 2023). LINKEDIN_SCOPES can override the list if the app lacks one.
+const LI_SCOPES = Deno.env.get("LINKEDIN_SCOPES") || "w_organization_social r_organization_social rw_organization_admin r_organization_social_feed w_organization_social_feed";
 async function liAccount() {
   const rows = await (await rest("social_accounts?channel=eq.linkedin&select=*")).json();
   return Array.isArray(rows) && rows[0] ? rows[0] : null;
@@ -184,7 +186,9 @@ function permHelp(e: unknown, ch: string) {
   if (ch === "instagram" && /permission|not authorized|\(#10\)|\(#200\)|#3\b|capability/i.test(m))
     return "Instagram did not allow reading or replying to comments with the current key. Make a new token for the OneView Publisher system user with instagram_manage_comments ticked (see Connections), then press Update token. (" + m + ")";
   if (ch === "linkedin" && /403|permission|not enough|ACCESS_DENIED/i.test(m))
-    return "LinkedIn did not allow reading comments yet. This works once the Community Management API is approved and LinkedIn is connected. (" + m + ")";
+    return /not enough permissions/i.test(m)
+      ? "LinkedIn did not allow One View to read or reply to comments: the LinkedIn connection was made without the comment permissions. Go to Social Media \u2192 Connections, press Reconnect under LinkedIn company page and sign in as a page admin; LinkedIn will ask to allow comments. (" + m + ")"
+      : "LinkedIn did not allow reading comments yet. This works once the Community Management API is approved and LinkedIn is connected. (" + m + ")";
   return m;
 }
 // ── Approved replies by type of comment ──
@@ -426,7 +430,7 @@ async function liComments(limit: number) {
         try { const r = await liJson(await li(`socialActions/${encodeURIComponent(x.id)}/comments?count=50`, token)); x.replies = (r.elements || []).map(conv); } catch (_) { /* no replies */ }
         return x;
       }));
-    } catch (e) { if (/403/.test(String((e as Error).message))) throw e; readErr = String((e as Error).message || e).slice(0, 300); }
+    } catch (e) { if (/403|not enough permissions|ACCESS_DENIED/i.test(String((e as Error).message))) throw e; readErr = String((e as Error).message || e).slice(0, 300); }
     return { read_error: readErr || undefined, id: urn, text: String(p.commentary || "").replace(/\{hashtag\|\\#\|([^}]+)\}/g, "#$1").replace(/\\(.)/g, "$1"), link: `https://www.linkedin.com/feed/update/${urn}/`,
       at: p.publishedAt || p.createdAt ? new Date(p.publishedAt || p.createdAt).toISOString() : "", image: "", comments_count: comments.length, likes: 0, comments };
   }));
