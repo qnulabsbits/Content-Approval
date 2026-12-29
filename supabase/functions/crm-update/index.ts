@@ -23,28 +23,19 @@ Deno.serve(async (req) => {
   if (!me) return json({ error: "Please sign in to One View again." }, 401);
   if (body.action === "probe" && me.role === "admin") {
     const names = Object.keys(Deno.env.toObject()).filter((k) => /zoho/i.test(k)).sort();
-    const out: any = { names, tokens: {} };
-    let use = "";
-    for (const v of ["ZOHO_CRM_REFRESH", "ZOHO_REFRESH_TOKEN"]) {
-      const rt = Deno.env.get(v); if (!rt) continue;
-      const r = await fetch("https://accounts.zoho.in/oauth/v2/token?" + new URLSearchParams({ refresh_token: rt, client_id: Deno.env.get("ZOHO_CLIENT_ID") || "", client_secret: Deno.env.get("ZOHO_CLIENT_SECRET") || "", grant_type: "refresh_token" }), { method: "POST" });
-      const d = await r.json().catch(() => ({}));
-      out.tokens[v] = { status: r.status, keys: Object.keys(d), scope: d.scope || "", api_domain: d.api_domain || "", error: d.error || "" };
-      if (d.access_token && !use) { use = d.access_token; out.used = v; out.api = d.api_domain; }
-      if (d.access_token) {
-        const z = async (path: string) => { const r2 = await fetch(`${d.api_domain || "https://www.zohoapis.in"}/crm/v6/${path}`, { headers: { Authorization: `Zoho-oauthtoken ${d.access_token}` } }); const t = await r2.text(); let j: any = {}; try { j = JSON.parse(t); } catch (_) {} return { status: r2.status, code: j.code || (j.data && j.data[0] && j.data[0].code) || "", msg: j.message || "", j }; };
-        const notes = await z("Notes?per_page=1&fields=Note_Title");
-        const tasks = await z("Tasks?per_page=1&fields=Subject");
-        const fd = await z("settings/fields?module=Deals");
-        const fl = await z("settings/fields?module=Leads");
-        const pick = (f: any) => ({ api: f.api_name, label: f.field_label, type: f.data_type, values: (f.pick_list_values || []).map((x: any) => x.actual_value).slice(0, 30) });
-        out.tokens[v].checks = {
-          notes: { s: notes.status, code: notes.code, msg: notes.msg }, tasks: { s: tasks.status, code: tasks.code, msg: tasks.msg },
-          deal_fields: fd.status === 200 ? (fd.j.fields || []).filter((f: any) => /stage|next|follow|closing|remark|status|update|comment|description/i.test(f.api_name + " " + f.field_label)).map(pick) : { s: fd.status, code: fd.code, msg: fd.msg },
-          lead_fields: fl.status === 200 ? (fl.j.fields || []).filter((f: any) => /stage|next|follow|status|remark|update|comment|description|last/i.test(f.api_name + " " + f.field_label)).map(pick) : { s: fl.status, code: fl.code, msg: fl.msg },
-        };
-      }
-    }
+    const out: any = {};
+    const rt = Deno.env.get("ZOHO_CRM_REFRESH") || "";
+    const r = await fetch("https://accounts.zoho.in/oauth/v2/token?" + new URLSearchParams({ refresh_token: rt, client_id: Deno.env.get("ZOHO_CLIENT_ID") || "", client_secret: Deno.env.get("ZOHO_CLIENT_SECRET") || "", grant_type: "refresh_token" }), { method: "POST" });
+    const d = await r.json().catch(() => ({}));
+    const z = async (path: string) => { const r2 = await fetch(`https://www.zohoapis.in/crm/v6/${path}`, { headers: { Authorization: `Zoho-oauthtoken ${d.access_token}` } }); const t = await r2.text(); let j: any = {}; try { j = JSON.parse(t); } catch (_) {} return { status: r2.status, j }; };
+    const pick = (f: any) => ({ api: f.api_name, label: f.field_label, type: f.data_type, custom: f.custom_field, values: (f.pick_list_values || []).map((x: any) => x.actual_value).slice(0, 20) });
+    const sf = await z("settings/fields?module=Subform_1"); out.subform = sf.status === 200 ? (sf.j.fields || []).map(pick) : sf;
+    const dl = await z("settings/fields?module=Deals"); out.deal_custom = (dl.j.fields || []).filter((f: any) => f.custom_field).map(pick);
+    const ld = await z("settings/fields?module=Leads"); out.lead_custom = (ld.j.fields || []).filter((f: any) => f.custom_field).map(pick);
+    const deals = await z("Deals?fields=Deal_Name,Action_Items,Subform_1,Modified_Time,Owner&sort_by=Modified_Time&sort_order=desc&per_page=4");
+    out.deals = (deals.j.data || []).map((x: any) => ({ owner: x.Owner && x.Owner.email, action_len: String(x.Action_Items || "").length, action_head: String(x.Action_Items || "").slice(0, 160), sub: (x.Subform_1 || []).slice(-2) }));
+    const notes = await z("Notes?fields=Note_Title,Note_Content,Parent_Id,Created_Time,Created_By&sort_by=Created_Time&sort_order=desc&per_page=6");
+    out.notes = (notes.j.data || []).map((x: any) => ({ t: x.Note_Title, len: String(x.Note_Content || "").length, head: String(x.Note_Content || "").slice(0, 100), mod: x.$se_module || (x.Parent_Id && x.Parent_Id.module && x.Parent_Id.module.api_name), at: x.Created_Time }));
     return json(out);
   }
   return json({ error: "Unknown action" }, 400);
