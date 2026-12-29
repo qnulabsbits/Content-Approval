@@ -410,35 +410,75 @@ async function igComments(limit: number) {
   }));
   return { own: a.username || "", posts };
 }
-// The picture shown with a post in One View: first image (or video thumbnail, or article thumbnail) of each post,
-// fetched in one batch call per kind. Best effort: a post without a picture just shows its text.
-function liMediaOf(p: any) {
+// What One View shows with each LinkedIn post: its pictures (all of a multi-image post), a video's thumbnail, a document's
+// file (One View draws its first page) or a shared article. Looked up in one batch call per kind, only for posts that
+// have comments, because the Development tier allows few LinkedIn calls a day. Best effort: a post without them shows its text.
+function liMediaRefs(p: any) {
   const c = p.content || {};
-  if (c.media && c.media.id) return String(c.media.id);
-  if (c.multiImage && Array.isArray(c.multiImage.images) && c.multiImage.images[0]) return String(c.multiImage.images[0].id || "");
-  if (c.article && typeof c.article.thumbnail === "string") return c.article.thumbnail;
-  return "";
+  if (c.media && c.media.id) return [String(c.media.id)];
+  if (c.multiImage && Array.isArray(c.multiImage.images)) return c.multiImage.images.map((x: any) => String(x.id || "")).filter(Boolean).slice(0, 20);
+  if (c.article && typeof c.article.thumbnail === "string") return [c.article.thumbnail];
+  return [];
 }
-async function liMediaUrls(urns: string[], token: string) {
-  const out: Record<string, string> = {};
-  const kinds: [string, string][] = [["image", "images"], ["video", "videos"]];
-  for (const [kind, path] of kinds) {
-    const ids = [...new Set(urns.filter((u) => u.startsWith(`urn:li:${kind}:`)))];
-    if (!ids.length) continue;
+const LI_CACHE = new Map<string, { v: any; until: number }>();   // per running copy of this function only; nothing is stored
+function liCached(k: string) { const x = LI_CACHE.get(k); return x && x.until > Date.now() ? x.v : undefined; }
+function liKeep(k: string, v: any, ms: number) { if (LI_CACHE.size > 3000) LI_CACHE.clear(); LI_CACHE.set(k, { v, until: Date.now() + ms }); }
+async function liBatch(path: string, ids: string[], token: string, key = (u: string) => encodeURIComponent(u)) {
+  const out: Record<string, any> = {};
+  for (let i = 0; i < ids.length; i += 50) {
+    const part = ids.slice(i, i + 50);
     try {
-      const d = await liJson(await li(`${path}?ids=List(${ids.map(encodeURIComponent).join(",")})`, token));
-      for (const [k, v] of Object.entries(d.results || {})) { const x: any = v; const u = kind === "image" ? x.downloadUrl : x.thumbnail; if (u) out[k] = String(u); }
-    } catch (_) { /* no pictures this time */ }
+      const d = await liJson(await li(`${path}?ids=List(${part.map(key).join(",")})`, token));
+      Object.assign(out, d.results || {});
+    } catch (_) {
+      for (const u of part.slice(0, 5)) { try { out[u] = await liJson(await li(`${path}/${key(u)}`, token)); } catch (_) { /* skip */ } }
+    }
   }
   return out;
 }
-async function liComments(limit: number, withMedia = true) {
+async function liMedia(urns: string[], token: string) {
+  const out: Record<string, any> = {}, need: Record<string, string[]> = { image: [], video: [], document: [] };
+  for (const u of new Set(urns)) {
+    const hit = liCached("m:" + u); if (hit) { out[u] = hit; continue; }
+    const kind = (u.match(/^urn:li:(image|video|document):/) || [])[1]; if (kind) need[kind].push(u);
+  }
+  for (const [kind, path] of [["image", "images"], ["video", "videos"], ["document", "documents"]]) {
+    if (!need[kind].length) continue;
+    const res = await liBatch(path, need[kind], token);
+    for (const [k, v] of Object.entries(res)) {
+      const x: any = v, url = kind === "image" ? x.downloadUrl : kind === "video" ? x.thumbnail : x.downloadUrl;
+      if (!url) continue;
+      const m = { kind, url: String(url), w: x.width || 0, h: x.height || 0 };
+      out[k] = m; out[decodeURIComponent(k)] = m;
+      const exp = Number(x.downloadUrlExpiresAt || x.thumbnailExpiresAt || 0);
+      liKeep("m:" + decodeURIComponent(k), m, Math.max(60e3, Math.min(6 * 3600e3, (exp || Date.now() + 3600e3) - Date.now() - 10 * 60e3)));
+    }
+  }
+  return out;
+}
+// Commenters' names, shown in One View only and never saved
+async function liPeople(personUrns: string[], token: string) {
+  const out: Record<string, any> = {}, need: string[] = [];
+  for (const u of new Set(personUrns)) { const hit = liCached("p:" + u); if (hit) out[u] = hit; else need.push(u); }
+  if (need.length) {
+    const res = await liBatch("people", need.map((u) => u.split(":").pop() || ""), token, (id) => `(id:${encodeURIComponent(id)})`);
+    for (const v of Object.values(res)) {
+      const x: any = v; if (!x || !x.id) continue;
+      const first = String(x.localizedFirstName || "").trim(), last = String(x.localizedLastName || "").trim();
+      const pr = { name: [first, last].filter(Boolean).join(" "), first, headline: String(x.localizedHeadline || "").slice(0, 160), profile: x.vanityName ? `https://www.linkedin.com/in/${x.vanityName}/` : "" };
+      if (!pr.name) continue;
+      out["urn:li:person:" + x.id] = pr; liKeep("p:urn:li:person:" + x.id, pr, 6 * 3600e3);
+    }
+  }
+  return out;
+}
+function liCleanText(t: any) { return String(t || "").replace(/@\[([^\]]+)\]\(urn:li:[^)]+\)/g, "$1").replace(/\{hashtag\|\\#\|([^}]+)\}/g, "#$1").replace(/\\(.)/g, "$1"); }
+async function liComments(limit: number, extras = true) {
   const a = await liAccount(); if (!a || !a.token) throw new Error("LinkedIn is not connected yet.");
   const token = await liToken(a), org = `urn:li:organization:${a.account_id}`;
   const list = await liJson(await li(`posts?author=${encodeURIComponent(org)}&q=author&count=${limit}&sortBy=LAST_MODIFIED`, token));
-  const media = withMedia ? await liMediaUrls((list.elements || []).map(liMediaOf).filter(Boolean), token) : {};
-  const who = (actor: string) => actor === org ? (a.username || "Our page") : "LinkedIn member";
-  const conv = (c: any) => ({ id: c.commentUrn || c.$URN || `urn:li:comment:(${c.object},${c.id})`, text: (c.message && c.message.text) || "", user: who(String(c.actor || "")),
+  const conv = (c: any) => ({ id: c.commentUrn || c.$URN || `urn:li:comment:(${c.object},${c.id})`, text: (c.message && c.message.text) || "", actor: String(c.actor || ""),
+    user: String(c.actor || "") === org ? (a.username || "Our page") : String(c.actor || "").startsWith("urn:li:organization:") ? "A LinkedIn page" : "LinkedIn member",
     at: c.created && c.created.time ? new Date(c.created.time).toISOString() : "", likes: (c.likesSummary && c.likesSummary.totalLikes) || 0, own: String(c.actor || "") === org, object: c.object || "" });
   const posts = await Promise.all((list.elements || []).map(async (p: any) => {
     const urn = String(p.id || "");
@@ -454,12 +494,41 @@ async function liComments(limit: number, withMedia = true) {
         return x;
       }));
     } catch (e) { if (/403|not enough permissions|ACCESS_DENIED/i.test(String((e as Error).message))) throw e; readErr = String((e as Error).message || e).slice(0, 300); }
-    const m = liMediaOf(p), art = (p.content && p.content.article) || null;
-    return { read_error: readErr || undefined, id: urn, text: String(p.commentary || "").replace(/\{hashtag\|\\#\|([^}]+)\}/g, "#$1").replace(/\\(.)/g, "$1"), link: `https://www.linkedin.com/feed/update/${urn}/`,
-      at: p.publishedAt || p.createdAt ? new Date(p.publishedAt || p.createdAt).toISOString() : "", image: (m && media[m]) || "", video: m.startsWith("urn:li:video:"),
+    const art = (p.content && p.content.article) || null;
+    return { _raw: p, read_error: readErr || undefined, id: urn, text: liCleanText(p.commentary), link: `https://www.linkedin.com/feed/update/${urn}/`,
+      at: p.publishedAt || p.createdAt ? new Date(p.publishedAt || p.createdAt).toISOString() : "", image: "", images: [] as string[], video: false, document: null as any,
       article: art ? { title: String(art.title || ""), url: String(art.source || ""), description: String(art.description || "").slice(0, 300) } : null,
-      comments_count: comments.length, likes: 0, comments };
+      reshare: null as any, comments_count: comments.length, likes: 0, comments };
   }));
+  if (extras) {
+    const shown = posts.filter((x) => x.comments.length);
+    // A reshare has no picture of its own: show the original post's text and picture
+    const parents = [...new Set(shown.filter((x) => !liMediaRefs(x._raw).length && x._raw.reshareContext && x._raw.reshareContext.parent).map((x) => String(x._raw.reshareContext.parent)))];
+    const par: Record<string, any> = {};
+    if (parents.length) { const r = await liBatch("posts", parents, token); for (const [k, v] of Object.entries(r)) { par[k] = v; par[decodeURIComponent(k)] = v; } }
+    const refOf = (x: any) => { const own = liMediaRefs(x._raw); if (own.length) return own; const pp = x._raw.reshareContext && par[String(x._raw.reshareContext.parent)]; return pp ? liMediaRefs(pp) : []; };
+    try {
+      const media = await liMedia(shown.flatMap(refOf), token);
+      for (const x of shown) {
+        const pp = x._raw.reshareContext && par[String(x._raw.reshareContext.parent)];
+        if (pp) x.reshare = { text: liCleanText(pp.commentary), link: `https://www.linkedin.com/feed/update/${pp.id}/`, own: String(pp.author || "") === org };
+        const src = pp && !liMediaRefs(x._raw).length ? pp : x._raw, c = (src && src.content) || {};
+        const found = refOf(x).map((u) => media[u]).filter(Boolean);
+        x.images = found.filter((m: any) => m.kind === "image").map((m: any) => m.url);
+        const vid = found.find((m: any) => m.kind === "video"), doc = found.find((m: any) => m.kind === "document");
+        x.image = x.images[0] || (vid ? vid.url : "");
+        x.video = !!vid || String((c.media && c.media.id) || "").startsWith("urn:li:video:");
+        if (doc || String((c.media && c.media.id) || "").startsWith("urn:li:document:")) x.document = { title: String((c.media && c.media.title) || "Document").trim(), url: doc ? doc.url : "" };
+      }
+    } catch (_) { /* posts still show their text */ }
+    try {
+      const ppl = await liPeople(shown.flatMap((x) => x.comments.flatMap((c: any) => [c, ...(c.replies || [])])).map((c: any) => c.actor).filter((u: string) => u.startsWith("urn:li:person:")), token);
+      for (const x of shown) for (const c of x.comments) for (const y of [c, ...(c.replies || [])]) {
+        const pr = ppl[y.actor]; if (pr) { y.user = pr.name; y.first = pr.first; y.headline = pr.headline; y.profile = pr.profile; }
+      }
+    } catch (_) { /* names stay "LinkedIn member" */ }
+  }
+  for (const x of posts) { delete (x as any)._raw; for (const c of x.comments) for (const y of [c, ...(c.replies || [])]) delete y.actor; }
   return { own: a.username || "", posts };
 }
 
@@ -1035,38 +1104,6 @@ Deno.serve(async (req) => {
     }
     if (body.action === "review_check_now") {   // run the 4-hourly check now: automatic replies, then the review email
       try { return json(await autoReplyTick()); } catch (e) { return json({ error: String((e as Error).message || e) }, 500); }
-    }
-    if (body.action === "li_probe") {   // temporary: which LinkedIn calls give commenter names and post pictures
-      const a = await liAccount(); const token = await liToken(a), org = `urn:li:organization:${a.account_id}`;
-      const list = await liJson(await li(`posts?author=${encodeURIComponent(org)}&q=author&count=10&sortBy=LAST_MODIFIED`, token));
-      const out: any = { posts: [], names: [] };
-      for (const p of (list.elements || [])) {
-        const c = p.content || {};
-        out.posts.push({ id: p.id, keys: Object.keys(c), media: c.media ? { id: c.media.id, title: c.media.title } : null, multi: c.multiImage ? (c.multiImage.images || []).length : 0,
-          reshare: p.reshareContext ? p.reshareContext.parent : null, other: Object.keys(p).filter((k) => !["commentary", "content", "id", "author"].includes(k)).join(",") });
-      }
-      const withC = String(body.post || "");
-      if (withC) {
-        const variants = [
-          ["proj_fields", `socialActions/${encodeURIComponent(withC)}/comments?count=3&projection=(paging,elements*(*,actor~(localizedFirstName,localizedLastName,vanityName,localizedHeadline)))`],
-          ["proj_all", `socialActions/${encodeURIComponent(withC)}/comments?count=3&projection=(elements*(*,actor~))`],
-          ["plain", `socialActions/${encodeURIComponent(withC)}/comments?count=3`]];
-        for (const [k, path] of variants) {
-          const r = await li(path, token); const t = await r.text(); let d: any = {}; try { d = JSON.parse(t); } catch (_) {}
-          const els = d.elements || [];
-          out.names.push({ variant: k, status: r.status, msg: r.ok ? "" : (d.message || t.slice(0, 160)), n: els.length,
-            decorated: els.map((e: any) => e["actor~"] ? Object.keys(e["actor~"]).join(",") : (String(e.actor || "").split(":").slice(0, 3).join(":"))) });
-        }
-        const first = ((await liJson(await li(`socialActions/${encodeURIComponent(withC)}/comments?count=3`, token))).elements || []).map((e: any) => String(e.actor || "")).find((x: string) => x.startsWith("urn:li:person:"));
-        if (first) {
-          const id = first.split(":").pop();
-          for (const [k, path] of [["people_id", `people/(id:${id})`], ["people_batch", `people?ids=List((id:${id}))`]]) {
-            const r = await li(path, token); const t = await r.text(); let d: any = {}; try { d = JSON.parse(t); } catch (_) {}
-            out.names.push({ variant: k, status: r.status, msg: r.ok ? "" : (d.message || t.slice(0, 160)), keys: Object.keys(d.results ? (Object.values(d.results)[0] || {}) : d).join(",") });
-          }
-        }
-      }
-      return json(out);
     }
     if (body.action === "comments") {
       const ch = chOf(body.channel), limit = Math.min(Math.max(parseInt(body.limit, 10) || 12, 1), 30);
