@@ -1036,6 +1036,38 @@ Deno.serve(async (req) => {
     if (body.action === "review_check_now") {   // run the 4-hourly check now: automatic replies, then the review email
       try { return json(await autoReplyTick()); } catch (e) { return json({ error: String((e as Error).message || e) }, 500); }
     }
+    if (body.action === "li_probe") {   // temporary: which LinkedIn calls give commenter names and post pictures
+      const a = await liAccount(); const token = await liToken(a), org = `urn:li:organization:${a.account_id}`;
+      const list = await liJson(await li(`posts?author=${encodeURIComponent(org)}&q=author&count=10&sortBy=LAST_MODIFIED`, token));
+      const out: any = { posts: [], names: [] };
+      for (const p of (list.elements || [])) {
+        const c = p.content || {};
+        out.posts.push({ id: p.id, keys: Object.keys(c), media: c.media ? { id: c.media.id, title: c.media.title } : null, multi: c.multiImage ? (c.multiImage.images || []).length : 0,
+          reshare: p.reshareContext ? p.reshareContext.parent : null, other: Object.keys(p).filter((k) => !["commentary", "content", "id", "author"].includes(k)).join(",") });
+      }
+      const withC = String(body.post || "");
+      if (withC) {
+        const variants = [
+          ["proj_fields", `socialActions/${encodeURIComponent(withC)}/comments?count=3&projection=(paging,elements*(*,actor~(localizedFirstName,localizedLastName,vanityName,localizedHeadline)))`],
+          ["proj_all", `socialActions/${encodeURIComponent(withC)}/comments?count=3&projection=(elements*(*,actor~))`],
+          ["plain", `socialActions/${encodeURIComponent(withC)}/comments?count=3`]];
+        for (const [k, path] of variants) {
+          const r = await li(path, token); const t = await r.text(); let d: any = {}; try { d = JSON.parse(t); } catch (_) {}
+          const els = d.elements || [];
+          out.names.push({ variant: k, status: r.status, msg: r.ok ? "" : (d.message || t.slice(0, 160)), n: els.length,
+            decorated: els.map((e: any) => e["actor~"] ? Object.keys(e["actor~"]).join(",") : (String(e.actor || "").split(":").slice(0, 3).join(":"))) });
+        }
+        const first = ((await liJson(await li(`socialActions/${encodeURIComponent(withC)}/comments?count=3`, token))).elements || []).map((e: any) => String(e.actor || "")).find((x: string) => x.startsWith("urn:li:person:"));
+        if (first) {
+          const id = first.split(":").pop();
+          for (const [k, path] of [["people_id", `people/(id:${id})`], ["people_batch", `people?ids=List((id:${id}))`]]) {
+            const r = await li(path, token); const t = await r.text(); let d: any = {}; try { d = JSON.parse(t); } catch (_) {}
+            out.names.push({ variant: k, status: r.status, msg: r.ok ? "" : (d.message || t.slice(0, 160)), keys: Object.keys(d.results ? (Object.values(d.results)[0] || {}) : d).join(",") });
+          }
+        }
+      }
+      return json(out);
+    }
     if (body.action === "comments") {
       const ch = chOf(body.channel), limit = Math.min(Math.max(parseInt(body.limit, 10) || 12, 1), 30);
       try {
