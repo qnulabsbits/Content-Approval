@@ -21,7 +21,6 @@ verify_jwt = false
 [functions.ai-visibility]
 verify_jwt = false
 
-# crm-update checks the caller itself (signed-in One View user with the CRM Dashboard). It also serves the
-# Claude connector at /crm-update/mcp, whose sign-in discovery must be reachable without a token.
+# crm-update checks the caller itself (signed-in One View user with the CRM Dashboard).
 [functions.crm-update]
 verify_jwt = false
