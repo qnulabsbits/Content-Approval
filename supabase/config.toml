@@ -20,3 +20,8 @@ verify_jwt = false
 # ai-visibility checks the caller itself (signed-in user, Admin / CMO for changes, or the service key for the 30-minute job).
 [functions.ai-visibility]
 verify_jwt = false
+
+# crm-update checks the caller itself (signed-in One View user with the CRM Dashboard). It also serves the
+# Claude connector at /crm-update/mcp, whose sign-in discovery must be reachable without a token.
+[functions.crm-update]
+verify_jwt = false
