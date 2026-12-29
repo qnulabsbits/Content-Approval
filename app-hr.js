@@ -380,7 +380,7 @@ function hrSyncUI(msg, isErr) {
 async function hrSyncFromWebflow(manual) {
   if (_hrSyncBusy) { if (manual) toast('A sync is already running…'); return; }
   _hrSyncBusy = true; hrSyncUI('Syncing with Webflow…');
-  let changed = 0, added = 0, failed = 0, unlinked = 0;
+  let changed = 0, added = 0, failed = 0, unlinked = 0, removedDup = 0;
   try {
     // start from the latest rows in the database, not from when this page was opened (another person may have synced since)
     if (!hrActive) { try { hrPosts = await sbFetch('hr_posts?order=created_at.desc&select=*') || hrPosts; } catch (_) {} }
@@ -395,7 +395,6 @@ async function hrSyncFromWebflow(manual) {
     const byId = {}, bySlug = {}, byName = {};
     d.items.forEach(it => { byId[it.id]=it; if(it.slug) bySlug[it.slug]=it; if(it.name) byName[norm(it.name)]=it; });
     const matched = new Set();
-    let removedDup = 0;
     // (0) the same Webflow job linked to more than one row here: keep one row, remove the extra rows from One View only
     //     (never from Webflow). Keeps the row created in One View, otherwise the oldest.
     const canFix = ['admin','hr','cmo'].includes(String(SESSION?.role||'').toLowerCase());
