@@ -539,6 +539,11 @@ async function socRenderComments(reload) {
     return;
   }
   socCm.idx = [];
+  // Comments that could not be read on some posts: say so instead of showing "No comments yet"
+  const readErrs = d.posts.filter(p => p.read_error);
+  const errNote = readErrs.length ? `<div class="card card-pad" style="margin-bottom:14px;border-left:4px solid #DC2626;background:#FEF2F2">
+      <div style="font-weight:700;color:#B91C1C;margin-bottom:4px">${socCm.channel === 'linkedin' ? 'LinkedIn' : 'The platform'} did not return the comments on ${readErrs.length} of ${d.posts.length} posts</div>
+      <div style="font-size:12.5px;color:#7F1D1D;word-break:break-word">${esc(readErrs[0].read_error)}</div></div>` : '';
   const posts = d.posts.map(p => {
     const list = p.comments.filter(c => !c.own && (socCm.filter === 'all' || socCmNeeds(c)));
     if (!list.length) return '';
@@ -550,7 +555,7 @@ async function socRenderComments(reload) {
           ${p.link ? ` · <a href="${esc(p.link)}" target="_blank" rel="noopener" style="color:#FF4801">open post</a>` : ''}</div></div></div>
       ${list.map(c => socCmCard(p, c)).join('')}</div>`;
   }).join('');
-  b.innerHTML = top + (posts || `<div class="card card-pad"><div class="empty-state"><div class="empty-title">${socCm.filter === 'needs' ? 'All caught up' : 'No comments yet'}</div>
+  b.innerHTML = top + errNote + (posts || `<div class="card card-pad"><div class="empty-state"><div class="empty-title">${socCm.filter === 'needs' ? 'All caught up' : 'No comments yet'}</div>
     <div class="empty-sub">${socCm.filter === 'needs' ? 'Every comment on the latest posts has a reply, or was marked done.' : 'Comments on the latest posts will show here.'}</div></div></div>`);
 }
 function socCmCard(p, c) {

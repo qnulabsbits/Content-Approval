@@ -415,7 +415,7 @@ async function liComments(limit: number) {
     at: c.created && c.created.time ? new Date(c.created.time).toISOString() : "", likes: (c.likesSummary && c.likesSummary.totalLikes) || 0, own: String(c.actor || "") === org, object: c.object || "" });
   const posts = await Promise.all((list.elements || []).map(async (p: any) => {
     const urn = String(p.id || "");
-    let comments: any[] = [];
+    let comments: any[] = [], readErr = "";
     try {
       const d = await liJson(await li(`socialActions/${encodeURIComponent(urn)}/comments?count=50`, token));
       comments = await Promise.all((d.elements || []).filter((c: any) => !c.parentComment).map(async (c: any) => {
@@ -426,8 +426,8 @@ async function liComments(limit: number) {
         try { const r = await liJson(await li(`socialActions/${encodeURIComponent(x.id)}/comments?count=50`, token)); x.replies = (r.elements || []).map(conv); } catch (_) { /* no replies */ }
         return x;
       }));
-    } catch (e) { if (/403/.test(String((e as Error).message))) throw e; }
-    return { id: urn, text: String(p.commentary || "").replace(/\{hashtag\|\\#\|([^}]+)\}/g, "#$1").replace(/\\(.)/g, "$1"), link: `https://www.linkedin.com/feed/update/${urn}/`,
+    } catch (e) { if (/403/.test(String((e as Error).message))) throw e; readErr = String((e as Error).message || e).slice(0, 300); }
+    return { read_error: readErr || undefined, id: urn, text: String(p.commentary || "").replace(/\{hashtag\|\\#\|([^}]+)\}/g, "#$1").replace(/\\(.)/g, "$1"), link: `https://www.linkedin.com/feed/update/${urn}/`,
       at: p.publishedAt || p.createdAt ? new Date(p.publishedAt || p.createdAt).toISOString() : "", image: "", comments_count: comments.length, likes: 0, comments };
   }));
   return { own: a.username || "", posts };
