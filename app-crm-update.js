@@ -22,7 +22,7 @@ function crmUpdZohoLink(mod, id) { return `https://crm.zoho.in/crm/${CRM_ZOHO_OR
 function crmUpdStages(current) {
   const std = (crmUpdMeta && crmUpdMeta.stages) || [];
   const seen = new Set(std);
-  const used = [...new Set((typeof crmDeals !== 'undefined' ? crmDeals : []).map(d => d.Stage).filter(Boolean))].filter(s => !seen.has(s)).sort();
+  const used = [...new Set((typeof crmDeals !== 'undefined' ? crmDeals : []).map(d => d.Stage).filter(Boolean))].filter(s => !seen.has(s)).sort();   // stages Zoho did not list
   const all = [...std, ...used];
   if (current && !all.includes(current)) all.unshift(current);
   return all;

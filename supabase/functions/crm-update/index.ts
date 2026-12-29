@@ -71,6 +71,15 @@ async function meta() {
       if (x.api_name === MOD[mod].log) { m[mod].logLabel = x.field_label; m[mod].logMax = Number(x.length) || 32000; }
     }
   }
+  // Deals follow pipelines with their own stages: list those in pipeline order
+  try {
+    const lay = await z("settings/layouts?module=Deals"), stages: string[] = [];
+    for (const l of (lay.layouts || []).slice(0, 5)) {
+      const p = await z(`settings/pipeline?layout_id=${l.id}`).catch(() => null);
+      for (const pl of (p && p.pipeline) || []) for (const st of pl.maps || []) { const v = st.actual_value || st.display_value; if (v && v !== "-None-" && !stages.includes(v)) stages.push(v); }
+    }
+    if (stages.length) m.Deals.statuses = stages;
+  } catch (_) { /* standard stage list */ }
   META = m; META_AT = Date.now(); return m;
 }
 const ist = () => new Date(Date.now() + 5.5 * 3600e3);
