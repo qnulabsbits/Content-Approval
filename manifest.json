@@ -2,11 +2,10 @@
   "name": "One View — QNu Labs",
   "short_name": "One View",
   "description": "QNu Labs internal dashboard",
-  "start_url": "/",
+  "start_url": "/index.html",
   "display": "standalone",
-  "orientation": "landscape",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#FFFFFF",
+  "theme_color": "#FFFFFF",
   "icons": [
     {
       "src": "icon-192.png",
@@ -30,5 +29,6 @@
   "categories": [
     "business",
     "productivity"
-  ]
+  ],
+  "scope": "/"
 }
