@@ -86,7 +86,7 @@ function socRenderCompose() {
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input type="file" accept="image/*,video/mp4,video/quicktime" onchange="socUpload(this)" style="font-size:12px">
         ${p.media_url ? `<button class="btn btn-secondary btn-xs" onclick="socSet('media','')">Remove</button>` : ''}<span id="socUp" style="font-size:12px;color:var(--muted)"></span></div>
       <div style="margin-top:8px">${media}</div>
-      <div style="font-size:11px;color:var(--muted);margin-top:4px">Instagram always needs an image or video. Stories look best upright (9:16). Images are converted to JPEG, which Instagram requires.</div>
+      <div style="font-size:11px;color:var(--muted);margin-top:4px">Instagram always needs an image or video. Stories look best upright (9:16). Images are converted to JPEG, which Instagram requires. Videos (MP4 or MOV, up to 95 MB) are posted to Instagram, LinkedIn and X; LinkedIn takes videos of 3 seconds to 30 minutes.</div>
       <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">${SOC_CH.map(chk).join('')}</div>
       <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
         <button class="btn btn-secondary btn-sm" onclick="socSave()">Save draft</button>
@@ -226,7 +226,7 @@ async function socPublish() {
   if (!(await socConfirm(sel))) return;
   if (!(await socSave(true))) { socModalClose(); return; }
   const out = [];
-  socModalBody('<div style="padding:30px 0;text-align:center;color:var(--muted)"><span class="spinner"></span> Publishing…</div>', '');
+  socModalBody('<div style="padding:30px 0;text-align:center;color:var(--muted)"><span class="spinner"></span> <span id="socPubMsg">Publishing…</span></div>', '');
   // Instagram: posted directly by the server once connected
   for (const k of ['ig_post', 'ig_story']) {
     if (!p.channels[k]) continue;
@@ -236,15 +236,24 @@ async function socPublish() {
       out.push([k, 'posted', r.permalink]);
     } catch (e) { out.push([k, 'failed', '', e.message]); }
   }
+  const isVid = p.media_url && p.media_type === 'video';
   if (p.channels.linkedin) {
-    if (socLi && socLi.connected && p.media_type !== 'video') {
-      try { const r = await socCall({ action: 'li_publish', text: socText('linkedin'), media_url: p.media_url, media_type: p.media_type, alt: p.title, post_id: p.id }); out.push(['linkedin', 'posted', r.permalink]); }
+    if (socLi && socLi.connected) {
+      try {
+        const extra = isVid ? { video: await socVideoLinkedIn(p.media_url) } : { media_url: p.media_url, media_type: p.media_type };
+        socPubMsg('Posting on LinkedIn\u2026');
+        const r = await socCall({ action: 'li_publish', text: socText('linkedin'), ...extra, alt: p.title, title: p.title, post_id: p.id }); out.push(['linkedin', 'posted', r.permalink]);
+      }
       catch (e) { out.push(['linkedin', 'failed', '', e.message]); }
     } else out.push(['linkedin', 'manual']);
   }
   if (p.channels.x) {
-    if (socX && socX.connected && p.media_type !== 'video') {
-      try { const r = await socCall({ action: 'x_publish', text: socText('x'), media_url: p.media_url, media_type: p.media_type, post_id: p.id }); out.push(['x', 'posted', r.permalink]); }
+    if (socX && socX.connected) {
+      try {
+        const extra = isVid ? { media_id: await socVideoX(p.media_url) } : { media_url: p.media_url, media_type: p.media_type };
+        socPubMsg('Posting on X\u2026');
+        const r = await socCall({ action: 'x_publish', text: socText('x'), ...extra, post_id: p.id }); out.push(['x', 'posted', r.permalink]);
+      }
       catch (e) { out.push(['x', 'failed', '', e.message + (/long|length|shorter|186|too many/i.test(e.message) ? ' (X refused the length: check that the connected X account still has X Premium)' : '')]); }
     } else out.push(['x', 'manual']);
   }
@@ -280,6 +289,35 @@ function socModal(title, body, foot) {
   o.addEventListener('click', e => { if (e.target === o && !o.dataset.busy) socModalClose(); });
   document.body.appendChild(o);
 }
+function socPubMsg(t) { const m = $('socPubMsg'); if (m) m.textContent = t; }
+// Videos for LinkedIn and X: One View sends the video in parts, then waits until the platform has processed it
+async function socVideoLinkedIn(url) {
+  socPubMsg('Sending the video to LinkedIn\u2026');
+  const { video } = await socCall({ action: 'li_video_upload', media_url: url });
+  for (let i = 0; i < 90; i++) {   // up to about 6 minutes
+    const s = await socCall({ action: 'li_video_status', video });
+    if (s.status === 'AVAILABLE') return video;
+    if (s.status === 'PROCESSING_FAILED') throw new Error('LinkedIn could not process the video' + (s.error ? ': ' + s.error : '') + '. LinkedIn takes MP4 videos of 3 seconds to 30 minutes.');
+    socPubMsg('LinkedIn is processing the video\u2026 (' + (i + 1) * 4 + ' s)');
+    await new Promise(r => setTimeout(r, 4000));
+  }
+  throw new Error('LinkedIn is still processing the video. Try publishing to LinkedIn again in a few minutes.');
+}
+async function socVideoX(url) {
+  socPubMsg('Sending the video to X\u2026');
+  const up = await socCall({ action: 'x_video_upload', media_url: url });
+  let st = up.state, wait = up.wait || 3, t = 0;
+  while (st !== 'succeeded') {
+    if (st === 'failed') throw new Error('X could not process the video. X takes MP4 or MOV videos (H.264 video, AAC sound).');
+    if (t > 360) throw new Error('X is still processing the video. Try publishing to X again in a few minutes.');
+    await new Promise(r => setTimeout(r, Math.min(Math.max(wait, 2), 15) * 1000)); t += Math.min(Math.max(wait, 2), 15);
+    const s = await socCall({ action: 'x_video_status', media_id: up.media_id });
+    if (s.error) throw new Error(s.error);
+    st = s.state; wait = s.wait;
+    socPubMsg('X is processing the video\u2026' + (s.progress ? ' ' + s.progress + '%' : ''));
+  }
+  return up.media_id;
+}
 function socModalBody(body, foot) { const b = $('socModalB'), f = $('socModalF'); if (b) b.innerHTML = body; if (f) f.innerHTML = foot; }
 function socModalClose() { const o = $('socModal'); if (o) o.remove(); if (window._socResolve) { const r = window._socResolve; window._socResolve = null; r(false); } }
 function socAsk(title, text, okLabel, okColor) {
@@ -292,7 +330,7 @@ function socAsk(title, text, okLabel, okColor) {
 }
 function socConfirm(sel) {
   return new Promise(res => {
-    const auto = k => ((k === 'ig_post' || k === 'ig_story') && socIg && socIg.connected) || (k === 'linkedin' && socLi && socLi.connected && socPost.media_type !== 'video') || (k === 'x' && socX && socX.connected && socPost.media_type !== 'video');
+    const auto = k => ((k === 'ig_post' || k === 'ig_story') && socIg && socIg.connected) || (k === 'linkedin' && socLi && socLi.connected) || (k === 'x' && socX && socX.connected);
     const xCost = () => /https?:\/\/|www\.|\b[a-z0-9-]+\.(com|in|io|org|net|co|ai)\b/i.test(socText('x')) ? 'X charges about $0.20 for this post because it has a link' : 'X charges about $0.015 for this post';
     const rows = sel.map(([k, l, , col]) => `<div style="display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--border)">
       <span style="width:30px;height:30px;border-radius:8px;background:${col};color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;flex:none">${{ linkedin: 'in', x: 'X', ig_post: 'IG', ig_story: 'IG' }[k]}</span>

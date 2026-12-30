@@ -2,6 +2,7 @@
 // Comments: comments {channel}, reply, hide_comment, delete_reply, mark_comment, suggest_replies (Gemini when GEMINI_API_KEY is set, else templates;
 // LinkedIn never uses AI: approved replies by type, see RULES_DEFAULT). auto_reply_tick (service only): approved automatic LinkedIn replies.
 // Actions (Admin / CMO only): status, ig_connect {token}, ig_disconnect, ig_publish {kind: "post"|"story", media_url, media_type: "image"|"video", caption, post_id}
+// Videos for LinkedIn and X: li_video_upload / li_video_status {video}, x_video_upload / x_video_status {media_id}, then li_publish {video} / x_publish {media_id}
 // The Instagram token is kept in public.social_accounts (no client access) and refreshed automatically after 30 days.
 // YouTube (youtube.ts): yt_status, yt_meta, yt_videos, yt_upload_start, yt_after_upload, yt_update, yt_playlist_create, and
 //   binary pieces sent with ?action=yt_chunk | yt_thumb | yt_caption. Comments: channel "youtube".
@@ -125,6 +126,22 @@ async function xJson(r: Response) {
 function b64(bytes: Uint8Array) {
   let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
+}
+// Videos are uploaded to One View first (storage bucket social-media), then sent on in parts, read straight from there
+// with byte ranges so a large video never has to sit in memory at once.
+const MEDIA_BASE = `${SUPA_URL}/storage/v1/object/public/social-media/`;
+async function mediaInfo(url: string) {
+  if (!String(url || "").startsWith(MEDIA_BASE)) throw new Error("Upload the video in One View first.");
+  const h = await fetch(url, { method: "HEAD" });
+  const size = Number(h.headers.get("content-length") || 0);
+  if (!h.ok || !size) throw new Error("Could not read the video (" + h.status + ").");
+  return { size, type: String(h.headers.get("content-type") || "video/mp4").split(";")[0].trim().toLowerCase() };
+}
+async function mediaPart(url: string, first: number, last: number) {
+  const r = await fetch(url, { headers: { Range: `bytes=${first}-${last}` } });
+  if (r.status !== 206 && r.status !== 200) throw new Error("Could not read the video (" + r.status + ").");
+  const b = new Uint8Array(await r.arrayBuffer());
+  return r.status === 200 ? b.subarray(first, last + 1) : b;
 }
 
 // ── LinkedIn (Community Management API, company page) ──
@@ -970,12 +987,40 @@ Deno.serve(async (req) => {
       await rest("social_accounts?channel=eq.x", { method: "DELETE" });
       return json({ ok: true });
     }
+    if (body.action === "x_video_upload") {   // chunked upload (X API v2): initialize, append parts of up to 4 MB, finalize
+      const a = await xAccount(); if (!a || !a.refresh_token) return json({ error: "X is not connected yet." }, 400);
+      const token = await xToken(a), info = await mediaInfo(String(body.media_url || ""));
+      const mt = info.type === "video/quicktime" || /\.mov(\?|$)/i.test(String(body.media_url)) ? "video/quicktime" : "video/mp4";
+      const init = await xJson(await xApi("media/upload/initialize", token, { method: "POST", body: JSON.stringify({ media_type: mt, total_bytes: info.size, media_category: "tweet_video" }) }));
+      const id = String((init.data && init.data.id) || ""); if (!id) throw new Error("X did not start the video upload.");
+      const CH = 4 * 1024 * 1024;
+      for (let i = 0, first = 0; first < info.size; i++, first += CH) {
+        const part = await mediaPart(String(body.media_url), first, Math.min(first + CH, info.size) - 1);
+        const fd = new FormData(); fd.append("segment_index", String(i)); fd.append("media", new Blob([part], { type: "application/octet-stream" }), "part" + i);
+        const r = await fetch(`https://api.x.com/2/media/upload/${id}/append`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: fd });
+        if (!r.ok) await xJson(r);
+      }
+      const fin = await xJson(await fetch(`https://api.x.com/2/media/upload/${id}/finalize`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }));
+      const pi = (fin.data && fin.data.processing_info) || null;
+      return json({ ok: true, media_id: id, state: pi ? pi.state : "succeeded", wait: pi ? Number(pi.check_after_secs) || 3 : 0 });
+    }
+    if (body.action === "x_video_status") {
+      const a = await xAccount(); if (!a || !a.refresh_token) return json({ error: "X is not connected yet." }, 400);
+      const id = String(body.media_id || ""); if (!/^\d{5,30}$/.test(id)) return json({ error: "Unknown video." }, 400);
+      const d = await xJson(await xApi(`media/upload?command=STATUS&media_id=${id}`, await xToken(a)));
+      const pi = (d.data && d.data.processing_info) || {};
+      return json({ ok: true, state: pi.state || "succeeded", wait: Number(pi.check_after_secs) || 3, progress: pi.progress_percent || null,
+        error: pi.error ? (pi.error.message || pi.error.name || "X could not process the video") : "" });
+    }
     if (body.action === "x_publish") {
       const a = await xAccount(); if (!a || !a.refresh_token) return json({ error: "X is not connected yet." }, 400);
       const text = String(body.text || "").trim(); if (!text && !body.media_url) return json({ error: "Nothing to post." }, 400);
       const token = await xToken(a);
       const post: Record<string, unknown> = { text };
-      if (body.media_url && body.media_type !== "video") {
+      if (body.media_id) {   // a video uploaded and processed beforehand (x_video_upload / x_video_status)
+        if (!/^\d{5,30}$/.test(String(body.media_id))) return json({ error: "Unknown video." }, 400);
+        post.media = { media_ids: [String(body.media_id)] };
+      } else if (body.media_url && body.media_type !== "video") {
         const mr = await fetch(String(body.media_url));
         if (!mr.ok) throw new Error("Could not read the image (" + mr.status + ")");
         const bytes = new Uint8Array(await mr.arrayBuffer());
@@ -1025,12 +1070,38 @@ Deno.serve(async (req) => {
       await liSave({ account_id: o.id, username: o.name }); return json({ ok: true, org: o.name });
     }
     if (body.action === "li_disconnect") { await rest("social_accounts?channel=eq.linkedin", { method: "DELETE" }); return json({ ok: true }); }
+    if (body.action === "li_video_upload") {   // Videos API: initialize, upload each 4 MB part, finalize with the parts' ETags
+      const a = await liAccount(); if (!a || !a.token) return json({ error: "LinkedIn is not connected yet." }, 400);
+      const token = await liToken(a), author = `urn:li:organization:${a.account_id}`, url = String(body.media_url || ""), info = await mediaInfo(url);
+      if (info.size < 75 * 1024) return json({ error: "LinkedIn needs a video of at least 75 KB." }, 400);
+      const init = await liJson(await li("videos?action=initializeUpload", token, { method: "POST",
+        body: JSON.stringify({ initializeUploadRequest: { owner: author, fileSizeBytes: info.size, uploadCaptions: false, uploadThumbnail: false } }) }));
+      const v = init.value || {}, etags: string[] = [];
+      for (const [i, p] of (v.uploadInstructions || []).entries()) {
+        const part = await mediaPart(url, Number(p.firstByte), Number(p.lastByte));
+        const r = await fetch(p.uploadUrl, { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/octet-stream" }, body: part });
+        if (!r.ok) throw new Error(`LinkedIn video upload failed at part ${i + 1} (${r.status})`);
+        etags.push(r.headers.get("etag") || "");
+      }
+      await liJson(await li("videos?action=finalizeUpload", token, { method: "POST",
+        body: JSON.stringify({ finalizeUploadRequest: { video: v.video, uploadToken: v.uploadToken || "", uploadedPartIds: etags } }) }));
+      return json({ ok: true, video: v.video });
+    }
+    if (body.action === "li_video_status") {
+      const a = await liAccount(); if (!a || !a.token) return json({ error: "LinkedIn is not connected yet." }, 400);
+      const v = String(body.video || ""); if (!/^urn:li:video:[A-Za-z0-9_-]+$/.test(v)) return json({ error: "Unknown video." }, 400);
+      const d = await liJson(await li(`videos/${encodeURIComponent(v)}`, await liToken(a)));
+      return json({ ok: true, status: d.status || "", error: d.processingFailureReason || "" });
+    }
     if (body.action === "li_publish") {
       const a = await liAccount(); if (!a || !a.token) return json({ error: "LinkedIn is not connected yet." }, 400);
       const token = await liToken(a), author = `urn:li:organization:${a.account_id}`;
       const post: Record<string, unknown> = { author, commentary: liText(body.text), visibility: "PUBLIC",
         distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] }, lifecycleState: "PUBLISHED", isReshareDisabledByAuthor: false };
-      if (body.media_url && body.media_type !== "video") {
+      if (body.video) {   // a video uploaded and processed beforehand (li_video_upload / li_video_status)
+        if (!/^urn:li:video:[A-Za-z0-9_-]+$/.test(String(body.video))) return json({ error: "Unknown video." }, 400);
+        post.content = { media: { id: String(body.video), title: String(body.title || "").slice(0, 200) } };
+      } else if (body.media_url && body.media_type !== "video") {
         const init = await liJson(await li("images?action=initializeUpload", token, { method: "POST", body: JSON.stringify({ initializeUploadRequest: { owner: author } }) }));
         const bytes = await (await fetch(body.media_url)).arrayBuffer();
         const up = await fetch(init.value.uploadUrl, { method: "PUT", headers: { Authorization: `Bearer ${token}` }, body: bytes });
