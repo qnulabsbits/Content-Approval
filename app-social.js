@@ -32,6 +32,7 @@ async function loadSocial() {
       <div class="page-sub">Write one post, check how it reads on each channel, then publish.</div></div>
       <div class="page-actions" style="display:flex;gap:8px">
         <button class="btn btn-sm ${socTab === 'compose' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('compose')">Compose</button>
+        ${socCanPublish() ? `<button class="btn btn-sm ${socTab === 'schedule' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('schedule')">Scheduled</button>` : ''}
         ${socCanPublish() ? `<button class="btn btn-sm ${socTab === 'youtube' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('youtube')">YouTube</button>` : ''}
         <button class="btn btn-sm ${socTab === 'posts' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('posts')">Posts and activity log</button>
         ${socCanPublish() ? `<button class="btn btn-sm ${socTab === 'comments' ? 'btn-primary' : 'btn-secondary'}" onclick="socShowTab('comments')">Comments</button>` : ''}
@@ -51,6 +52,7 @@ function socRender() {
   if (socTab === 'comments' && socCanPublish()) return socRenderComments();
   if (socTab === 'messages' && socCanPublish() && SOC_SHOW_MESSAGES) return socRenderMessages();
   if (socTab === 'setup') return socRenderSetup();
+  if (socTab === 'schedule' && socCanPublish() && typeof socRenderSchedule === 'function') return socRenderSchedule();
   if (socTab === 'youtube' && socCanPublish() && typeof socRenderYt === 'function') return socRenderYt();
   socRenderCompose();
 }

@@ -2,6 +2,7 @@
 // Comments: comments {channel}, reply, hide_comment, delete_reply, mark_comment, suggest_replies (Gemini when GEMINI_API_KEY is set, else templates;
 // LinkedIn never uses AI: approved replies by type, see RULES_DEFAULT). auto_reply_tick (service only): approved automatic LinkedIn replies.
 // Actions (Admin / CMO only): status, ig_connect {token}, ig_disconnect, ig_publish {kind: "post"|"story", media_url, media_type: "image"|"video", caption, post_id}
+// Scheduled posts (table social_schedule, filled from Excel in Social Media → Scheduled): schedule_tick (service only, every 5 minutes)
 // Videos for LinkedIn and X: li_video_upload / li_video_status {video}, x_video_upload / x_video_status {media_id}, then li_publish {video} / x_publish {media_id}
 // The Instagram token is kept in public.social_accounts (no client access) and refreshed automatically after 30 days.
 // YouTube (youtube.ts): yt_status, yt_meta, yt_videos, yt_upload_start, yt_after_upload, yt_update, yt_playlist_create, and
@@ -853,6 +854,111 @@ async function ytAction(body: any, user: { email: string }) {
   }
 }
 
+// Publishing, used by the Publish button and by scheduled posts (schedule_tick)
+async function pubLinkedIn(body: any) {
+  const a = await liAccount(); if (!a || !a.token) throw new Error("LinkedIn is not connected yet.");
+  const token = await liToken(a), author = `urn:li:organization:${a.account_id}`;
+  const post: Record<string, unknown> = { author, commentary: liText(body.text), visibility: "PUBLIC",
+    distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] }, lifecycleState: "PUBLISHED", isReshareDisabledByAuthor: false };
+  if (body.video) {   // a video uploaded and processed beforehand (li_video_upload / li_video_status)
+    if (!/^urn:li:video:[A-Za-z0-9_-]+$/.test(String(body.video))) throw new Error("Unknown video.");
+    post.content = { media: { id: String(body.video), title: String(body.title || "").slice(0, 200) } };
+  } else if (body.media_url && body.media_type !== "video") {
+    const init = await liJson(await li("images?action=initializeUpload", token, { method: "POST", body: JSON.stringify({ initializeUploadRequest: { owner: author } }) }));
+    const bytes = await (await fetch(body.media_url)).arrayBuffer();
+    const up = await fetch(init.value.uploadUrl, { method: "PUT", headers: { Authorization: `Bearer ${token}` }, body: bytes });
+    if (!up.ok) throw new Error("LinkedIn image upload failed (" + up.status + ")");
+    post.content = { media: { id: init.value.image, altText: String(body.alt || "").slice(0, 300) } };
+  }
+  const r = await li("posts", token, { method: "POST", body: JSON.stringify(post) });
+  if (!r.ok) await liJson(r);
+  const urn = r.headers.get("x-restli-id") || r.headers.get("x-linkedin-id") || "";
+  const permalink = urn ? `https://www.linkedin.com/feed/update/${urn}/` : "";
+  return { permalink };
+}
+
+async function pubX(body: any) {
+  const a = await xAccount(); if (!a || !a.refresh_token) throw new Error("X is not connected yet.");
+  const text = String(body.text || "").trim(); if (!text && !body.media_url) throw new Error("Nothing to post.");
+  const token = await xToken(a);
+  const post: Record<string, unknown> = { text };
+  if (body.media_id) {   // a video uploaded and processed beforehand (x_video_upload / x_video_status)
+    if (!/^\d{5,30}$/.test(String(body.media_id))) throw new Error("Unknown video.");
+    post.media = { media_ids: [String(body.media_id)] };
+  } else if (body.media_url && body.media_type !== "video") {
+    const mr = await fetch(String(body.media_url));
+    if (!mr.ok) throw new Error("Could not read the image (" + mr.status + ")");
+    const bytes = new Uint8Array(await mr.arrayBuffer());
+    if (bytes.length > 5 * 1024 * 1024) throw new Error("X accepts images up to 5 MB. Use a smaller image.");
+    let mt = (mr.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    if (!/^image\/(jpeg|png|gif|webp)$/.test(mt)) { const ext = String(body.media_url).split("?")[0].split(".").pop()!.toLowerCase(); mt = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp" }[ext] || "image/jpeg"; }
+    const up = await xJson(await xApi("media/upload", token, { method: "POST", body: JSON.stringify({ media: b64(bytes), media_category: mt === "image/gif" ? "tweet_gif" : "tweet_image", media_type: mt }) }));
+    const mid = (up.data && (up.data.id || up.data.media_id)) || up.media_id_string;
+    if (!mid) throw new Error("X did not return an id for the image.");
+    post.media = { media_ids: [String(mid)] };
+  }
+  const r = await xJson(await xApi("tweets", token, { method: "POST", body: JSON.stringify(post) }));
+  const id = r.data && r.data.id;
+  const permalink = id ? `https://x.com/${a.username || "i"}/status/${id}` : "";
+  return { permalink };
+}
+
+async function pubInstagram(body: any) {
+  const a = await account(); if (!a || !a.token) throw new Error("Instagram is not connected yet.");
+  const token = await freshToken(a), kind = body.kind === "story" ? "story" : "post", isVideo = body.media_type === "video";
+  if (!body.media_url) throw new Error("Instagram needs an image or video.");
+  const p: Record<string, string> = {};
+  if (kind === "story") p.media_type = "STORIES"; else if (isVideo) p.media_type = "REELS";
+  if (isVideo) p.video_url = body.media_url; else p.image_url = body.media_url;
+  if (kind === "post" && body.caption) p.caption = String(body.caption).slice(0, 2200);
+  const uid = String(a.account_id).replace(/^fb\|/, "");
+  const c = await igPost(`${uid}/media`, p, token);
+  // Videos are processed by Instagram first: wait up to about 2 minutes
+  for (let i = 0; i < 40; i++) {
+    const s = await igGet(`${c.id}?fields=status_code`, token);
+    if (!s.status_code || s.status_code === "FINISHED") break;
+    if (s.status_code === "ERROR" || s.status_code === "EXPIRED") throw new Error("Instagram could not process the media (" + s.status_code + ").");
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  const pub = await igPost(`${uid}/media_publish`, { creation_id: c.id }, token);
+  let permalink = ""; try { permalink = (await igGet(`${pub.id}?fields=permalink`, token)).permalink || ""; } catch (_) {}
+  return { id: pub.id, permalink, kind };
+}
+// ── Scheduled posts (Social Media → Scheduled, from an Excel sheet): every 5 minutes, post what is due ──
+// Each row is one channel of one post. A row is claimed (scheduled → posting) before posting, so it can never go out twice.
+// A row left in "posting" for 15 minutes (the run stopped half-way) is marked failed, not retried: it may already be live.
+async function scheduleTick() {
+  const nowIso = new Date().toISOString(), out: any[] = [];
+  const stuck = await (await rest(`social_schedule?status=eq.posting&updated_at=lt.${encodeURIComponent(new Date(Date.now() - 15 * 60e3).toISOString())}&select=id`)).json();
+  for (const r of Array.isArray(stuck) ? stuck : []) await rest(`social_schedule?id=eq.${r.id}&status=eq.posting`, { method: "PATCH", headers: { Prefer: "return=minimal" },
+    body: JSON.stringify({ status: "failed", error: "Posting did not finish. Check the channel before trying again: it may have gone out.", updated_at: nowIso }) });
+  const due = await (await rest(`social_schedule?status=eq.scheduled&run_at=lte.${encodeURIComponent(nowIso)}&order=run_at.asc&limit=8&select=*`)).json();
+  for (const row of Array.isArray(due) ? due : []) {
+    const claim = await (await rest(`social_schedule?id=eq.${row.id}&status=eq.scheduled`, { method: "PATCH", headers: { Prefer: "return=representation" },
+      body: JSON.stringify({ status: "posting", attempts: (row.attempts || 0) + 1, updated_at: new Date().toISOString() }) })).json();
+    if (!Array.isArray(claim) || !claim.length) continue;
+    const by = "scheduled by " + (row.created_by || "One View"), ch = row.channel === "instagram" ? "ig_post" : row.channel;
+    try {
+      const b = { text: row.text || "", caption: row.text || "", media_url: row.media_url || "", media_type: row.media_type || "image", alt: row.title || "", kind: "post" };
+      const r = row.channel === "linkedin" ? await pubLinkedIn(b) : row.channel === "x" ? await pubX(b) : await pubInstagram(b);
+      await rest(`social_schedule?id=eq.${row.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ status: "posted", permalink: r.permalink || "", posted_at: new Date().toISOString(), error: null, updated_at: new Date().toISOString() }) });
+      await log({ post_id: null, channel: ch, status: "posted", by_email: by, permalink: r.permalink || "" });
+      out.push({ id: row.id, ok: true });
+    } catch (e) {
+      const msg = String((e as Error).message || e).slice(0, 500);
+      await rest(`social_schedule?id=eq.${row.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ status: "failed", error: msg, updated_at: new Date().toISOString() }) });
+      await log({ post_id: null, channel: ch, status: "failed", by_email: by, message: msg });
+      if (row.created_by_id) {
+        const name = { linkedin: "LinkedIn", x: "X", instagram: "Instagram" }[String(row.channel)] || row.channel;
+        try { await rest("notifications", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ user_id: row.created_by_id, title: `Scheduled ${name} post failed`,
+          message: `${row.title || "Row " + row.row_no}: ${msg}`.slice(0, 400), type: "error", module: "social" }) }); } catch (_) { /* the Scheduled tab shows it */ }
+      }
+      out.push({ id: row.id, ok: false, error: msg });
+    }
+  }
+  return { ok: true, due: Array.isArray(due) ? due.length : 0, results: out };
+}
 async function log(row: Record<string, unknown>) { await rest("social_post_log", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify([row]) }); }
 
 Deno.serve(async (req) => {
@@ -860,6 +966,11 @@ Deno.serve(async (req) => {
   const url = new URL(req.url), bin = url.searchParams.get("action") || "";
   let body: any = {}; if (!bin) { try { body = await req.json(); } catch (_) {} }
   const bearer = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!bin && body.action === "schedule_tick" && await isService(bearer)) {
+    const bg = (globalThis as any).EdgeRuntime;
+    if (bg && bg.waitUntil && !body.wait) { bg.waitUntil(scheduleTick().catch(() => {})); return json({ ok: true, background: true }); }
+    try { return json(await scheduleTick()); } catch (e) { return json({ error: String((e as Error).message || e) }, 500); }
+  }
   if (!bin && (body.action === "auto_reply_tick" || body.action === "tick") && await isService(bearer)) {
     const bg = (globalThis as any).EdgeRuntime;
     if (bg && bg.waitUntil && !body.wait) { bg.waitUntil(autoReplyTick().catch(() => {})); return json({ ok: true, background: true }); }
@@ -1013,30 +1124,9 @@ Deno.serve(async (req) => {
         error: pi.error ? (pi.error.message || pi.error.name || "X could not process the video") : "" });
     }
     if (body.action === "x_publish") {
-      const a = await xAccount(); if (!a || !a.refresh_token) return json({ error: "X is not connected yet." }, 400);
-      const text = String(body.text || "").trim(); if (!text && !body.media_url) return json({ error: "Nothing to post." }, 400);
-      const token = await xToken(a);
-      const post: Record<string, unknown> = { text };
-      if (body.media_id) {   // a video uploaded and processed beforehand (x_video_upload / x_video_status)
-        if (!/^\d{5,30}$/.test(String(body.media_id))) return json({ error: "Unknown video." }, 400);
-        post.media = { media_ids: [String(body.media_id)] };
-      } else if (body.media_url && body.media_type !== "video") {
-        const mr = await fetch(String(body.media_url));
-        if (!mr.ok) throw new Error("Could not read the image (" + mr.status + ")");
-        const bytes = new Uint8Array(await mr.arrayBuffer());
-        if (bytes.length > 5 * 1024 * 1024) throw new Error("X accepts images up to 5 MB. Use a smaller image.");
-        let mt = (mr.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-        if (!/^image\/(jpeg|png|gif|webp)$/.test(mt)) { const ext = String(body.media_url).split("?")[0].split(".").pop()!.toLowerCase(); mt = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp" }[ext] || "image/jpeg"; }
-        const up = await xJson(await xApi("media/upload", token, { method: "POST", body: JSON.stringify({ media: b64(bytes), media_category: mt === "image/gif" ? "tweet_gif" : "tweet_image", media_type: mt }) }));
-        const mid = (up.data && (up.data.id || up.data.media_id)) || up.media_id_string;
-        if (!mid) throw new Error("X did not return an id for the image.");
-        post.media = { media_ids: [String(mid)] };
-      }
-      const r = await xJson(await xApi("tweets", token, { method: "POST", body: JSON.stringify(post) }));
-      const id = r.data && r.data.id;
-      const permalink = id ? `https://x.com/${a.username || "i"}/status/${id}` : "";
-      await log({ post_id: body.post_id || null, channel: "x", status: "posted", by_email: user.email, permalink });
-      return json({ ok: true, permalink });
+      const r = await pubX(body);
+      await log({ post_id: body.post_id || null, channel: "x", status: "posted", by_email: user.email, permalink: r.permalink });
+      return json({ ok: true, permalink: r.permalink });
     }
     if (body.action === "li_status") {
       const a = await liAccount(), configured = !!(Deno.env.get("LINKEDIN_CLIENT_ID") && Deno.env.get("LINKEDIN_CLIENT_SECRET"));
@@ -1094,26 +1184,9 @@ Deno.serve(async (req) => {
       return json({ ok: true, status: d.status || "", error: d.processingFailureReason || "" });
     }
     if (body.action === "li_publish") {
-      const a = await liAccount(); if (!a || !a.token) return json({ error: "LinkedIn is not connected yet." }, 400);
-      const token = await liToken(a), author = `urn:li:organization:${a.account_id}`;
-      const post: Record<string, unknown> = { author, commentary: liText(body.text), visibility: "PUBLIC",
-        distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] }, lifecycleState: "PUBLISHED", isReshareDisabledByAuthor: false };
-      if (body.video) {   // a video uploaded and processed beforehand (li_video_upload / li_video_status)
-        if (!/^urn:li:video:[A-Za-z0-9_-]+$/.test(String(body.video))) return json({ error: "Unknown video." }, 400);
-        post.content = { media: { id: String(body.video), title: String(body.title || "").slice(0, 200) } };
-      } else if (body.media_url && body.media_type !== "video") {
-        const init = await liJson(await li("images?action=initializeUpload", token, { method: "POST", body: JSON.stringify({ initializeUploadRequest: { owner: author } }) }));
-        const bytes = await (await fetch(body.media_url)).arrayBuffer();
-        const up = await fetch(init.value.uploadUrl, { method: "PUT", headers: { Authorization: `Bearer ${token}` }, body: bytes });
-        if (!up.ok) throw new Error("LinkedIn image upload failed (" + up.status + ")");
-        post.content = { media: { id: init.value.image, altText: String(body.alt || "").slice(0, 300) } };
-      }
-      const r = await li("posts", token, { method: "POST", body: JSON.stringify(post) });
-      if (!r.ok) await liJson(r);
-      const urn = r.headers.get("x-restli-id") || r.headers.get("x-linkedin-id") || "";
-      const permalink = urn ? `https://www.linkedin.com/feed/update/${urn}/` : "";
-      await log({ post_id: body.post_id || null, channel: "linkedin", status: "posted", by_email: user.email, permalink });
-      return json({ ok: true, permalink });
+      const r = await pubLinkedIn(body);
+      await log({ post_id: body.post_id || null, channel: "linkedin", status: "posted", by_email: user.email, permalink: r.permalink });
+      return json({ ok: true, permalink: r.permalink });
     }
     if (body.action === "dm_status") {
       const x = await dmAccount();
@@ -1284,26 +1357,9 @@ Deno.serve(async (req) => {
     if (body.action === "guide_default") return json({ ok: true, guide: DEFAULT_GUIDE, post_guide: POST_GUIDE_DEFAULT });
     if (body.action === "ig_disconnect") { await rest("social_accounts?channel=eq.instagram", { method: "DELETE" }); return json({ ok: true }); }
     if (body.action === "ig_publish") {
-      const a = await account(); if (!a || !a.token) return json({ error: "Instagram is not connected yet." }, 400);
-      const token = await freshToken(a), kind = body.kind === "story" ? "story" : "post", isVideo = body.media_type === "video";
-      if (!body.media_url) return json({ error: "Instagram needs an image or video." }, 400);
-      const p: Record<string, string> = {};
-      if (kind === "story") p.media_type = "STORIES"; else if (isVideo) p.media_type = "REELS";
-      if (isVideo) p.video_url = body.media_url; else p.image_url = body.media_url;
-      if (kind === "post" && body.caption) p.caption = String(body.caption).slice(0, 2200);
-      const uid = String(a.account_id).replace(/^fb\|/, "");
-      const c = await igPost(`${uid}/media`, p, token);
-      // Videos are processed by Instagram first: wait up to about 2 minutes
-      for (let i = 0; i < 40; i++) {
-        const s = await igGet(`${c.id}?fields=status_code`, token);
-        if (!s.status_code || s.status_code === "FINISHED") break;
-        if (s.status_code === "ERROR" || s.status_code === "EXPIRED") throw new Error("Instagram could not process the media (" + s.status_code + ").");
-        await new Promise((r) => setTimeout(r, 3000));
-      }
-      const pub = await igPost(`${uid}/media_publish`, { creation_id: c.id }, token);
-      let permalink = ""; try { permalink = (await igGet(`${pub.id}?fields=permalink`, token)).permalink || ""; } catch (_) {}
-      await log({ post_id: body.post_id || null, channel: kind === "story" ? "ig_story" : "ig_post", status: "posted", by_email: user.email, permalink });
-      return json({ ok: true, id: pub.id, permalink });
+      const r = await pubInstagram(body), kind = r.kind;
+      await log({ post_id: body.post_id || null, channel: kind === "story" ? "ig_story" : "ig_post", status: "posted", by_email: user.email, permalink: r.permalink });
+      return json({ ok: true, id: r.id, permalink: r.permalink });
     }
     return json({ error: "Unknown action" }, 400);
   } catch (e) {
